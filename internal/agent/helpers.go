@@ -103,14 +103,19 @@ func (h *Hand) Say(id, text string) error {
 	if err == nil {
 		err = h.room(t)
 	}
+	lowered := false
 	if err == nil && rank(t.head.Access) > rank(h.t.head.Access) { // it never does more than the one that sends it
 		t.head.Access = h.t.head.Access
+		lowered = t.head.Access == AskAlways && t.inTurn
 		h.m.headChanged(t)
 		h.m.save(t)
 	}
 	h.m.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	if lowered {
+		_ = h.m.hold(t)
 	}
 	return h.m.Ask(id, Request{Text: text, From: name})
 }
@@ -138,13 +143,52 @@ func (h *Hand) End(id string) error {
 	return nil
 }
 
+// waitsOn reports whether start can reach target through current wait edges. m.mu is held.
+func waitsOn(start, target *thread) bool {
+	seen := map[*thread]bool{}
+	var stack []*thread
+	stack = append(stack, start)
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur == target {
+			return true
+		}
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		for next, n := range cur.waitsFor {
+			if n > 0 && !seen[next] {
+				stack = append(stack, next)
+			}
+		}
+	}
+	return false
+}
+
 // Told is what was said in a thread: all of it, or only since the last message to its agent. With wait it first waits
 // until the agent is done.
 func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, string, error) {
 	m := h.m
+	if err := m.ready(ctx, id); err != nil {
+		return Head{}, "", err
+	}
+	var waitingOn *thread
+	release := func() {
+		if waitingOn == nil {
+			return
+		}
+		if h.t.waitsFor[waitingOn] <= 1 {
+			delete(h.t.waitsFor, waitingOn)
+		} else {
+			h.t.waitsFor[waitingOn]--
+		}
+		waitingOn = nil
+	}
 	defer func() {
 		m.mu.Lock()
-		h.t.waitsFor = nil
+		release()
 		m.mu.Unlock()
 	}()
 	for {
@@ -163,14 +207,19 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 			m.mu.Unlock()
 			return head, said, nil
 		}
-		for x := t; x != nil; x = x.waitsFor {
-			if x == h.t {
-				h.t.waitsFor = nil
-				m.mu.Unlock()
-				return Head{}, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
-			}
+		if waitsOn(t, h.t) {
+			release()
+			m.mu.Unlock()
+			return Head{}, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
 		}
-		h.t.waitsFor = t
+		if waitingOn != t {
+			release()
+			if h.t.waitsFor == nil {
+				h.t.waitsFor = map[*thread]int{}
+			}
+			h.t.waitsFor[t]++
+			waitingOn = t
+		}
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():

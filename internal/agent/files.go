@@ -79,6 +79,15 @@ func (m *Manager) own(t *thread, id int, list []restore.Change) {
 			}
 		}
 		seen[c.Path] = true
+		if kept, ok := t.kept[c.Path]; ok {
+			if c.New == kept {
+				continue
+			}
+			delete(t.kept, c.Path)
+			turn[c.Path] = c
+			t.setPending(restore.Change{Path: c.Path, Old: kept, New: c.New})
+			continue
+		}
 		p, waits := t.pending[c.Path]
 		if _, again := turn[c.Path]; !waits || (!again && p.New != c.Old) {
 			// If the person changed the file between two turns, rejecting must not lose that: it goes back to theirs.
@@ -91,7 +100,12 @@ func (m *Manager) own(t *thread, id int, list []restore.Change) {
 	for path, c := range turn {
 		if !seen[path] { // the agent took it back itself
 			delete(turn, path)
-			if p, ok := t.pending[path]; ok {
+			if kept, ok := t.kept[path]; ok {
+				delete(t.kept, path)
+				if c.Old != kept {
+					t.setPending(restore.Change{Path: path, Old: kept, New: c.Old})
+				}
+			} else if p, ok := t.pending[path]; ok {
 				p.New = c.Old
 				t.setPending(p)
 			}
@@ -161,7 +175,10 @@ func (m *Manager) count(ctx context.Context, t *thread) {
 	pending, before := maps.Clone(t.pending), t.counted
 	m.mu.Unlock()
 	files, counted := []File{}, map[restore.Change]File{}
-	if len(pending) > 0 && m.openUndo(ctx) == nil {
+	if len(pending) > 0 {
+		if err := m.openUndo(ctx); err != nil {
+			return
+		}
 		// This runs after each command of an agent, so only what changed since the last time is compared.
 		var fresh []restore.Change
 		for _, path := range slices.Sorted(maps.Keys(pending)) {
@@ -190,6 +207,9 @@ func (m *Manager) count(ctx context.Context, t *thread) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !maps.Equal(t.pending, pending) {
+		return // pending changed while counting; a newer count will update the view
+	}
 	if !maps.Equal(counted, before) {
 		t.head.Look++
 	}
@@ -336,19 +356,52 @@ func (m *Manager) Keep(ctx context.Context, id, path string) error {
 	defer m.files.Unlock()
 	m.mu.Lock()
 	t, err := m.find(id)
+	var paths []string
+	var inTurn bool
 	if err == nil && t.inTurn {
-		err = working
-	}
-	if err == nil {
-		maps.DeleteFunc(t.pending, func(p string, _ restore.Change) bool { return path == "" || p == path })
-		t.back = nil
-		m.save(t)
+		inTurn = true
+		for p := range t.pending {
+			if path == "" || p == path {
+				paths = append(paths, p)
+			}
+		}
 	}
 	m.mu.Unlock()
-	if err == nil {
-		m.count(ctx, t)
+	if err != nil {
+		return err
 	}
-	return err
+	// Record the live disk entries while inTurn so Review and Keep agree even before the next look().
+	var disk map[string]restore.Entry
+	if inTurn && len(paths) > 0 && m.openUndo(ctx) == nil {
+		if now, err := m.undo.Take(ctx); err == nil {
+			if on, err := m.undo.Entries(ctx, now, paths); err == nil {
+				disk = on
+			}
+		}
+	}
+	m.mu.Lock()
+	if inTurn && t.inTurn {
+		if t.kept == nil {
+			t.kept = map[string]restore.Entry{}
+		}
+		for _, p := range paths {
+			c, ok := t.pending[p]
+			if !ok {
+				continue
+			}
+			entry := c.New
+			if disk != nil {
+				entry = disk[p] // absent key == "" means the file was deleted on disk
+			}
+			t.kept[p] = entry
+		}
+	}
+	maps.DeleteFunc(t.pending, func(p string, _ restore.Change) bool { return path == "" || p == path })
+	t.back = nil
+	m.save(t)
+	m.mu.Unlock()
+	m.count(context.WithoutCancel(ctx), t)
+	return nil
 }
 
 // Reject puts a file, or all if path is "", back to how it was before the agent changed it. Files that somebody
@@ -389,18 +442,15 @@ func (m *Manager) Reject(ctx context.Context, id, path string) (left []string, e
 		was[p], put[p] = disk, pending[p].Old
 	}
 	back.is, back.was = put, was
-	if err := m.put(ctx, t, was, put, "The person rejected your changes to ", nil); err != nil || len(put) == 0 {
-		return left, err
-	}
-	m.mu.Lock()
-	t.back = back
-	t.taken()
-	if n := len(t.entries); n > 0 {
-		m.entryChanged(t, t.entries[n-1])
-	}
-	m.headChanged(t)
-	m.mu.Unlock()
-	return left, nil
+	err = m.put(ctx, t, was, put, "The person rejected your changes to ", func() {
+		t.back = back
+		t.taken()
+		if n := len(t.entries); n > 0 {
+			m.entryChanged(t, t.entries[n-1])
+		}
+		m.headChanged(t)
+	})
+	return left, err
 }
 
 // rejected is what Reject did: how the files are since then, how they were, and what was known about them.
@@ -448,7 +498,7 @@ func (m *Manager) Unreject(ctx context.Context, id string) error {
 	m.markUndo(t)
 	m.save(t)
 	m.mu.Unlock()
-	m.count(ctx, t)
+	m.count(context.WithoutCancel(ctx), t)
 	return nil
 }
 
@@ -491,7 +541,7 @@ func (m *Manager) put(ctx context.Context, t *thread, was, files map[string]rest
 	m.markUndo(t)
 	m.save(t)
 	m.mu.Unlock()
-	m.count(ctx, t)
+	m.count(context.WithoutCancel(ctx), t)
 	return nil
 }
 
@@ -509,6 +559,9 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 	m.mu.Lock()
 	p, ok := t.pending[path]
 	m.mu.Unlock()
+	if !ok {
+		return otherView
+	}
 	disk, err := m.undo.Entry(ctx, now, path)
 	if err != nil {
 		return err
@@ -517,8 +570,11 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 	if err != nil {
 		return err
 	}
-	if !ok || r.Rev != rev || n < 0 || n >= len(r.Hunks) {
+	if r.Rev != rev || n < 0 || n >= len(r.Hunks) {
 		return otherView
+	}
+	if !keep {
+		m.stopChecks(id) // what they look at is about to change
 	}
 	a, b, err := m.texts(ctx, p.Old, disk)
 	if err != nil {
@@ -545,7 +601,7 @@ func (m *Manager) Hunk(ctx context.Context, id, path, rev string, n int, keep bo
 		t.back = nil
 		m.save(t)
 		m.mu.Unlock()
-		m.count(ctx, t)
+		m.count(context.WithoutCancel(ctx), t)
 		return nil
 	}
 	text, to := d.without(a, b, n), p.Old

@@ -61,10 +61,13 @@ export function part(all: Row[], since: number | null, asks?: number, most = 200
 export function has(e: Entry, words: string): boolean {
   const q = words.toLowerCase();
   if (e.text?.toLowerCase().includes(q)) return true;
+  if (e.about?.page.toLowerCase().includes(q) || e.about?.source?.toLowerCase().includes(q)) return true;
+  if (e.files?.some((f) => f.toLowerCase().includes(q))) return true;
   const t = e.tool;
   if (t) {
-    if (t.title?.toLowerCase().includes(q) || t.words?.toLowerCase().includes(q) || t.output?.toLowerCase().includes(q)) return true;
+    if (t.title?.toLowerCase().includes(q) || t.words?.toLowerCase().includes(q) || t.command?.toLowerCase().includes(q) || t.dir?.toLowerCase().includes(q) || t.why?.toLowerCase().includes(q) || t.output?.toLowerCase().includes(q)) return true;
     if (t.files) for (const f of t.files) if (f.path.toLowerCase().includes(q)) return true;
+    if (t.diffs) for (const d of t.diffs) if (d.path.toLowerCase().includes(q)) return true;
   }
   if (e.plan) for (const p of e.plan) if (p.text.toLowerCase().includes(q)) return true;
   if (e.checks) for (const c of e.checks) if (c.name.toLowerCase().includes(q) || c.output?.toLowerCase().includes(q)) return true;

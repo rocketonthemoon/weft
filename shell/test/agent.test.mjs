@@ -70,26 +70,31 @@ test("model, effort and permission are chosen under the message, before the firs
   await until(() => win.evaluate(() => document.activeElement?.getAttribute("role") === "menuitemradio"), "the keys go to the menu");
   await win.keyboard.press("ArrowDown");
   await win.keyboard.press("Enter");
-  await button("Model: Large").waitFor();
+  await button("Model: Large · Low").waitFor();
   assert.equal(await win.locator(".composer textarea").evaluate((t) => t === document.activeElement), true);
-  await button("Effort: Low").click();
-  const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menuitemradio", { name: "High" }).click()]);
-  await button("Effort: High").waitFor();
+  // Open the Model menu and move right into the side Effort submenu.
+  await button("Model: Large · Low").click();
+  await win.getByRole("menu", { name: "Model" }).waitFor();
+  await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
+  await win.keyboard.press("ArrowRight");
+  await win.getByRole("menu", { name: "Effort" }).waitFor();
+  const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menu", { name: "Effort" }).getByRole("menuitemradio", { name: "High" }).click()]);
+  await button("Model: Large · High").waitFor();
   await shoot("settings-row");
   // What the agent tells meanwhile does not take the keys away from where the person is in a menu.
-  await button("Model: Large").click();
+  await button("Model: Large · High").click();
   await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
   await win.keyboard.press("ArrowUp");
   const at = () => win.evaluate(() => document.activeElement?.textContent);
   const there = await at();
   assert.doesNotMatch(there, /Large/);
   await win.evaluate(({ url, body, headers }) => fetch(url, { method: "POST", headers, body }), { url: ask.url(), body: ask.postData().replace('"high"', '"low"'), headers: { "Content-Type": "application/json" } });
-  await button("Effort: Low").waitFor();
+  await button("Model: Large · Low").waitFor();
   await win.waitForTimeout(100);
   assert.equal(await at(), there);
   await win.keyboard.press("Escape");
-  const x = async (name) => { const b = await button(name).boundingBox(); return b.y * 10000 + b.x; }; // as one reads: in a narrow column they stand in lines
-  assert.equal((await x(/^Model/)) < (await x(/^Effort/)) && (await x(/^Effort/)) < (await x(/^What the agent may do/)), true);
+  const x = async (name) => { const b = await button(name).boundingBox(); return b.y * 10000 + b.x; };
+  assert.equal((await x(/^Model/)) < (await x(/^What the agent may do/)), true);
   // How the agent itself asks stands with when weft asks, and is not mixed up with it.
   await button(/^What the agent may do/).click();
   await shoot("permission");
@@ -413,6 +418,7 @@ test("with several agents, none is first until the person says so", async () => 
   await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
   while (await win.locator(".menu .pick").count()) {
     const n = await win.locator(".menu .pick").count();
+    await win.locator(".menu .item.two").first().hover();
     await win.locator(".menu .item .icon").first().click();
     await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
     await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");

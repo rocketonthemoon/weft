@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // A goal is what the person wants an agent to reach by itself: "/goal all tests pass". After each turn weft checks the
@@ -59,8 +60,14 @@ func (r *Request) goalIn() (text string, is bool) {
 		return "", false
 	}
 	rest, is := strings.CutPrefix(strings.TrimSpace(r.Text), "/goal")
-	if !is || rest != "" && !unicode.IsSpace(rune(rest[0])) {
+	if !is {
 		return "", false
+	}
+	if rest != "" {
+		first, _ := utf8.DecodeRuneInString(rest)
+		if !unicode.IsSpace(first) {
+			return "", false
+		}
 	}
 	return strings.TrimSpace(rest), true
 }

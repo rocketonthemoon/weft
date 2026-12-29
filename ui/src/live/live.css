@@ -22,7 +22,7 @@ html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03", "tnum"; font-optical-sizing: none; user-select: none; }
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease; }
-button:active:enabled:not(.row, .pick, .head, .sum, .tab, [role="tab"]) { transform: scale(0.97); }
+button:active:enabled:not(.row, .pick, .head, .sum, .tab, [role="tab"], [role="menuitem"], [role="menuitemradio"]) { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:enabled { transform: none; } }
 input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
@@ -31,7 +31,7 @@ input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 ::-webkit-scrollbar-corner { background: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* On a light button the ring lies around it, and on a light tool it is dark. */
-button:is(.go, .send, .asks):focus-visible { outline-offset: 2px; }
+button:is(.go, .send, .asks, .qsend):focus-visible { outline-offset: 2px; }
 :is([role="toolbar"] button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"])):focus-visible { outline-color: var(--on); outline-offset: -4px; }
 ::selection { background: var(--edge); color: var(--ink-hi); }
 /* Lists to choose from open in weft's own look. */

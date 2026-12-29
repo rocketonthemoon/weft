@@ -36,19 +36,22 @@ export class Drafts {
 
   #text() {
     const k = this.#get();
-    const empty = !k.draft || (!k.draft.text.trim() && !k.draft.images.length && !k.draft.about && !k.draft.marks.length && !k.draft.files.length);
+    const empty = !k.draft || (!k.draft.text.trim() && !k.draft.more?.trim() && !k.draft.images.length && !k.draft.about && !k.draft.marks.length && !k.draft.files.length);
     return k.tabs.length || !empty || Object.keys(k.others ?? {}).length ? JSON.stringify({ ...k, draft: empty ? null : k.draft }) : "";
   }
 
   async #write() {
     this.#since = 0;
+    const folder = this.#folder;
     const text = this.#text();
-    if (text === this.#last || !shell) return;
+    if (!folder || text === this.#last || !shell) return;
     try {
-      await shell.keepDraft(this.#folder, text);
+      await shell.keepDraft(folder, text);
+      if (folder !== this.#folder) return;
       this.#last = text;
       this.problem = "";
     } catch (e) {
+      if (folder !== this.#folder) return;
       this.problem = "weft can't keep what you did not save, so save it yourself: " + (/ENOSPC/.test(String(e)) ? "the disk is full." : "its own folder can't be written.");
       throw e;
     }

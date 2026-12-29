@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 )
 
 // What is left of the person's plan. Only the provider knows it. An agent hands it on with quota/status, a part of the protocol
@@ -106,11 +108,12 @@ func (a *aside) Read(b []byte) (int, error) {
 func (a *aside) takes(line []byte) bool {
 	if !a.met && bytes.Contains(line, []byte(`"agentCapabilities"`)) {
 		var m struct {
-			Result struct {
-				AgentCapabilities struct{ Quota *struct{} }
+			Method string
+			Result *struct {
+				AgentCapabilities *struct{ Quota *struct{} }
 			}
 		}
-		if json.Unmarshal(line, &m) == nil {
+		if json.Unmarshal(line, &m) == nil && m.Method == "" && m.Result != nil && m.Result.AgentCapabilities != nil {
 			a.mu.Lock()
 			a.met, a.can = true, m.Result.AgentCapabilities.Quota != nil
 			a.mu.Unlock()
@@ -196,9 +199,10 @@ func (p *process) quota(ctx context.Context) (Quota, error) {
 }
 
 func signFirst(t *thread, err error, m *Manager) error {
+	var need *acp.RequestError
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if t.head.Status == SignIn {
+	if t.head.Status == SignIn || (errors.As(err, &need) && need.Code == -32000) {
 		return Refused("Sign in first. Then weft can ask what is left.")
 	}
 	return Refused("The agent could not start: " + plain(err))

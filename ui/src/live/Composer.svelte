@@ -5,6 +5,7 @@
   import { isDesign } from "./draw.svelte.ts";
   import { key as onKey } from "./shortcuts.ts";
   import Pick from "./Pick.svelte";
+  import ModelPick from "./ModelPick.svelte";
   import Marks from "./Marks.svelte";
 
   import { many } from "./usage.ts";
@@ -56,12 +57,13 @@
         if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
         const { more, ...r } = $state.snapshot(draft) as Request;
         if (more) r.text = `${r.text}\n\n---\n${more}`;
+        const project = agents.project;
         const from = agents.open;
         draft = { text: "", images: [], about: null, marks: [], files: [] };
         was = "";
         found = [];
         sending = false;
-        await onanswer("custom", r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+        await onanswer("custom", r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
       } finally {
         sending = false;
       }
@@ -81,12 +83,13 @@
       if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
       const from = agents.open;
       draft = { text: "", images: [], about: null, marks: [], files: [] };
       was = "";
       found = [];
       sending = false;
-      await onanswer(choice, r).catch((e) => { back(from, r); if (agents.open === from) fail(e); else onerror(e); });
+      await onanswer(choice, r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
     } finally {
       sending = false;
     }
@@ -112,7 +115,7 @@
       hint = "Choose a model before sending.";
       opened = primaryModel.id;
     } else {
-      hint = "Loading models — choose one before sending.";
+      hint = "Loading models. Choose one before sending.";
       if (t) { wants = true; wantId = t.id; }
       else first();
     }
@@ -184,6 +187,7 @@
       }
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
       let from = agents.open;
       // At once: what is typed while it is being sent is the next message.
       draft = { text: "", images: [], about: null, marks: [], files: [] };
@@ -196,6 +200,7 @@
       try {
         await agents.send(r, false, now, (id) => { from = id; });
       } catch (e) {
+        if (agents.project !== project) return;
         back(from, r);
         if (agents.open === from) fail(e);
         else onerror(e);
@@ -363,14 +368,17 @@
   const mode = $derived(offered.find((o) => o.category === "mode"));
   // Weft can only promise for the agent's own tools what a mode of the agent does.
   const ways = $derived([
-    { id: "ask", name: "Ask always", about: mode && !mode.asks ? `Before everything except looking that goes through weft. ${name} has no way to always ask for the rest` : "Before everything except looking, also files and commands" },
-    { id: "risky", name: "Ask for risky", about: `Before weft pushes, uses a terminal or does something else that is risky.${mode ? ` For its own commands, ${name} goes by its choice below` : ""}` },
-    { id: "full", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
+    { id: "ask", icon: "lock", name: "Ask always", about: mode && !mode.asks ? `Before everything except looking that goes through weft. ${name} has no way to always ask for the rest` : "Before everything except looking, also files and commands" },
+    { id: "risky", icon: "shield", name: "Ask for risky", about: `Before weft pushes, uses a terminal or does something else that is risky.${mode ? ` For its own commands, ${name} goes by its choice below` : ""}` },
+    { id: "full", icon: "shield-alert", name: "Full access", about: `Never. Also says yes when ${name} itself asks` },
   ]);
-  const way = $derived(ways.find((w) => w.id === t?.access)?.name ?? "");
+  const wayItem = $derived(ways.find((w) => w.id === t?.access) ?? ways[1]);
+  const way = $derived(wayItem.name);
   const order = (o: Option) => ["model", "thought_level"].indexOf(o.category || o.id) + 1 || 3;
   const models = $derived(offered.filter((o) => o !== mode).sort((a, b) => order(a) - order(b)));
   const primaryModel = $derived(models.find((o) => (o.category || o.id) === "model") ?? models[0]);
+  const effort = $derived(models.find((o) => o !== primaryModel && (o.category || o.id) === "thought_level"));
+  const extraModels = $derived(models.filter((o) => o !== primaryModel && o !== effort));
   const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;
   // Require an explicit model choice on every fresh thread (when multiple models exist) so a new thread never silently spends credits on an expensive default.
   let chosenModel = $state<Record<string, boolean>>({});
@@ -404,11 +412,22 @@
       if (seq !== preloadSeq) return;
       preloadState = "idle";
       if (wants && agents.open === id) wantId = id;
-    }, () => {
-      if (seq === preloadSeq) preloadState = "failed";
+    }, (e) => {
+      if (seq !== preloadSeq) return;
+      preloadState = "failed";
+      if (wants) {
+        wants = false;
+        wantId = "";
+        onerror(e);
+      }
     });
   }
   $effect(() => {
+    if (wantId && agents.open !== wantId) {
+      wants = false;
+      wantId = "";
+      return;
+    }
     if (wants && wantId && agents.open === wantId && t && t.status !== "starting") {
       wants = false;
       wantId = "";
@@ -437,12 +456,20 @@
     });
   }
   const src = (p: Picture) => `data:${p.mime};base64,${p.data}`;
-  const set = (option: string, value: string) => {
-    if (t && primaryModel && option === primaryModel.id) {
-      chosenModel = { ...chosenModel, [t.id]: true };
-      if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+  const set = async (option: string, value: string): Promise<boolean> => {
+    const tid = t?.id;
+    const isPrimary = !!tid && !!primaryModel && option === primaryModel.id;
+    try {
+      await agents.act("option", { option, value });
+      if (isPrimary && tid) {
+        chosenModel = { ...chosenModel, [tid]: true };
+        if (hint.startsWith("Choose a model") || hint.startsWith("Loading models")) hint = "";
+      }
+      return true;
+    } catch (e) {
+      onerror(e);
+      return false;
     }
-    return agents.act("option", { option, value }).catch(onerror);
   };
 </script>
 
@@ -486,7 +513,7 @@
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
   <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => { preload(); look(); }} onfocus={preload} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
     aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
-    placeholder={(no || free) ? (isQuestion ? "Answer above, or reply with custom text…" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
+    placeholder={(no || free) ? (isQuestion ? "Answer above, or write your own answer" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
@@ -515,17 +542,27 @@
       {#if !t || (t.status === "starting" && !models.length)}
         <button class="option" class:warn={needsModel} disabled={!!t || (wants && !agents.open)} title="Choose the model and how hard it thinks" onclick={first}>{t || (wants && !agents.open) ? "Loading models…" : "Choose model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
-      {#each models as o (o.id)}
-        {@const pickFirst = modelUnpicked && o === primaryModel}
-        <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label={pickFirst ? `${o.name}: Choose model` : `${o.name}: ${said(o)}`} title={pickFirst ? `Choose a ${o.name.toLowerCase()} before sending (default: ${said(o)})` : o.name} menu={o.name} warn={pickFirst} disabled={t?.status === "starting"} onclosed={() => box.focus()}
-          groups={[{ value: pickFirst ? "" : o.value, items: o.values, take: (v) => set(o.id, v) }]}><span>{#if pickFirst}Choose model{:else}{#if order(o) > 1}<span class="d">{o.name}</span>{" "}{/if}{said(o).replace(/ \(recommended\)$/i, "")}{/if}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+      {#if primaryModel}
+        <ModelPick
+          bind:open={() => opened === primaryModel.id, (v) => { if (v) opened = primaryModel.id; else if (opened === primaryModel.id) opened = ""; }}
+          model={primaryModel}
+          {effort}
+          unpicked={modelUnpicked}
+          disabled={t?.status === "starting"}
+          onpick={set}
+          onclosed={() => box.focus()}
+        />
+      {/if}
+      {#each extraModels as o (o.id)}
+        <Pick bind:open={() => opened === o.id, (v) => { if (v) opened = o.id; else if (opened === o.id) opened = ""; }} label="{o.name}: {said(o)}" title={o.name} menu={o.name} disabled={t?.status === "starting"} onclosed={() => box.focus()}
+          groups={[{ value: o.value, items: o.values, take: (v) => set(o.id, v) }]}><span><span class="d">{o.name}</span>{" "}{said(o).replace(/ \(recommended\)$/i, "")}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
       {/each}
       </div>
       {#if t}
-        <Pick end label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
-          groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, ...w })), take: (access) => agents.act("access", { access }).catch(onerror) },
-            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
-          last={{ name: "Choose what agents can do", take: onpowers }}><i aria-hidden="true" class="codicon codicon-shield"></i><span>{way}{#if mode && t.access !== "full"}{" "}<span class="d">{name}: {said(mode)}</span>{/if}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
+        <Pick end iconOnly label="What the agent may do in weft: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" title="You are asked first: {way}{mode ? `. ${name} itself: ${said(mode)}` : ''}" menu="When you are asked first" warn={t.access === "full"} onclosed={() => box.focus()}
+          groups={[{ name: "In weft", value: t.access, items: ways.map((w) => ({ value: w.id, icon: w.icon, warn: w.id === "full", name: w.name, about: w.about })), take: (access) => agents.act("access", { access }).catch(onerror) },
+            ...(mode ? [{ name: t.access === "full" ? `${name} itself. weft says yes for you now` : `${name} itself, for its own files and commands`, warn: t.access === "full", value: mode.value, items: mode.values, take: (v: string) => set(mode.id, v) }] : [])]}
+          last={{ name: "Choose what agents can do", take: onpowers }}><i aria-hidden="true" class="codicon codicon-{wayItem.icon}"></i></Pick>
       {/if}
     </div>
   {/if}
@@ -545,19 +582,12 @@
   .words.first:hover { background: var(--blue-hover); }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-left: -4px; }
   .space { flex: 1; }
-  .set { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 6px 0 0; container-type: inline-size; z-index: 7; } /* its menus lie over the thread and UsageStrip above .composer */
-  .models { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  /* Little room: two rows, not three. */
-  .models + :global(*) { margin-left: auto; }
-  @container (max-width: 420px) {
-    .models { gap: 5px; }
-    .models + :global(*) { margin-left: 0; }
-    .models :global(.option) { gap: 3px; padding: 0 3px 0 6px; }
-  }
+  .set { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
+  .models { display: flex; flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; min-width: 0; }
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
-  .option:hover:enabled { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
-  .option:disabled { cursor: default; }
+  .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
   .option i { font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
@@ -586,14 +616,14 @@
   .pic-what b { display: grid; place-items: center; flex: none; width: 16px; height: 16px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border-radius: 2px; background: var(--over); font: 12px/24px var(--mono); }
-  .chip.page { background: var(--over); color: var(--ink-hi); }
+  .chip.page { color: var(--ink-hi); }
   .chip.page i { color: inherit; }
   .chip i { font-size: 14px; color: var(--ink-3); }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 2px; }
   .chip button:hover { background: var(--hover-2); }
   .warn { margin: 0; color: var(--weld); font-size: 12px; }
-  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 7; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 8; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; cursor: pointer; }
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }

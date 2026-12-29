@@ -311,6 +311,7 @@ func (s *Server) handTools() {
 				openPages = got.Names
 			}
 			cancel()
+			access := u.Access() // call before s.mu.Lock() to prevent AB-BA deadlock with m.mu -> Checks.Now()
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			folder := u.ss.project.Folder
@@ -346,7 +347,7 @@ func (s *Server) handTools() {
 				Checks    []check   `json:"checksAfterYourChanges"`
 				Asks      string    `json:"personIsAsked"`
 			}{folder, s.app, pages, openPages, u.ss.approved, []program{}, []check{},
-				map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[u.Access()]}
+				map[string]string{agent.AskAlways: "for every step", agent.AskRisky: "for risky steps, such as commands", agent.Full: "for nothing"}[access]}
 			if u.ss.checks.set && !u.ss.checks.asks {
 				for _, c := range u.ss.checks.list {
 					if c.On {

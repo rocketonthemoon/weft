@@ -7,7 +7,15 @@
   let { goal, by, busy, checking, ondo, oncheck }: { goal: Goal; by: string; busy: boolean; checking: boolean; ondo: (what: "pause" | "resume" | "clear") => void; oncheck: () => void } = $props();
   let now = $state(Date.now());
   let whole = $state(false); // all of its text shows
-  $effect(() => { const t = setInterval(() => (now = Date.now()), 1000); return () => clearInterval(t); });
+  $effect(() => {
+    void goal.text;
+    whole = false;
+  });
+  $effect(() => {
+    if (!goal.since || goal.paused) return;
+    const t = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(t);
+  });
   const spent = $derived(took(Math.max(0, Math.round((goal.spent + (goal.since ? now - goal.since : 0)) / 1000)) * 1000));
 </script>
 

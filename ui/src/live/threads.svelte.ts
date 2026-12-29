@@ -46,8 +46,10 @@ export class Threads {
         curRight = right;
         if (right) {
           rightWatch.observe(right, { childList: true, subtree: false });
-          for (const part of right.querySelectorAll(":scope > .part")) rightWatch.observe(part, { attributes: true, attributeFilter: ["class"], subtree: false });
         }
+      }
+      if (right) {
+        for (const part of right.querySelectorAll(":scope > .part")) rightWatch.observe(part, { attributes: true, attributeFilter: ["class"], subtree: false });
       }
       if (thread !== curThread) {
         threadWatch.disconnect();

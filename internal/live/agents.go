@@ -155,19 +155,28 @@ func (s *Server) agentRoutes() {
 		thread
 		Path string
 	}) (any, error) {
-		defer s.oldChecks(m)
-		return left(m.Reject(ctx, in.Thread, in.Path))
+		files, err := m.Reject(ctx, in.Thread, in.Path)
+		if err == nil && len(files) >= 0 {
+			s.oldChecks(m)
+		}
+		return left(files, err)
 	})
 	threads(s, "/live/threads/unreject", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
-		defer s.oldChecks(m)
-		return done, m.Unreject(ctx, in.Thread)
+		err := m.Unreject(ctx, in.Thread)
+		if err == nil {
+			s.oldChecks(m)
+		}
+		return done, err
 	})
 	threads(s, "/live/threads/undo", func(ctx context.Context, m *agent.Manager, in struct {
 		thread
 		Entry int
 	}) (any, error) {
-		defer s.oldChecks(m)
-		return left(m.Undo(ctx, in.Thread, in.Entry))
+		files, err := m.Undo(ctx, in.Thread, in.Entry)
+		if err == nil {
+			s.oldChecks(m)
+		}
+		return left(files, err)
 	})
 	threads(s, "/live/threads/hunk", func(ctx context.Context, m *agent.Manager, in struct {
 		thread
@@ -181,7 +190,7 @@ func (s *Server) agentRoutes() {
 		if !in.Keep {
 			s.oldChecks(m)
 		}
-		return m.Review(ctx, in.Thread)
+		return m.Review(context.WithoutCancel(ctx), in.Thread)
 	})
 	s.handle("GET /live/files", s.withSession(func(r *http.Request, ss *session) (any, error) {
 		q := r.URL.Query().Get("q")
@@ -190,7 +199,9 @@ func (s *Server) agentRoutes() {
 		}
 		return findFiles(s.listed(r.Context(), ss, time.Second), q), nil // it may be new
 	}))
-	s.handle("GET /live/output", s.lastOutput)
+	s.handle("GET /live/output", s.withSession(func(r *http.Request, ss *session) (any, error) {
+		return s.lastOutputFor(ss, r.URL.Query().Get("id"))
+	}))
 }
 
 func left(files []string, err error) (any, error) {
@@ -369,13 +380,13 @@ func quoteArg(s string, windows bool) (string, error) {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 }
 
-// lastOutput is the end of what a process printed, for a request to an agent.
-func (s *Server) lastOutput(r *http.Request) (any, error) {
+// lastOutputFor is the end of what a process printed, for a request to an agent.
+func (s *Server) lastOutputFor(ss *session, id string) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session != nil {
-		for _, p := range s.session.procs {
-			if p.ID == r.URL.Query().Get("id") {
+	if ss != nil {
+		for _, p := range ss.procs {
+			if p.ID == id {
 				b := p.past[max(0, len(p.past)-6<<10):]
 				return map[string]string{"text": strings.ToValidUTF8(term.Plain(b), "")}, nil
 			}
@@ -406,12 +417,20 @@ func listFiles(ctx context.Context, dir string, withGit bool) ([]string, bool) {
 	if withGit {
 		out, err = cmd.Output()
 	}
+	truncated := false
 	if err == nil {
 		all = strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	} else {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || ctx.Err() != nil || len(all) > 50_000 {
+			if ctx.Err() != nil {
 				return fs.SkipAll
+			}
+			if len(all) > 50_000 {
+				truncated = true
+				return fs.SkipAll
+			}
+			if err != nil {
+				return nil
 			}
 			if d.IsDir() && p != dir && (strings.HasPrefix(d.Name(), ".") || !withGit && madeIn[d.Name()] || d.Name() == "node_modules") {
 				return fs.SkipDir
@@ -422,7 +441,7 @@ func listFiles(ctx context.Context, dir string, withGit bool) ([]string, bool) {
 			return nil
 		})
 	}
-	return slices.DeleteFunc(all, func(f string) bool { return f == "" }), ctx.Err() == nil
+	return slices.DeleteFunc(all, func(f string) bool { return f == "" }), ctx.Err() == nil && !truncated
 }
 
 // listing is the list of files as it was read last. Reading it means looking into every folder.

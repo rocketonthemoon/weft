@@ -68,7 +68,7 @@
   {@const q = tool.question}
   {@const opts = tool.choices.filter((c) => c.kind === "question_option")}
   <div class="cards asks qcard" role="group" aria-label="Question from {by}">
-    <div class="who"><State is="asks" /><h3>{by} asks you</h3>{#if q.multi}<span class="qhint">Select one or more</span>{/if}</div>
+    <div class="who"><State is="asks" /><h3>{by} asks you</h3>{#if q.multi}<span class="qhint">Choose one or more</span>{/if}</div>
     <p class="qtext">{q.text}</p>
     <div class="qopts">
       {#each opts as c, i (c.id)}
@@ -87,9 +87,9 @@
       {/each}
     </div>
     <form class="qother" onsubmit={q.multi ? (e) => { e.preventDefault(); submitMulti(); } : submitOther}>
-      <input type="text" placeholder="Other answer…" aria-label="Other answer" bind:value={otherText} spellcheck="false" />
+      <input type="text" placeholder="Other answer" aria-label="Other answer" bind:value={otherText} spellcheck="false" />
       {#if q.multi}
-        <button class="qsend" disabled={!picked.length && !otherText.trim()}>Submit</button>
+        <button class="qsend" disabled={!picked.length && !otherText.trim()}>Send</button>
       {:else}
         <button class="qsend" disabled={!otherText.trim()}>Reply</button>
       {/if}
@@ -226,23 +226,23 @@
   .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }
   .line.subtle { opacity: 0.72; }
-  .qhint { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
+  .qhint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
   .qtext { margin: 10px 0 8px; color: var(--ink-hi); font-size: 13px; line-height: 19px; }
   .qopts { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
-  .qopt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 3px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
-  .qopt:hover, .qopt:focus-visible { border-color: var(--ink-hi); background: var(--raised); color: var(--ink-hi); }
-  .qopt.on { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }
+  .qopt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
+  .qopt:hover, .qopt:focus-visible { border-color: var(--ink-hi); background: var(--hover-2); color: var(--ink-hi); }
+  .qopt.on { border-color: var(--blue); background: var(--hover-2); color: var(--ink-hi); }
   .qnum { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: -1px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   .qopt.on .qnum { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .qlabel { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
   .qother { display: flex; gap: 6px; margin-top: 2px; }
-  .qother input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
-  .qother input:focus { border-color: var(--ink-hi); outline: 0; }
+  .qother input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  .qother input:focus { border-color: var(--ink-hi); }
   .qsend { flex: none; height: 28px; padding: 0 12px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .qsend:hover:enabled { background: var(--blue-hover); }
-  .qsend:disabled { background: var(--panel); color: var(--off); cursor: default; }
-  .qdone { display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--raised); }
-  .qdone-head { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 12.5px; }
+  .qsend:disabled { background: var(--over); color: var(--off); cursor: default; }
+  .qdone { display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; border: 0; border-radius: 0; background: var(--raised); }
+  .qdone-head { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 12px; }
   .qdone-head i { flex: none; font-size: 13px; color: var(--ink-3); }
-  .qdone-ans { display: flex; align-items: center; gap: 8px; color: var(--ink-hi); font-size: 12.5px; font-weight: 500; }
+  .qdone-ans { display: flex; align-items: center; gap: 8px; color: var(--ink-hi); font-size: 12px; font-weight: 600; }
 </style>

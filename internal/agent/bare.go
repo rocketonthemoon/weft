@@ -20,7 +20,11 @@ var bareKinds = map[string]string{
 // bare fills in what a tool does from its input if the title is only the tool's name and the kind says nothing.
 func (m *Manager) bare(x *Tool, input json.RawMessage) {
 	if x.guess != "" { // more of the input came
-		x.Title, x.Kind, x.guess = x.guess, "other", ""
+		x.Title = x.guess
+		if x.Kind == "" || x.Kind == "other" || x.Kind == bareKinds[strings.ToLower(x.guess)] {
+			x.Kind = "other"
+		}
+		x.guess = ""
 	}
 	if x.weft != "" || x.Kind != "" && x.Kind != "other" || !bareName.MatchString(x.Title) {
 		return
@@ -40,7 +44,24 @@ func (m *Manager) bare(x *Tool, input json.RawMessage) {
 	name := x.Title
 	kind := bareKinds[strings.ToLower(name)]
 	if kind == "execute" {
-		if c := one("command", "cmd", "script"); c != "" {
+		c := one("command", "cmd", "script")
+		if c == "" {
+			for _, n := range []string{"command", "cmd", "script"} {
+				if arr, ok := in[n].([]any); ok && len(arr) > 0 {
+					var parts []string
+					for _, el := range arr {
+						if s, ok := el.(string); ok {
+							parts = append(parts, s)
+						}
+					}
+					if len(parts) > 0 {
+						c = Plain(strings.Join(parts, " "))
+						break
+					}
+				}
+			}
+		}
+		if c != "" {
 			x.Title, x.Kind, x.guess = c, kind, name
 		}
 		return
@@ -56,7 +77,11 @@ func (m *Manager) bare(x *Tool, input json.RawMessage) {
 		x.Files = []Place{{Path: m.name(p)}}
 		x.Title = name + " " + x.Files[0].Path
 	case kind == "search":
-		x.Title = name + " " + one("pattern", "query", "path")
+		q := one("pattern", "query", "path")
+		if q == "" {
+			return
+		}
+		x.Title = name + " " + q
 	default:
 		x.Title = name + ": " + short(what)
 	}

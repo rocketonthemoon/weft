@@ -35,10 +35,13 @@ type process struct {
 // lane is the way to an agent. It keeps the first error: what failed there was never received.
 type lane struct {
 	io.WriteCloser
+	mu    sync.Mutex
 	broke atomic.Pointer[error]
 }
 
 func (l *lane) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	n, err := l.WriteCloser.Write(b)
 	if err != nil {
 		l.broke.CompareAndSwap(nil, &err)

@@ -180,7 +180,7 @@ func (a *Agents) Try(ctx context.Context, id, dir string) (string, error) {
 	if err != nil {
 		return "", Refused(err.Error())
 	}
-	m := &Manager{dir: dir, roots: []string{dir}, closed: true} // it has no thread, so it gets nothing
+	m := &Manager{dir: dir, roots: []string{dir}, closed: true, heads: map[*thread]bool{}, dirty: map[*thread]map[*Entry]bool{}} // it has no thread, so it gets nothing
 	p, err := launch(ctx, c, dir, env, &client{m, newThread("", id)})
 	if err != nil {
 		return "", Refused(plain(err))

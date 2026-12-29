@@ -285,9 +285,22 @@ func (s turnstile) unlock() { <-s }
 
 // checked is what follows from the checks. m.mu is held.
 func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err error) {
+	if t.checking != nil && t.checking != mine {
+		return // superseded by a newer check run; do not mutate shared entry, ours, or halted
+	}
 	e.Checks = slices.Clone(e.Checks)
 	if len(e.Checks) == 0 && (err == nil || errors.Is(err, context.Canceled)) {
 		e.Checks = []Check{{Status: CheckStopped}}
+	}
+	for i := range e.Checks {
+		if e.Checks[i].Status == CheckRuns {
+			e.Checks[i].Status = CheckStopped
+		}
+	}
+	if t.checking != mine || m.closed { // stopped or closed with no replacement run
+		m.entryChanged(t, e)
+		m.save(t)
+		return
 	}
 	m.halted = err != nil || slices.ContainsFunc(e.Checks, func(c Check) bool { return c.Status == CheckRuns || c.Status == CheckStopped })
 	var broken []Check
@@ -296,8 +309,6 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 	for i := range e.Checks {
 		c := &e.Checks[i]
 		switch {
-		case c.Status == CheckRuns:
-			c.Status = CheckStopped
 		case c.Status == CheckPassed:
 			delete(t.ours, c.Name)
 		case c.Status != CheckFailed:
@@ -318,11 +329,6 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 			}
 			t.ours[c.Name] = saidOf(*c)
 		}
-	}
-	if t.checking != mine || m.closed {
-		m.entryChanged(t, e)
-		m.save(t)
-		return
 	}
 	t.checking = nil
 	t.head.Status = Idle
