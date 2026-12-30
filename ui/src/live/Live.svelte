@@ -127,6 +127,24 @@
       if (r?.no) throw new No(r.no);
       return r?.is ?? null;
     },
+    async captureDesign(spec, scale) {
+      const p = project;
+      if (!p) throw new No("No project is open.");
+      const hash = spec.indexOf("#");
+      const rawFile = (hash >= 0 ? spec.slice(0, hash) : spec).trim();
+      const boardName = hash >= 0 ? spec.slice(hash + 1).trim() : "";
+      const file = inProject(rawFile);
+      if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
+      const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+      if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+      const all = await artboards(f.text, file, p.id);
+      if (!all.length) throw new No('It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+      const chosen = boardName ? all.find((x) => x.path === boardName) : all[0];
+      if (!chosen) throw new No(`Artboard not found: ${boardName}. Available artboards: ${all.map((x) => x.path).join(", ")}.`);
+      const png = await core.shell?.draw(chosen.html, chosen.path, scale === 2 ? 2 : 1);
+      if (!png) throw new No(`No picture could be taken for artboard ${chosen.path}.`);
+      return { png, label: `${file}#${chosen.path}` };
+    },
     web: (m, left) => webs.run(m, left),
     async other(m, spot, left) {
       const i = m.in;
@@ -416,7 +434,7 @@
 
   let saves = $state(0);
   let follow = $state(false);
-  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
+  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(false, [path]); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
   $effect(() => { void chosenSettings.now["files.autoSave"]; untrack(() => code.chose()); });
 
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
@@ -607,7 +625,7 @@
     // Another branch is checked out, here or in a terminal.
     moved: () => { saves++; design.none(); code.check().catch(() => {}); refresh(true); },
     // By another editor, a tool or git. While an agent works, the page waits until it is done.
-    changed: (when) => { saves++; if (!agents.busy && when > refreshed) refresh(); },
+    changed: (when, files) => { saves++; if (!agents.busy && when > refreshed) refresh(false, files); },
   });
   $effect(() => {
     const shown = left === "git"; // opening it shows how it is now, not how it was some seconds ago
@@ -941,7 +959,7 @@
     const done = agents.threads.filter((t) => t.status === "idle" && t.turns > (heard[t.id] ?? Infinity));
     for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(false, ended.flatMap((t) => t.files.map((f) => f.path))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -2206,10 +2224,33 @@
     await core.shell?.clearCache?.();
     for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
-  function refresh(anyway = false) {
+  async function refreshCss(files: string[]) {
+    const active = canvas.frames;
+    if (!core.shell || !active.length) return false;
+    const results = await Promise.all(active.map((f) =>
+      core.shell!.ask(f.name, "swapStyle", files).catch(() => null) as Promise<{ swapped?: number } | null>
+    ));
+    return results.some((r) => (r?.swapped ?? 0) > 0) && results.every((r) => r !== null);
+  }
+  function refresh(anyway = false, files?: string[]) {
     refreshed = Date.now();
     stills.all();
     const p = processes.find((x) => x.pages && x.address === canvas.origin);
+    const cssOnly = !anyway && !!files?.length && files.every((f) => /\.css$/i.test(f));
+    if (cssOnly) {
+      changesReady = false;
+      void refreshCss(files!).then((swapped) => {
+        if (swapped) return;
+        if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
+          void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
+            for (const a of [...canvas.artboards]) model.reload(canvas, a);
+          });
+        } else if (canvas.artboards.length) {
+          changesReady = true;
+        }
+      });
+      return;
+    }
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
       changesReady = false;
       void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {

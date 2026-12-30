@@ -7,7 +7,7 @@ import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 export interface Errand { what: string; thread: string; by: string; in: Input }
 type Target = string | { element?: string; selector?: string; role?: string; text?: string };
 interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
-interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
 
 const isScrollDir = (t?: string) => /^(up|down|top|bottom)$/.test(t ?? "");
 const isWheelDir = (t?: string) => /^(up|down|left|right)$/i.test((t ?? "").trim()) || /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test((t ?? "").trim());
@@ -71,6 +71,7 @@ interface Weft {
   reloaded?(): void; // called after a hard reload initiated by an agent
   picture(name: string): Promise<string | null>;
   capturePage?(name: string, opts: { viewport?: { width: number; height: number }; fullPage?: boolean; selector?: string; rect?: { x: number; y: number; width: number; height: number }; scale?: number }): Promise<string | null>;
+  captureDesign?(spec: string, scale?: number): Promise<{ png: string; label: string }>;
   show(a: Artboard): void; // unless the person is busy
   /** Pages of the web, in tabs of their own. */
   web(m: Errand, left: () => boolean): Promise<object>;
@@ -490,6 +491,10 @@ export class Hands {
       const note = [clearNote, countNote].filter(Boolean).join(" ");
       return lines.length ? { page, text: note, says: lines.join("\n") } : { page, text: note || `${page} logged nothing.` };
     }
+    if (m.what === "audit") {
+      const res = await this.#ask<Record<string, unknown>>(name, "layoutAudit");
+      return { page, text: JSON.stringify(res) };
+    }
     if (m.what === "wait") return this.#wait(m, name, now);
     if (m.what === "picture") {
       const parseVp = (raw?: string): { width: number; height: number } | undefined => {
@@ -507,6 +512,13 @@ export class Hands {
       const fullPage = i.fullPage === true;
       const rawEl = (i.element ?? "").trim();
       const wantsHeadless = Boolean(viewport || fullPage || rawEl || scale);
+      let png: string | null = null;
+      const details = [
+        viewport ? `${viewport.width}x${viewport.height}` : "",
+        fullPage ? "full page" : "",
+        rawEl ? `element ${rawEl}` : "",
+        scale && scale > 1 ? `scale ${scale}x` : "",
+      ].filter(Boolean);
       if (wantsHeadless && this.#weft.capturePage) {
         let selector: string | undefined;
         let rect: { x: number; y: number; width: number; height: number } | undefined;
@@ -522,19 +534,44 @@ export class Hands {
             }
           }
         }
-        const png = await this.#weft.capturePage(name, { ...(viewport ? { viewport } : {}), ...(fullPage ? { fullPage } : {}), ...(selector ? { selector } : {}), ...(rect ? { rect } : {}), ...(scale ? { scale } : {}) });
+        png = await this.#weft.capturePage(name, { ...(viewport ? { viewport } : {}), ...(fullPage ? { fullPage } : {}), ...(selector ? { selector } : {}), ...(rect ? { rect } : {}), ...(scale ? { scale } : {}) });
         if (!png) throw new No("No picture could be taken.");
-        const details = [
-          viewport ? `${viewport.width}x${viewport.height}` : "",
-          fullPage ? "full page" : "",
-          rawEl ? `element ${rawEl}` : "",
-          scale && scale > 1 ? `scale ${scale}x` : "",
-        ].filter(Boolean);
-        return { page, png, text: details.length ? `${page} (${details.join(", ")}).` : `${page} as it is now.` };
+      } else {
+        png = (await this.#weft.picture(name)) ?? (await this.#weft.capturePage?.(name, {})) ?? null;
+        if (!png) throw new No("No picture could be taken. weft's window may be hidden or minimized; page_read works all the same.");
       }
-      const png = (await this.#weft.picture(name)) ?? (await this.#weft.capturePage?.(name, {})) ?? null;
-      if (!png) throw new No("No picture could be taken. weft's window may be hidden or minimized; page_read works all the same.");
-      return { page, png, text: `${page} as it is now.` };
+      const rawCompare = (i.compareTo ?? "").trim();
+      if (i.baseline === "save") {
+        const slot = rawCompare || page;
+        const r = (await this.#shell!.hands("diff-picture", name, { action: "save", slot, png })) as { is?: { slot: string; size: [number, number]; slots: number }; no?: string } | null;
+        if (!r || r.no || !r.is) throw new No(r?.no ?? "Could not save baseline picture.");
+        return { page, png, text: `Saved baseline "${r.is.slot}" (${r.is.size[0]}x${r.is.size[1]}).` };
+      }
+      if (i.baseline === "compare" || rawCompare) {
+        let comparePng: string | undefined;
+        let slot = rawCompare || page;
+        if (/\.weft(?:#.*)?$/i.test(rawCompare)) {
+          if (!this.#weft.captureDesign) throw new No("Cannot compare against a .weft design here.");
+          const design = await this.#weft.captureDesign(rawCompare, scale);
+          comparePng = design.png;
+          slot = design.label;
+        }
+        const r = (await this.#shell!.hands("diff-picture", name, { action: "compare", slot, png, ...(comparePng ? { comparePng } : {}) })) as { is?: { slot: string; changedPct: number; dirtyRects: { x: number; y: number; w: number; h: number }[]; sizeMismatch?: boolean; scaleMismatch?: boolean; baselineSize?: [number, number]; currentSize?: [number, number]; png?: string }; no?: string } | null;
+        if (!r || r.no || !r.is) throw new No(r?.no ?? "Could not compare pictures.");
+        const d = r.is;
+        if (d.changedPct === 0) {
+          return { page, text: `No visual diff vs "${d.slot}" (0%).` };
+        }
+        const mismatch = d.sizeMismatch && d.baselineSize && d.currentSize
+          ? ` (${d.scaleMismatch ? "scale" : "size"} mismatch: ${d.baselineSize[0]}x${d.baselineSize[1]} vs ${d.currentSize[0]}x${d.currentSize[1]})`
+          : "";
+        return {
+          page,
+          ...(d.png ? { png: d.png } : {}),
+          text: `Diff vs "${d.slot}": ${d.changedPct}% changed${mismatch}, dirtyRects=${JSON.stringify(d.dirtyRects)}`,
+        };
+      }
+      return { page, png, text: details.length ? `${page} (${details.join(", ")}).` : `${page} as it is now.` };
     }
     const use = this.#take(name, m);
     const wrong = await this.#wrongs(name);
