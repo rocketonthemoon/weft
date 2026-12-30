@@ -128,7 +128,7 @@
   .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--edge); border-radius: 2px; }
   .kinds i { font-size: 20px; }
   .kinds label:has(:checked), .parts label:has(:checked) { border-color: var(--blue); background: var(--sel); color: var(--ink-hi); }
-  label:has(.sr:focus-visible) { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
+  label:has(.sr:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
   .options { display: flex; flex-direction: column; gap: 8px; }
   .line { display: flex; align-items: center; justify-content: space-between; }
   .parts { display: flex; }

@@ -263,7 +263,7 @@
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
   .sep-sm { width: 1px; height: 14px; margin: 0 3px; background: var(--line); }
-  .go:disabled { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); cursor: default; opacity: 1; }
+  .go:disabled { opacity: 1; border: 1px solid transparent; background: var(--over); color: var(--off); cursor: default; }
   .message { position: relative; }
   textarea { display: block; width: 100%; min-height: 58px; max-height: 220px; field-sizing: content; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }

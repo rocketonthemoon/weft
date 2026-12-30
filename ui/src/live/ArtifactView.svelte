@@ -195,9 +195,9 @@
   .file-btn:hover { color: var(--ink-hi); border-color: var(--ink-hi); }
   .picker { position: relative; display: flex; align-items: center; flex: 0 1 200px; min-width: 110px; max-width: 100%; }
   .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
-  select { appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; line-height: 24px; cursor: pointer; }
+  select { display: block; appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; font-size: 12px; line-height: 24px; cursor: pointer; }
   select:hover { border-color: var(--ink-hi); color: var(--ink-hi); }
-  option { background: var(--field); }
+  option { background: var(--over); }
   .act { flex: none; height: 26px; padding: 0 8px; border-radius: 2px; color: var(--ink-2); white-space: nowrap; }
   .act:hover { background: var(--hover-2); color: var(--ink-hi); }
   .act.ok { color: var(--lichen); }
@@ -210,10 +210,11 @@
   .revise-form textarea { width: 100%; min-height: 60px; padding: 7px 9px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: vertical; user-select: text; }
   .revise-form textarea:focus { border-color: var(--ink-hi); }
   .choose { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
-  .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .choose:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .choose:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .go { height: 28px; padding: 0 14px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go:disabled { opacity: 1; background: var(--raised); color: var(--off); cursor: default; }
+  .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .doc { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 36px; }
   .doc-inner { max-width: 72ch; margin: 0 auto; }
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--ink-3); }

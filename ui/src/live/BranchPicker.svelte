@@ -107,7 +107,7 @@
     <div id="branches" role="listbox" aria-label="Branches">
       {#if list === null}<p class="loading" role="status">Loading branches…</p>{/if}
       {#each found as b, i (`${b.remote ?? ""}/${b.name}`)}
-        <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em>{b.title}</em></button>
+        <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span title={b.name}>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em title={b.title}>{b.title}</em></button>
       {/each}
       {#if canMake}<button id="branch-{found.length}" role="option" tabindex="-1" aria-selected={at === found.length} class:on={at === found.length} disabled={busy} onclick={make} onpointermove={() => (at = found.length)}><i aria-hidden="true" class="codicon codicon-add"></i><span>Create {fresh}</span><small>from {now}</small></button>{/if}
       {#if list && !rows}<p>There is no commit yet, so there is only this branch.</p>{/if}

@@ -29,9 +29,9 @@
   /* At the size of the interface at every zoom. */
   .bar { z-index: 2; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; padding: 0 4px 0 10px; white-space: nowrap; background: var(--over); color: var(--ink-hi); transform: scale(var(--u)); transform-origin: 0 0; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .bar span { overflow: hidden; text-overflow: ellipsis; }
-  .dot { flex: none; width: 14px; height: 6px; border-radius: 50%; background: var(--orchil); }
+  .dot { flex: none; width: 14px; height: 6px; border-radius: 2px; background: var(--orchil); }
   .bar button { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: 2px; background: var(--hover-2); color: var(--ink-hi); font: inherit; cursor: pointer; }
-  .bar button:hover:enabled { background: rgb(255 255 255 / 18%); }
+  .bar button:hover:enabled { background: color-mix(in srgb, var(--ink-hi) 18%, transparent); }
   .bar button.go { background: var(--blue); color: var(--on); }
   .bar button.go:hover { background: var(--blue-hover); }
   .bar button:disabled { opacity: 0.6; cursor: default; }

@@ -35,7 +35,7 @@
 
 {#if open}
   <section class="usage" aria-label="Usage" bind:this={section}>
-    <div class="line"><strong>Usage</strong><span class="by">{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={() => onclose()}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
+    <div class="line"><strong>Usage</strong><span class="by" title={by}>{by}</span><span class="space"></span><button class="icon" aria-label="Close" title="Close" onclick={() => onclose()}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     <div class="told" role={wrong ? "alert" : "status"}>
     {#if wrong}<p>{wrong}</p>
     {:else if untold}<p>{by} doesn't tell weft what is left of your plan. You can see it at your provider.</p>{#if own}<button class="do" onclick={own}>Ask it with its own command, /usage</button>{/if}
@@ -45,12 +45,12 @@
     {#if !wrong && !untold}
       {#each pools as p (p.poolId)}
         <div class="pool">
-          <div class="head"><h3>{p.label || p.poolId}</h3>{#if stands(p)}<span>{stands(p)}</span>{/if}<span class="space"></span>
+          <div class="head"><h3 title={p.label || p.poolId}>{p.label || p.poolId}</h3>{#if stands(p)}<span title={stands(p)}>{stands(p)}</span>{/if}<span class="space"></span>
             {#if p.url?.startsWith("https://")}<button class="link" title={p.url} onclick={() => onweb(p.url!)}>Manage</button>{/if}</div>
           {#if p.description}<p>{p.description}</p>{/if}
           {#each p.meters ?? [] as m (m.meterId)}
             <div class="meter" class:warn={m.status === "warning"} class:over={m.status === "exceeded"}>
-              <div class="row"><span class="name">{m.label || p.label || m.meterId}</span><span class="space"></span><span class="left">{left(m)}</span></div>
+              <div class="row"><span class="name" title={m.label || p.label || m.meterId}>{m.label || p.label || m.meterId}</span><span class="space"></span><span class="left">{left(m)}</span></div>
               {#if m.usedPercent !== undefined}<div class="bar" role="meter" aria-label={m.label || p.label || m.meterId} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.max(0, m.usedPercent))} aria-valuetext={left(m)}><i style:width="{Math.min(100, Math.max(0, m.usedPercent))}%"></i></div>{/if}
               {#if resets(m.resetsAt)}<div class="when">{resets(m.resetsAt)}</div>{/if}
             </div>
@@ -95,8 +95,9 @@
   .warn .bar i { background: var(--weld); }
   .over .bar i { background: var(--red); }
   button { min-height: 28px; border-radius: 2px; }
-  .do { padding: 3px 10px; border: 1px solid var(--edge); white-space: normal; text-align: left; }
-  .head .do { flex: none; }
+  .do { padding: 3px 10px; border: 1px solid var(--edge); }
+  .told .do { white-space: normal; text-align: left; }
+  .head .do { flex: none; white-space: nowrap; text-align: center; }
   .do:hover { background: var(--hover); border-color: var(--ink-hi); }
   .link { flex: none; padding: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }

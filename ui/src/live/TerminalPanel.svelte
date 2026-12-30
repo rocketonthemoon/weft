@@ -39,7 +39,7 @@
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="list" role="tablist" aria-label="Terminals" bind:this={listEl} use:tabRow={shown?.id} onkeydown={tabKey}>
       {#each processes as p (p.id)}
-        <button id="term-tab-{p.id}" class="row" role="tab" tabindex={p.id === shown?.id ? 0 : -1} aria-selected={p.id === shown?.id} aria-controls="term-panel" class:on={p.id === shown?.id} title={p.by ? `${p.by} opened this terminal` : p.address ? port(p) : undefined} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
+        <button id="term-tab-{p.id}" class="row" role="tab" tabindex={p.id === shown?.id ? 0 : -1} aria-selected={p.id === shown?.id} aria-controls="term-panel" class:on={p.id === shown?.id} title={[p.name, p.by ? `${p.by} opened this terminal` : p.address ? port(p) : ""].filter(Boolean).join(" — ")} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
       {/each}
     </div>
     <span class="space"></span>

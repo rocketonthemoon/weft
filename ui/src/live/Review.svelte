@@ -153,7 +153,7 @@
   .path:disabled { color: var(--ink-hi); }
   .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go:disabled { background: var(--over); }
+  .go:disabled { opacity: 1; border-color: transparent; background: var(--over); color: var(--off); cursor: default; }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 6px 16px 16px; }
   .hunk { margin-bottom: 14px; outline: 0; }
   .hunk:focus-visible .which b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }

@@ -80,8 +80,8 @@
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
   .option :global(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .option :global(i) { flex: none; font-size: 14px; }
-  .ways { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 310px; max-width: calc(100% - 16px); max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
-  .ways.more-below { box-shadow: inset 0 -10px 10px -8px rgba(0, 0, 0, 0.55), 0 0 0 3px var(--panel); }
+  .ways { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 310px; max-width: calc(100% - 16px); max-height: min(420px, 55vh); overflow: auto; padding: 4px; border-bottom: 1px solid transparent; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .ways.more-below { border-bottom-color: var(--edge); }
   .end { flex: 0 1 auto; max-width: 100%; }
   .end .ways { left: auto; right: 8px; }
   .option.compact { flex: none; justify-content: center; width: 26px; padding: 0; }

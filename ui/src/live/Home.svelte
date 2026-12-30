@@ -62,7 +62,7 @@
         <div class="line">
           {#if at}
             <span class="which"><i aria-hidden="true" class="codicon codicon-folder"></i>
-              <select aria-label="Project" value={at.id} onchange={(e) => (picked = Number(e.currentTarget.value))}>{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
+              <select aria-label="Project" title={at.name} value={at.id} onchange={(e) => (picked = Number(e.currentTarget.value))}>{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
           {:else}<button type="button" class="which" disabled={busy} onclick={onchoose}><i aria-hidden="true" class="codicon codicon-folder"></i>Choose a folder</button>{/if}
           <span class="note">weft asks before it runs a new command.</span>
         </div>
@@ -143,9 +143,9 @@
   .send:hover:enabled { background: var(--blue-hover); }
   .line { display: flex; align-items: center; gap: 21px; height: 19px; margin-top: 10px; }
   .which { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: none; max-width: 50%; font-weight: 600; color: var(--ink-hi); }
-  .which > .codicon-chevron-down { flex: none; margin-left: -23px; font-size: 14px; pointer-events: none; }
+  .which > .codicon-chevron-down { flex: none; margin-left: -23px; font-size: 14px; color: var(--ink-2); pointer-events: none; }
   select { display: block; appearance: none; min-width: 0; max-width: 100%; field-sizing: content; height: 19px; line-height: 19px; padding: 0 23px 0 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; white-space: nowrap; }
-  option { background: var(--field); }
+  option { background: var(--over); }
   .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
   button:disabled { cursor: default; }
   .send:disabled { background: var(--panel); color: var(--off); }

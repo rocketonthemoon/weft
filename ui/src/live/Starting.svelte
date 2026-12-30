@@ -36,7 +36,7 @@
 <div role="status">
   <h2><i aria-hidden="true" class="codicon {stuck ? "codicon-error" : "codicon-loading codicon-modifier-spin"}"></i>{stuck ? `${name} can't start` : installing ? `Installing what ${name} needs` : long ? `${name} gave no address yet` : `Starting ${name}`}</h2>
   {#if !stuck}
-    <p class="stage"><span>{activeStage}</span>{#if elapsed >= 2}<small class="elapsed">{elapsed}s</small>{/if}</p>
+    <p class="stage"><span title={activeStage}>{activeStage}</span>{#if elapsed >= 2}<small class="elapsed">{elapsed}s</small>{/if}</p>
     <div class="steps" aria-hidden="true">
       {#each stages as s, i (s)}
         {#if i > 0 || sawCompile}

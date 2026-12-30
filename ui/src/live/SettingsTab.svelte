@@ -189,7 +189,7 @@
       <input id={s.id} class="words" aria-describedby={desc} spellcheck="false" autocomplete="off" placeholder={s.hint} value={now(s)} onchange={(e) => set(s, e.currentTarget.value.trim(), e.currentTarget)} onkeydown={orBack(String(now(s)))} />
     {:else if s.kind === "choice"}
       <div class="picker">
-        <select id={s.id} aria-describedby={desc} value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
+        <select id={s.id} aria-describedby={desc} title={s.of.find(([v]) => v === now(s))?.[1] ?? String(now(s))} value={now(s)} onchange={(e) => set(s, e.currentTarget.value, e.currentTarget)}>{#each s.of as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
         <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
       </div>
     {:else}
@@ -219,13 +219,13 @@
   {:else}
     <div class="two">
       <nav aria-label="Parts of the settings" bind:this={parted}>
-        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
+        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
       </nav>
       <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
           <h1 class="sr">Search results</h1>
           {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h2 class="sec" class:next={i > 0}>{names[s.section]}</h2>{/if}{@render row(s)}{/each}
-          {#each foundParts as [p, name] (p)}<button class="go" onclick={() => { query = ""; part = p; }}>{name}<i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{/each}
+          {#each foundParts as [p, name] (p)}<button class="link" onclick={() => { query = ""; part = p; }}>{name}<i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{/each}
           {#if foundKeys}<h2 class="sec" class:next={found.length || foundParts.length}>Keyboard shortcuts</h2><Shortcuts {fits} />{/if}
           {#if !found.length && !foundParts.length && !foundKeys}<p>No setting has “{query.trim()}” in it.</p>{/if}
         {:else if at === "keys"}
@@ -319,12 +319,13 @@
   .words, select { width: 100%; max-width: 320px; }
   .picker { position: relative; display: flex; align-items: center; width: 100%; max-width: 320px; }
   .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
-  select { appearance: none; min-width: 0; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 26px; cursor: pointer; }
+  select { display: block; appearance: none; min-width: 0; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 26px; cursor: pointer; }
   select:hover { border-color: var(--ink-hi); }
-  option { background: var(--field); }
+  option { background: var(--over); }
   .page .plain { max-width: 100%; height: auto; min-height: 28px; padding: 3px 10px; white-space: normal; text-align: left; }
-  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(255 255 255 / 25%); border-radius: 2px; color: var(--ink-hi); }
+  .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid color-mix(in srgb, var(--ink-hi) 25%, transparent); border-radius: 2px; color: var(--ink-hi); }
   .swatch.on, .any.on { outline: 1px solid var(--ink-hi); outline-offset: 1px; }
+  .swatch.on:focus-visible, .any.on:focus-visible, .any.on:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .any { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 1px solid var(--edge); border-radius: 2px; cursor: pointer; }
   .any input { width: 24px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
@@ -341,8 +342,8 @@
   code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); }
   form { display: flex; gap: 8px; }
   form input { flex: 1; min-width: 0; }
-  .go { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .go:hover { text-decoration: underline; }
+  .link { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .link:hover { text-decoration: underline; }
   @container (max-width: 620px) {
     nav { width: 176px; }
     nav button { padding: 0 8px 0 12px; }
@@ -350,7 +351,7 @@
   }
   @container (max-width: 430px) {
     .two { flex-direction: column; }
-    nav { display: flex; width: auto; padding: 0 8px; overflow-x: auto; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--line); }
+    nav { display: flex; width: auto; padding: 0 18px 0 8px; overflow-x: auto; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--line); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
     nav button { flex: none; width: auto; height: 32px; padding: 0 10px; }
   }
 </style>

@@ -253,12 +253,12 @@
   .editor :global(.weft-sides button) { height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; font: inherit; cursor: pointer; }
   .editor :global(.weft-sides button:hover) { background: var(--hover-2); color: var(--ink-hi); }
   .editor :global(.weft-sides button:focus-visible) { outline: 1px solid var(--focus); }
-  .editor :global(.weft-mine) { background: rgb(157 203 142 / 16%); }
-  .editor :global(.weft-theirs) { background: rgb(165 198 212 / 16%); }
+  .editor :global(.weft-mine) { background: color-mix(in srgb, var(--lichen) 16%, transparent); }
+  .editor :global(.weft-theirs) { background: color-mix(in srgb, var(--type) 16%, transparent); }
   .past { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
   .past[aria-pressed="true"] { color: var(--ink-hi); font-weight: 600; }
   .editor :global(:is(.weft-added, .weft-changed)) { width: 2px !important; margin-left: 16px; background: var(--orchil); }
   .editor :global(.margin-view-overlays .line-numbers) { transform: translateX(4px); }
   .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 14px; border: 4px solid transparent; border-left-color: var(--madder); }
-  .editor :global(.weft-note) { color: #969693; font-style: italic; }
+  .editor :global(.weft-note) { color: var(--off); font-style: italic; }
 </style>

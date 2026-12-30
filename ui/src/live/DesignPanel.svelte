@@ -64,7 +64,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keys} oninput={(e) => typing(e, true)} onchange={(e) => typing(e, false)} onfocusout={(e) => typing(e, false)}>
     <div class="head">
-      <div class="first"><i aria-hidden="true" class="codicon codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
+      <div class="first"><i aria-hidden="true" class="codicon codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong title={what}>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
         <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i><span class="name">{short(l.from.file)}:{l.from.line}</span><span class="dir">{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft changes a style sheet rule by itself; the rest is left to the agent.</p>{/if}
@@ -96,12 +96,12 @@
         <h3>Text</h3>
         {#if words === "own"}{#key design.id}<WordsField value={said!.now} ontry={(x) => design.try("words", x)} onsave={(x) => design.save("words", x)} onback={() => design.putWords()} />{/key}
         {:else if words}
-          <div class="line words"><span>Words</span><q>{said!.now}</q></div>
+          <div class="line words"><span>Words</span><q title={said!.now}>{said!.now}</q></div>
           <p>{words === "parts" ? "These words stand in several parts, so weft can't change them here." : "These words come from data or code, so weft can't change them here."}</p>
           <div class="does"><button onclick={onwords}>Ask agent</button><button onclick={() => onfind(said!.now)}>Search in files</button></div>
         {/if}
         {@render size("Size", "font-size", 96)}
-        <label class="line"><span>Weight</span><span class="picker"><select value={v["font-weight"]} onchange={(e) => design.save("font-weight", e.currentTarget.value)}>
+        <label class="line"><span>Weight</span><span class="picker"><select title={weights.find(([w]) => w === v["font-weight"])?.[1] ?? v["font-weight"]} value={v["font-weight"]} onchange={(e) => design.save("font-weight", e.currentTarget.value)}>
           {#if !weights.some(([w]) => w === v["font-weight"])}<option value={v["font-weight"]}>{v["font-weight"]}</option>{/if}
           {#each weights as [w, name] (w)}<option value={w}>{name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>
         {#if !inline}<div class="line"><span>Align</span><div class="aligns" role="group" aria-label="Align">{#each aligns as [a, name] (a)}<button aria-pressed={side(v["text-align"] ?? "") === a} onclick={() => design.save("text-align", a)}>{name}</button>{/each}</div></div>{/if}
@@ -168,13 +168,15 @@
   h4 { margin: 8px 0 0; font-size: 12px; font-weight: 400; color: var(--ink-3); }
   .words q { quotes: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   section .does { margin: 8px 0 4px; }
-  .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); display: block !important; }
+  .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .says.last { display: block; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span:first-child { flex: none; width: 76px; }
   .picker { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
-  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-3); pointer-events: none; }
-  select { appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 24px; cursor: pointer; }
-  option { background: var(--field); }
+  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
+  select { display: block; appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; line-height: 24px; cursor: pointer; }
+  select:hover { border-color: var(--ink-hi); }
+  option { background: var(--over); }
   .aligns { display: flex; flex: 1; min-width: 0; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
   .aligns button { flex: 1; min-width: 0; height: 24px; overflow: hidden; text-overflow: ellipsis; background: var(--field); color: var(--ink-3); }
   .aligns button:hover { color: var(--ink-hi); }

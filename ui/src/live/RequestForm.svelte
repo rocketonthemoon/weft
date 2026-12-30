@@ -119,7 +119,7 @@
     <p>weft can prepare requests for GitHub and GitLab, and this remote is somewhere else. Push the branch and open the request on its web page.</p>
   {:else}
     <form onsubmit={send} oninput={keep} onchange={keep}>
-      <p class="way"><code>{git.now?.branch}</code> into <span class="sel-wrap"><select bind:value={base} aria-label="Into the branch">{#each [...new Set([r.base, ...r.bases])] as b (b)}<option>{b}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span> of {r.site.repo}, {r.commits.length} {r.commits.length === 1 ? "commit" : "commits"}</p>
+      <p class="way"><code>{git.now?.branch}</code> into <span class="sel-wrap"><select bind:value={base} aria-label="Into the branch" title={base}>{#each [...new Set([r.base, ...r.bases])] as b (b)}<option>{b}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span> of {r.site.repo}, {r.commits.length} {r.commits.length === 1 ? "commit" : "commits"}</p>
       <label for="pr-title">Title</label>
       <input id="pr-title" use:first bind:value={title} required maxlength="250" />
       <label for="pr-text">Description</label>
@@ -147,12 +147,14 @@
   label { display: block; margin: 0 0 4px; }
   .check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
   input:not([type]), textarea, select { padding: 5px 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
+  select { color: var(--ink-hi); }
   input:not([type]), textarea { display: block; width: 100%; margin-bottom: 12px; resize: vertical; }
   .way { overflow-wrap: anywhere; }
   .sel-wrap { position: relative; display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; }
-  .sel-wrap > .codicon-chevron-down { position: absolute; right: 6px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
-  select { display: block; appearance: none; max-width: 100%; min-width: 0; height: 26px; line-height: 24px; padding: 0 22px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-  option { background: var(--field); }
+  .sel-wrap > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
+  select { display: block; appearance: none; max-width: 100%; min-width: 0; height: 26px; line-height: 24px; padding: 0 24px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  select:hover { border-color: var(--ink-hi); }
+  option { background: var(--over); }
   input:focus, textarea:focus { outline: 0; border-color: var(--blue); }
   .end { display: flex; justify-content: flex-end; gap: 8px; }
   .end button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; }

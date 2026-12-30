@@ -91,5 +91,5 @@
   .second:disabled { opacity: 0.5; cursor: default; }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go:disabled { background: var(--hover-2); color: var(--ink-3); cursor: default; }
+  .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
 </style>

@@ -183,7 +183,7 @@
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => { const next = chosen === o.id ? "" : o.id; if (!next && wrong === o.id) { problem = ""; wrong = ""; } chosen = next; }}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => { const next = chosen === o.id ? "" : o.id; if (!next && wrong === o.id) { problem = ""; wrong = ""; } chosen = next; }}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong title={o.name}>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               {@const website = safeWebUrl(o.website)}
               <div class="detail">
@@ -247,7 +247,7 @@
   .secret input { flex: 1; min-width: 0; }
   .end { display: flex; justify-content: flex-end; gap: 8px; }
   .end .go, .go { min-height: 28px; padding: 0 13px; border: 0; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
-  .end .go:disabled, .go:disabled { opacity: 1; background: var(--over); color: var(--off); }
+  .end .go:disabled, .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .end .go:hover:enabled, .go:hover:enabled { background: var(--blue-hover); }
   ul { margin: 8px 0 0; padding: 0; list-style: none; }
   ul li { border-bottom: 1px solid var(--line); }

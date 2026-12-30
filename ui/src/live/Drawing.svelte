@@ -18,6 +18,14 @@
   let busy = $state(false); // something is dragged
   let held = $state(false); // the canvas is moved
   let picker = $state<HTMLInputElement>();
+  let toolsEl = $state<HTMLElement>();
+  let toolsMoreLeft = $state(false);
+  let toolsMoreRight = $state(false);
+  function updateToolsFade() {
+    if (!toolsEl) { toolsMoreLeft = false; toolsMoreRight = false; return; }
+    toolsMoreLeft = toolsEl.scrollLeft > 1;
+    toolsMoreRight = toolsEl.scrollWidth - toolsEl.scrollLeft - toolsEl.clientWidth > 1;
+  }
   const t = $derived(code.tabs.find((x) => x.path === draw.path));
   const read = <T,>(fn: () => T) => { void draw.at; return fn(); };
   const boxes = $derived(read(() => { const [x, y] = untrack(away); return draw.chosen.filter((e) => e.isConnected).map((e) => { const b = draw.box(e); return { ...b, x: b.x - x, y: b.y - y }; }); }));
@@ -62,8 +70,9 @@
     const start = () => draw.attach(frame);
     frame.addEventListener("load", start);
     if (frame.contentDocument?.readyState === "complete" && frame.contentDocument.URL === "about:srcdoc") start();
-    const sized = new ResizeObserver(() => draw.resized(root.clientWidth, root.clientHeight));
+    const sized = new ResizeObserver(() => { draw.resized(root.clientWidth, root.clientHeight); updateToolsFade(); });
     sized.observe(root);
+    updateToolsFade();
     return () => { sized.disconnect(); draw.detach(); };
   });
 
@@ -401,6 +410,7 @@
 
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div class="free tools" role="toolbar" aria-label="Design tools" onkeydown={toolNav}>
+    <div class="tools-in" class:more-left={toolsMoreLeft} class:more-right={toolsMoreRight} bind:this={toolsEl} onscroll={updateToolsFade}>
     {#each tools as [id, name, key, icon] (id)}
       {#if id === "frame"}<span class="bar"></span>{/if}
       <button aria-label={name} aria-pressed={draw.tool === id} tabindex={draw.tool === id ? 0 : -1} title="{name} ({key})" disabled={draw.locked && id !== "select" && id !== "hand"} onclick={() => { draw.written(); draw.tool = id; }}>
@@ -408,6 +418,7 @@
     {/each}
     <button aria-label="Picture" tabindex="-1" title={draw.boards.length ? "Picture. You can also drop or paste one." : "Draw an artboard first to add a picture."} disabled={draw.locked || !draw.boards.length} onclick={() => picker?.click()}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
     <input class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Choose pictures" bind:this={picker} onchange={(e) => { const m = middle(); add([...(e.currentTarget.files ?? [])], m.x, m.y); e.currentTarget.value = ""; }} />
+    </div>
   </div>
 </div>
 
@@ -421,13 +432,13 @@
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: light; }
   .glass { position: absolute; inset: 0; }
   .light, .line, .guide { position: absolute; pointer-events: none; }
-  .line { box-shadow: 0 0 0 1px var(--focus), 0 0 0 2px rgb(19 19 19 / 85%); }
-  .line.on { box-shadow: 0 0 0 1px var(--blue), 0 0 0 2px rgb(19 19 19 / 85%), inset 0 0 0 1px rgb(19 19 19 / 85%); }
+  .line { box-shadow: 0 0 0 1px var(--focus), 0 0 0 2px color-mix(in srgb, var(--panel) 85%, transparent); }
+  .line.on { box-shadow: 0 0 0 1px var(--blue), 0 0 0 2px color-mix(in srgb, var(--panel) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--panel) 85%, transparent); }
   .rings { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .rings path { fill: none; stroke: var(--blue); }
-  .rings path.under { stroke: rgb(19 19 19 / 85%); stroke-width: 3; }
+  .rings path.under { stroke: color-mix(in srgb, var(--panel) 85%, transparent); stroke-width: 3; }
   .line.drawn { background: color-mix(in srgb, var(--blue) 12%, transparent); }
-  .guide { background: repeating-linear-gradient(135deg, var(--ink-hi) 0 4px, #131313 4px 8px); } /* can be seen on every colour */
+  .guide { background: repeating-linear-gradient(135deg, var(--ink-hi) 0 4px, var(--panel) 4px 8px); } /* can be seen on every colour */
   .name { position: absolute; height: 24px; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); text-align: left; }
   .name:hover, .name.on { color: var(--focus); }
   .size { position: absolute; padding: 0 6px; transform: translateX(-50%); border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; line-height: 18px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -437,7 +448,7 @@
   .grip.s { margin-top: -3px; }
   .grip.e, .grip.w { width: 11px; margin-left: -8px; cursor: ew-resize; }
   .grip.e { margin-left: -3px; }
-  .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid #131313; background: var(--blue); }
+  .corner { width: 9px; height: 9px; margin: -4.5px; border: 1px solid var(--panel); background: var(--blue); }
   .corner::after { content: ""; position: absolute; inset: -8px; }
   .nw::after { right: 0; bottom: 0; }
   .ne::after { left: 0; bottom: 0; }
@@ -446,7 +457,7 @@
   .nw, .se { cursor: nwse-resize; }
   .ne, .sw { cursor: nesw-resize; }
   .words { position: absolute; margin: 0; resize: none; overflow: hidden; border: 0 solid transparent; outline: 0; background: none; color: transparent; user-select: text; cursor: text; }
-  .words::selection { background: rgb(122 122 122 / 45%); color: transparent; }
+  .words::selection { background: color-mix(in srgb, var(--edge) 45%, transparent); color: transparent; }
   .top { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: var(--over); color: var(--ink-hi); }
   .ask span { flex: 1; min-width: min(200px, 100%); overflow-wrap: anywhere; }
@@ -459,7 +470,11 @@
   .empty button { justify-self: center; height: 28px; margin-top: 16px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
-  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 1; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 16px); padding: 4px; overflow-x: auto; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 1; display: flex; max-width: calc(100% - 16px); padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools-in { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tools-in.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
+  .tools-in.more-left { mask-image: linear-gradient(to right, transparent 0, #000 18px); }
+  .tools-in.more-left.more-right { mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%); }
   .tools button { display: grid; place-items: center; flex: none; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .tools button:disabled { opacity: 0.4; cursor: default; }
