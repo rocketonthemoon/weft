@@ -60,6 +60,9 @@ func (h *Hand) Room() error {
 
 // Begin starts another agent on a task, and gives the id of its thread.
 func (h *Hand) Begin(agent, title, text string) (string, error) {
+	if strings.TrimSpace(text) == "" {
+		return "", Refused("Say what the agent should do.")
+	}
 	if _, err := h.m.Agents.Get(agent); err != nil {
 		return "", err
 	}

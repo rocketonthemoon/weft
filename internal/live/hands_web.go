@@ -84,6 +84,14 @@ func (s *Server) webTools() {
 			if (in.Search == "") == (len(in.Pages) == 0) {
 				return words{}, tools.Mistake("Give a search, or pages to read.")
 			}
+			if in.From > 0 {
+				if in.Search != "" {
+					return words{}, tools.Mistake("from is only for reading a single page, not a search.")
+				}
+				if len(in.Pages) > 1 {
+					return words{}, tools.Mistake("from is only for reading a single page.")
+				}
+			}
 			if in.Search != "" {
 				if len(in.Search) > 1000 {
 					return words{}, tools.Mistake("That is too long for a search.")
@@ -317,8 +325,11 @@ func (s *Server) pageTexts(ctx context.Context, pages []webPage, from int) (stri
 		}
 		out = append(out, text)
 	}
-	if read == 0 && len(pages) == 1 {
-		return "", last
+	if read == 0 {
+		if len(pages) == 1 {
+			return "", last
+		}
+		return "", tools.Mistake(strings.Join(out, "\n\n"))
 	}
 	return strings.Join(out, "\n\n"), nil
 }

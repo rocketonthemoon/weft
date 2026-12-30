@@ -23,6 +23,7 @@ func TestAgentTools(t *testing.T) {
 	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	d.has(d.ask("tool agents"), "Skipper", first, "this is you")
 	d.has(d.ask(`tool thread_ask {"agent":"Nobody","text":"tell"}`), "There is no such agent")
+	d.has(d.ask(`tool thread_ask {"agent":"Skipper","text":" \u0009\u000a "}`), "no: Give a task or message.")
 	d.has(d.ask(`tool thread_ask {"text":"tell"}`), "Give an agent for a new thread")
 	d.has(d.ask(`tool thread_read {"thread":"`+first+`"}`), "your own thread")
 

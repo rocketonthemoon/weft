@@ -101,7 +101,11 @@ func (s *Server) gitTools() {
 			if err != nil {
 				return words{}, err
 			}
-			files, _, err := toCommit(st, inRepo(u.ss, r, in.Files), true)
+			repoFiles, err := inRepo(u.ss, r, in.Files)
+			if err != nil {
+				return words{}, err
+			}
+			files, _, err := toCommit(st, repoFiles, true)
 			if err != nil {
 				return words{}, err
 			}
@@ -138,12 +142,16 @@ func (s *Server) gitTools() {
 			if err != nil {
 				return tools.Result{}, err
 			}
-			_, left, err := toCommit(st, inRepo(u.ss, r, in.Files), true)
+			repoFiles, err := inRepo(u.ss, r, in.Files)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			_, left, err := toCommit(st, repoFiles, true)
 			if err != nil {
 				return tools.Result{}, err
 			}
 			late := s.unsaved(ctx, u, r, nil)
-			if err := s.commit(ctx, u.ss, r, in.Message, inRepo(u.ss, r, in.Files), left, false); err != nil {
+			if err := s.commit(ctx, u.ss, r, in.Message, repoFiles, left, false); err != nil {
 				return tools.Result{}, err
 			}
 			text := "Committed."
@@ -190,6 +198,9 @@ func (s *Server) gitTools() {
 				if in.Branch == "" {
 					return w, tools.Mistake("A new branch needs a name.")
 				}
+				if err := s.alone(u); err != nil {
+					return w, err
+				}
 				w.text = "Create the branch " + oneLine(in.Branch) + " from " + branchOr(st) + " and switch to it"
 			case "pull":
 				if st.Upstream == "" || st.Gone {
@@ -221,8 +232,15 @@ func (s *Server) gitTools() {
 				}
 				w.rule, w.always = "push "+to+" "+id, "Push to "+to+where
 			case "discard":
-				files, err := changed(st, inRepo(u.ss, r, in.Files))
+				repoFiles, err := inRepo(u.ss, r, in.Files)
 				if err != nil {
+					return w, err
+				}
+				files, err := changed(st, repoFiles)
+				if err != nil {
+					return w, err
+				}
+				if err := s.alone(u); err != nil {
 					return w, err
 				}
 				w.text = "Discard the changes in " + count(len(files), "file") + ":\n" + listed(r, files) + "\nYou can bring them back."
@@ -266,6 +284,9 @@ func (s *Server) gitTools() {
 				}
 				return says("Now on " + b.Name + "." + s.planNow(ctx, u.ss, r))
 			case "create":
+				if err := s.alone(u); err != nil {
+					return tools.Result{}, err
+				}
 				if err := r.Create(ctx, in.Branch); err != nil {
 					return tools.Result{}, err
 				}
@@ -292,11 +313,18 @@ func (s *Server) gitTools() {
 				}
 				return says("Pushed.")
 			case "discard":
+				if err := s.alone(u); err != nil {
+					return tools.Result{}, err
+				}
 				st, err := r.Status(ctx)
 				if err != nil {
 					return tools.Result{}, err
 				}
-				files, err := changed(st, inRepo(u.ss, r, in.Files))
+				repoFiles, err := inRepo(u.ss, r, in.Files)
+				if err != nil {
+					return tools.Result{}, err
+				}
+				files, err := changed(st, repoFiles)
 				if err != nil {
 					return tools.Result{}, err
 				}
@@ -379,17 +407,19 @@ func branchNamed(ctx context.Context, r *gitcli.Repo, name string) (gitcli.Branc
 }
 
 // inRepo turns paths as an agent writes them into those of git.
-func inRepo(ss *session, r *gitcli.Repo, files []string) []string {
+func inRepo(ss *session, r *gitcli.Repo, files []string) ([]string, error) {
 	out := make([]string, 0, len(files))
 	for _, f := range files {
 		if filepath.IsAbs(f) {
-			if in, err := filepath.Rel(ss.project.Folder, f); err == nil {
-				f = in
+			in, err := filepath.Rel(ss.project.Folder, f)
+			if err != nil || !filepath.IsLocal(in) {
+				return nil, tools.Mistake(f + " is outside the project folder.")
 			}
+			f = in
 		}
 		out = append(out, history.To(r.Prefix, filepath.ToSlash(filepath.Clean(f))))
 	}
-	return out
+	return out, nil
 }
 
 // listed names files for the person: as many as fit on a card.

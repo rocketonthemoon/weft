@@ -85,6 +85,9 @@ func (s *Server) agentTools() {
 	}
 	add(s, "thread_ask", "Give work to another agent", danger, "Starts another agent on a task in this project, in a thread of its own, or sends a message to one that you started. It works at the same time as you: give it files that you do not change. Then use thread_read.",
 		func(ctx context.Context, u use, in task) (words, error) {
+			if strings.TrimSpace(in.Text) == "" {
+				return words{}, tools.Mistake("Give a task or message.")
+			}
 			if (in.Agent == "") == (in.Thread == "") {
 				return words{}, tools.Mistake("Give an agent for a new thread, or the id of a thread that you started.")
 			}

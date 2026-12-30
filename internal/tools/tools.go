@@ -117,7 +117,7 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 			res, err = list[i].Do(ctx, in.Arguments)
 		}
 		if err != nil {
-			res.Text = err.Error()
+			res.Text, res.PNG = err.Error(), nil
 		}
 		content := []map[string]any{}
 		if res.Text != "" || res.PNG == nil {
@@ -138,22 +138,69 @@ func Read(input json.RawMessage, v any) error {
 	if err := d.Decode(v); err != nil {
 		return Mistake("The input does not fit this tool: " + strings.TrimPrefix(err.Error(), "json: "))
 	}
-	return fits(reflect.ValueOf(v).Elem())
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(input, &raw); err != nil {
+		return Mistake("The input does not fit this tool: " + strings.TrimPrefix(err.Error(), "json: "))
+	}
+	return fits(reflect.ValueOf(v).Elem(), raw)
 }
 
-func fits(s reflect.Value) error {
+func rawField(raw map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+	if v, ok := raw[name]; ok {
+		return v, !bytes.Equal(bytes.TrimSpace(v), []byte("null"))
+	}
+	for k, v := range raw {
+		if strings.EqualFold(k, name) {
+			return v, !bytes.Equal(bytes.TrimSpace(v), []byte("null"))
+		}
+	}
+	return nil, false
+}
+
+func isNumberOrBool(k reflect.Kind) bool {
+	switch k {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
+}
+
+func fits(s reflect.Value, raw map[string]json.RawMessage) error {
 	for i := range s.NumField() {
 		f := s.Type().Field(i)
 		name, extra, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if extra == "" && s.Field(i).IsZero() && f.Type.Kind() != reflect.Bool {
-			return Mistake("The input needs " + name + ".")
+		val, present := rawField(raw, name)
+		if extra == "" {
+			if isNumberOrBool(f.Type.Kind()) || f.Type.Kind() == reflect.Struct {
+				if !present {
+					return Mistake("The input needs " + name + ".")
+				}
+			} else if !present || s.Field(i).IsZero() {
+				return Mistake("The input needs " + name + ".")
+			}
 		}
 		if one := f.Tag.Get("one"); one != "" && !s.Field(i).IsZero() && !slices.Contains(strings.Split(one, "|"), s.Field(i).String()) {
 			return Mistake(name + " has to be one of " + strings.ReplaceAll(one, "|", ", ") + ".")
 		}
+		if f.Type.Kind() == reflect.Struct && present {
+			var sub map[string]json.RawMessage
+			_ = json.Unmarshal(val, &sub)
+			if err := fits(s.Field(i), sub); err != nil {
+				return Mistake(fmt.Sprintf("%s: %s", name, err))
+			}
+		}
 		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
+			var elems []json.RawMessage
+			_ = json.Unmarshal(val, &elems)
 			for n := range s.Field(i).Len() {
-				if err := fits(s.Field(i).Index(n)); err != nil {
+				var sub map[string]json.RawMessage
+				if n < len(elems) {
+					_ = json.Unmarshal(elems[n], &sub)
+				}
+				if err := fits(s.Field(i).Index(n), sub); err != nil {
 					return Mistake(fmt.Sprintf("%s, number %d: %s", name, n+1, err))
 				}
 			}
@@ -201,8 +248,33 @@ func schema(t reflect.Type) map[string]any {
 	return map[string]any{"type": "object", "properties": props, "required": need, "additionalProperties": false}
 }
 
+const maxBridgeLine = 32 << 20
+
+func hasID(id json.RawMessage) bool {
+	id = bytes.TrimSpace(id)
+	return len(id) > 0 && string(id) != "null"
+}
+
+func readLine(r *bufio.Reader, max int) ([]byte, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > max {
+			return nil, fmt.Errorf("line exceeds %d bytes", max)
+		}
+		buf = append(buf, frag...)
+		if err != bufio.ErrBufferFull {
+			return buf, err
+		}
+	}
+}
+
 // Bridge is for agents that can only start a program: it passes the lines of in on to weft and writes the answers.
 func Bridge(in io.Reader, out io.Writer, address, key string) error {
+	return bridge(in, out, address, key, maxBridgeLine)
+}
+
+func bridge(in io.Reader, out io.Writer, address, key string, maxLine int) error {
 	if address == "" || key == "" {
 		return errors.New("weft starts this for an agent; it does nothing by itself")
 	}
@@ -212,13 +284,16 @@ func Bridge(in io.Reader, out io.Writer, address, key string) error {
 	defer open.Wait()
 	r := bufio.NewReader(in)
 	for {
-		line, err := r.ReadBytes('\n')
+		line, err := readLine(r, maxLine)
+		if err != nil && err != io.EOF {
+			return err
+		}
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			open.Go(func() {
 				got, perr := post(client, address, key, line)
 				var q request
-				if perr != nil && json.Unmarshal(line, &q) == nil && len(q.ID) > 0 {
-					got, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": q.ID, "error": map[string]any{"code": -32000, "message": perr.Error()}})
+				if perr != nil && json.Unmarshal(line, &q) == nil && hasID(q.ID) {
+					got, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(bytes.TrimSpace(q.ID)), "error": map[string]any{"code": -32000, "message": perr.Error()}})
 				}
 				if got = bytes.TrimSpace(got); len(got) > 0 {
 					one.Lock()
@@ -229,8 +304,6 @@ func Bridge(in io.Reader, out io.Writer, address, key string) error {
 		}
 		if err == io.EOF {
 			return nil
-		} else if err != nil {
-			return err
 		}
 	}
 }

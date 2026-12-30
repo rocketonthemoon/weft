@@ -138,8 +138,17 @@ func TestGitTools(t *testing.T) {
 	d.thread = mine
 	d.access(agent.Full)
 	d.has(d.ask(`tool git_change {"do":"switch","branch":"main"}`), "Another agent is working in these files")
+	d.has(d.ask(`tool git_change {"do":"create","branch":"other"}`), "Another agent is working in these files")
+	write("a.txt", "dirty\n")
+	d.has(d.ask(`tool git_change {"do":"discard","files":["a.txt"]}`), "Another agent is working in these files")
+	gitIn(t, dir, "checkout", "-q", "a.txt")
 	d.call("POST", "/live/threads/stop", map[string]string{"thread": busy}, nil, 200)
 	d.until(busy, agent.Idle)
 	d.has(d.ask(`tool git_change {"do":"switch","branch":"main"}`), "Now on main.")
 	d.has(d.ask(`tool git_change {"do":"request","branch":"main","title":"Try"}`), "does not know how the place")
+
+	// Absolute paths outside the project folder are rejected cleanly.
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	d.has(d.ask(`tool git_commit {"message":"Outside","files":["`+filepath.ToSlash(outside)+`"]}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool git_change {"do":"discard","files":["`+filepath.ToSlash(outside)+`"]}`), "no:", "outside the project folder")
 }
