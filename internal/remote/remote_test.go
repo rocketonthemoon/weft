@@ -1901,3 +1901,193 @@ func TestFileDocRoute(t *testing.T) {
 		t.Fatalf("ssh key download = %d, want 403", rr.Code)
 	}
 }
+
+func TestThreadSummaryZeroValueSerialization(t *testing.T) {
+	raw, err := json.Marshal(ThreadSummary{
+		ID:     "t-zero",
+		Agent:  "a1",
+		Title:  "Zero",
+		Status: "idle",
+		Queue:  []agent.Waiting{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string]string{
+		"focus":        `""`,
+		"problem":      `""`,
+		"pending":      `false`,
+		"pendingGates": `0`,
+		"childCount":   `0`,
+		"childAsking":  `0`,
+		"childWorking": `0`,
+		"stopping":     `false`,
+		"queue":        `[]`,
+	}
+	for k, want := range checks {
+		v, ok := m[k]
+		if !ok {
+			t.Errorf("ThreadSummary JSON missing key %q: %s", k, raw)
+			continue
+		}
+		got, _ := json.Marshal(v)
+		if string(got) != want {
+			t.Errorf("ThreadSummary.%s = %s, want %s", k, got, want)
+		}
+	}
+}
+
+type idempotencyTestHost struct {
+	*fakeHost
+	mu          sync.Mutex
+	newCalls    int
+	sendCalls   int
+	failNextNew bool
+	blockNew    chan struct{}
+	newEntered  chan struct{}
+}
+
+func (f *idempotencyTestHost) NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error) {
+	f.mu.Lock()
+	f.newCalls++
+	entered := f.newEntered
+	block := f.blockNew
+	fail := f.failNextNew
+	f.failNextNew = false
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if block != nil {
+		<-block
+	}
+	if fail {
+		return ThreadSummary{}, fmt.Errorf("transient failure")
+	}
+	return f.fakeHost.NewThread(ctx, agentID, text, images, files)
+}
+
+func (f *idempotencyTestHost) SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string, now bool) error {
+	f.mu.Lock()
+	f.sendCalls++
+	f.mu.Unlock()
+	return f.fakeHost.SendThread(ctx, id, text, images, files, now)
+}
+
+func TestIdempotencyFingerprintAndSingleflight(t *testing.T) {
+	mgr, _, baseFake, _, _ := newTestEnv(t)
+	host := &idempotencyTestHost{fakeHost: baseFake}
+	mgr.cfg.Host = host
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "idem-phone")
+
+	// /thread/new: first call succeeds, identical replay hits cache, different payload returns 409.
+	hdr := map[string]string{"Idempotency-Key": "k-new-1"}
+	r1 := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": ""}, hdr)
+	if r1.Code != http.StatusOK {
+		t.Fatalf("first blank /thread/new = %d: %s", r1.Code, r1.Body.String())
+	}
+	r2 := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": ""}, hdr)
+	if r2.Code != http.StatusOK {
+		t.Fatalf("replay blank /thread/new = %d: %s", r2.Code, r2.Body.String())
+	}
+	for _, diff := range []map[string]any{
+		{"agentId": "a1", "text": "now with prompt"},
+		{"agentId": "a2", "text": ""},
+		{"agentId": "a1", "text": "", "files": []string{"README.md"}},
+		{"agentId": "a1", "text": "", "now": true},
+	} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, diff, hdr)
+		if rr.Code != http.StatusConflict {
+			t.Errorf("reused key with %v = %d, want 409 (%s)", diff, rr.Code, rr.Body.String())
+		}
+	}
+	host.mu.Lock()
+	if host.newCalls != 1 {
+		t.Fatalf("expected 1 NewThread call, got %d", host.newCalls)
+	}
+	host.mu.Unlock()
+
+	// /thread/send: identical replay hits cache; changed text/files/now returns 409.
+	shdr := map[string]string{"Idempotency-Key": "k-send-1"}
+	s1 := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "hi"}, shdr)
+	if s1.Code != http.StatusOK {
+		t.Fatalf("first /thread/send = %d: %s", s1.Code, s1.Body.String())
+	}
+	s2 := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "hi"}, shdr)
+	if s2.Code != http.StatusOK {
+		t.Fatalf("replay /thread/send = %d: %s", s2.Code, s2.Body.String())
+	}
+	for _, diff := range []map[string]any{
+		{"id": "t1", "text": "hi edited"},
+		{"id": "t2", "text": "hi"},
+		{"id": "t1", "text": "hi", "files": []string{"main.go"}},
+		{"id": "t1", "text": "hi", "now": true},
+	} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, diff, shdr)
+		if rr.Code != http.StatusConflict {
+			t.Errorf("reused send key with %v = %d, want 409 (%s)", diff, rr.Code, rr.Body.String())
+		}
+	}
+	host.mu.Lock()
+	if host.sendCalls != 1 {
+		t.Fatalf("expected 1 SendThread call, got %d", host.sendCalls)
+	}
+	host.mu.Unlock()
+
+	// Failed leader releases reservation so retry can succeed.
+	host.mu.Lock()
+	host.failNextNew = true
+	host.newCalls = 0
+	host.mu.Unlock()
+	fhdr := map[string]string{"Idempotency-Key": "k-fail-retry"}
+	f1 := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": "retry me"}, fhdr)
+	if f1.Code != http.StatusConflict {
+		t.Fatalf("failing leader = %d, want 409", f1.Code)
+	}
+	f2 := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": "retry me"}, fhdr)
+	if f2.Code != http.StatusOK {
+		t.Fatalf("retry after failed leader = %d: %s", f2.Code, f2.Body.String())
+	}
+
+	// Concurrent duplicate requests execute host once; conflicting concurrent payload gets 409 immediately.
+	host.mu.Lock()
+	host.newCalls = 0
+	host.blockNew = make(chan struct{})
+	host.newEntered = make(chan struct{}, 2)
+	host.mu.Unlock()
+	chdr := map[string]string{"Idempotency-Key": "k-singleflight"}
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			rr := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": "once"}, chdr)
+			codes[idx] = rr.Code
+		}(i)
+	}
+	<-host.newEntered
+	// While leader is in flight, a different payload with the same key must get 409 immediately.
+	conflictRR := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": "different"}, chdr)
+	if conflictRR.Code != http.StatusConflict {
+		t.Errorf("in-flight key conflict = %d, want 409", conflictRR.Code)
+	}
+	close(host.blockNew)
+	wg.Wait()
+	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
+		t.Fatalf("concurrent duplicate codes = %v, want [200 200]", codes)
+	}
+	host.mu.Lock()
+	if host.newCalls != 1 {
+		t.Fatalf("expected singleflight 1 NewThread call, got %d", host.newCalls)
+	}
+	host.mu.Unlock()
+}

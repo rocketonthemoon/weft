@@ -12,6 +12,7 @@
     getThreadImageUrl,
     getThreadReferencedImageUrl,
     listFiles,
+    newIdempotencyKey,
     probeFileTooLarge,
     queueThreadAction,
     refreshThreadUsage,
@@ -102,10 +103,10 @@
     attachments?: PendingAttachment[];
     files?: string[];
     idempotencyKey?: string;
-    onDraftChange?: (text: string) => void;
-    onAttachmentsChange?: (list: PendingAttachment[]) => void;
-    onFilesChange?: (list: string[]) => void;
-    onRotateIdempotencyKey?: () => void;
+    onDraftChange?: (threadId: string, text: string) => void;
+    onAttachmentsChange?: (threadId: string, list: PendingAttachment[]) => void;
+    onFilesChange?: (threadId: string, list: string[]) => void;
+    onRotateIdempotencyKey?: (threadId: string) => void;
     onback: () => void;
     ondiffs: (filePath?: string) => void;
     onopenDrawer?: () => void;
@@ -544,13 +545,19 @@
   const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
   let sending = $state(false);
   let sendError = $state("");
+  let sendFailed = $state(false);
+  let nowIdempotencyKey = "";
   let stopping = $state(false);
   let subagentsOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
 
+  const isStarting = $derived(thread.status === "starting");
   const isWorking = $derived(
-    thread.status === "working" || thread.status === "starting" || thread.status === "checking",
+    thread.status === "working" || thread.status === "checking",
+  );
+  const queueReady = $derived(
+    thread.status !== "starting" && thread.status !== "signin",
   );
   const canApprove = $derived(scope === "approve" || scope === "prompt");
   const canPrompt = $derived(scope === "prompt");
@@ -559,6 +566,7 @@
   );
   const queuedMessages = $derived(thread.queue ?? []);
   let queueBusy = $state<Record<number, boolean>>({});
+  const anyQueueBusy = $derived(Object.values(queueBusy).some(Boolean));
   let queueExpanded = $state(false);
   $effect(() => {
     if (queuedMessages.length <= 1) queueExpanded = false;
@@ -578,11 +586,12 @@
   );
 
   async function sendQuickChoice(opt: string) {
+    const targetId = thread.id;
     if (!canPrompt || sendingQuick || sending) return;
     sendingQuick = true;
     sendError = "";
     try {
-      await sendThreadMessage(thread.id, opt);
+      await sendThreadMessage(targetId, opt);
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -593,9 +602,14 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not send reply.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not send reply.";
+      }
     } finally {
-      sendingQuick = false;
+      if (thread.id === targetId) sendingQuick = false;
     }
   }
 
@@ -649,7 +663,9 @@
 
   function agentLabel(id?: string): string {
     if (!id) return "";
-    return agents.find((a) => a.id === id || a.name === id)?.name || id;
+    const found = agents.find((a) => a.id === id || a.name === id);
+    if (found) return found.name;
+    return agents.length > 0 ? "Removed agent" : id;
   }
 
   const activeAgentLabel = $derived.by(() => {
@@ -710,11 +726,12 @@
   );
 
   async function pickOptionValue(optionId: string, value: string) {
+    const targetId = thread.id;
     if (optionBusy) return;
     optionBusy = true;
     optionError = "";
     try {
-      const updated = await setThreadOption(thread.id, optionId, value);
+      const updated = await setThreadOption(targetId, optionId, value);
       if (updated) onthreadUpdated?.(updated);
       onrefresh();
     } catch (err) {
@@ -726,18 +743,24 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not change option.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not change option.";
+      }
     } finally {
-      optionBusy = false;
+      if (thread.id === targetId) optionBusy = false;
     }
   }
 
   async function pickAccessMode(access: "ask" | "risky") {
+    const targetId = thread.id;
     if (optionBusy) return;
     optionBusy = true;
     optionError = "";
     try {
-      const updated = await setThreadAccess(thread.id, access);
+      const updated = await setThreadAccess(targetId, access);
       if (updated) onthreadUpdated?.(updated);
       onrefresh();
     } catch (err) {
@@ -749,18 +772,24 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not change access.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not change access.";
+      }
     } finally {
-      optionBusy = false;
+      if (thread.id === targetId) optionBusy = false;
     }
   }
 
   async function loadModelsForThread() {
-    if (loadModelsBusy) return;
+    const targetId = thread.id;
+    if (loadModelsBusy || thread.status === "starting") return;
     loadModelsBusy = true;
     optionError = "";
     try {
-      const res = await refreshThreadUsage(thread.id);
+      const res = await refreshThreadUsage(targetId);
       if (res?.thread) onthreadUpdated?.(res.thread);
       onrefresh();
     } catch (err) {
@@ -774,9 +803,14 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not load models.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not load models.";
+      }
     } finally {
-      loadModelsBusy = false;
+      if (thread.id === targetId) loadModelsBusy = false;
     }
   }
 
@@ -995,7 +1029,14 @@
     };
   });
 
+  function rotateComposerKeys(targetId: string) {
+    nowIdempotencyKey = "";
+    sendFailed = false;
+    onRotateIdempotencyKey?.(targetId);
+  }
+
   function selectAtFile(item: RemoteFileItem) {
+    const targetId = thread.id;
     if (!files.includes(item.path)) {
       if (files.length >= MAX_FILES) {
         attachError = `You can attach up to ${MAX_FILES} files per message.`;
@@ -1004,7 +1045,8 @@
         return;
       }
       attachError = "";
-      onFilesChange?.([...files, item.path]);
+      onFilesChange?.(targetId, [...files, item.path]);
+      rotateComposerKeys(targetId);
     }
     const caret = Math.min(draftCaret, draft.length);
     const before = draft.slice(0, caret);
@@ -1021,7 +1063,7 @@
     }
     atDismissed = true;
     clearAtFetch();
-    onDraftChange?.(nextDraft);
+    onDraftChange?.(targetId, nextDraft);
     draftCaret = nextCaret;
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1041,26 +1083,27 @@
   });
 
   function runBuiltinCommand(name: string): boolean {
+    const targetId = thread.id;
     if (name === "usage") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       usageOpenReq++;
       return true;
     }
     if (name === "diffs") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       ondiffs();
       return true;
     }
     if (name === "files") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       openFilePicker();
       return true;
     }
     if (name === "new" && onnewThreadWithAgent) {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       const defaultId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
       onnewThreadWithAgent(defaultId);
@@ -1072,7 +1115,7 @@
   function selectSlashCommand(cmd: SlashCommandItem) {
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
     const next = `/${cmd.name} `;
-    onDraftChange?.(next);
+    onDraftChange?.(thread.id, next);
     slashDismissed = true;
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1085,7 +1128,7 @@
     slashDismissed = false;
     slashIndex = 0;
     if (!draft.startsWith("/")) {
-      onDraftChange?.("/");
+      onDraftChange?.(thread.id, "/");
     }
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1103,6 +1146,15 @@
         attachError = "";
         fileError = "";
         sendError = "";
+        sendFailed = false;
+        nowIdempotencyKey = "";
+        queueBusy = {};
+        stoppingChild = {};
+        sending = false;
+        sendingQuick = false;
+        stopping = false;
+        optionBusy = false;
+        loadModelsBusy = false;
         openTools = {};
         openThoughts = {};
         showPlusMenu = false;
@@ -1376,6 +1428,7 @@
       attachError = `Only the first ${remaining} ${remaining === 1 ? "photo was" : "photos were"} added (max ${MAX_IMAGES}).`;
     }
 
+    const targetId = thread.id;
     attachBusy = true;
     const added: PendingAttachment[] = [];
     const errors: string[] = [];
@@ -1388,20 +1441,24 @@
           errors.push(err instanceof Error ? err.message : "Could not attach photo.");
         }
       }
-      if (added.length) onAttachmentsChange?.([...attachments, ...added]);
-      if (errors.length) attachError = errors[0];
+      if (added.length) {
+        onAttachmentsChange?.(targetId, [...attachments, ...added]);
+        rotateComposerKeys(targetId);
+      }
+      if (errors.length && thread.id === targetId) attachError = errors[0];
     } finally {
-      attachBusy = false;
+      if (thread.id === targetId) attachBusy = false;
     }
   }
 
   function removeAttachment(id: string) {
+    const targetId = thread.id;
     const target = attachments.find((a) => a.id === id);
     if (target) URL.revokeObjectURL(target.previewUrl);
     const next = attachments.filter((a) => a.id !== id);
-    onAttachmentsChange?.(next);
+    onAttachmentsChange?.(targetId, next);
     if (next.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
-    if (!next.length && !draft.trim() && !files.length) onRotateIdempotencyKey?.();
+    rotateComposerKeys(targetId);
   }
 
   function openFilePicker() {
@@ -1459,9 +1516,11 @@
   }
 
   function togglePickedFile(filePath: string) {
+    const targetId = thread.id;
     if (files.includes(filePath)) {
-      onFilesChange?.(files.filter((f) => f !== filePath));
+      onFilesChange?.(targetId, files.filter((f) => f !== filePath));
       if (fileError.includes("files per message")) fileError = "";
+      rotateComposerKeys(targetId);
       return;
     }
     if (files.length >= MAX_FILES) {
@@ -1469,12 +1528,15 @@
       return;
     }
     fileError = "";
-    onFilesChange?.([...files, filePath]);
+    onFilesChange?.(targetId, [...files, filePath]);
+    rotateComposerKeys(targetId);
   }
 
   function removePickedFile(filePath: string) {
-    onFilesChange?.(files.filter((f) => f !== filePath));
+    const targetId = thread.id;
+    onFilesChange?.(targetId, files.filter((f) => f !== filePath));
     if (fileError.includes("files per message")) fileError = "";
+    rotateComposerKeys(targetId);
   }
 
   async function fileToBase64(file: File): Promise<string> {
@@ -1493,6 +1555,7 @@
     const picked = Array.from(input.files ?? []);
     input.value = "";
     if (!picked.length) return;
+    const targetId = thread.id;
     attachError = "";
     uploadBusy = true;
     const addedPaths: string[] = [];
@@ -1538,7 +1601,10 @@
           errors.push(err instanceof Error ? err.message : `Could not upload "${f.name}".`);
         }
       }
-      if (addedPaths.length) onFilesChange?.([...files, ...addedPaths]);
+      if (addedPaths.length) {
+        onFilesChange?.(targetId, [...files, ...addedPaths]);
+        rotateComposerKeys(targetId);
+      }
       if (imageFiles.length) {
         // Route PNG/JPEG/WebP straight into the photo pipeline with inline preview.
         const dt = new DataTransfer();
@@ -1548,9 +1614,9 @@
           fileInputEl.dispatchEvent(new Event("change"));
         }
       }
-      if (errors.length) attachError = errors[0];
+      if (errors.length && thread.id === targetId) attachError = errors[0];
     } finally {
-      uploadBusy = false;
+      if (thread.id === targetId) uploadBusy = false;
     }
   }
 
@@ -1560,14 +1626,20 @@
   }
 
   function handleDraftInput(e: Event) {
+    const targetId = thread.id;
     const el = e.currentTarget as HTMLTextAreaElement;
     const val = el.value;
     draftCaret = el.selectionStart ?? val.length;
     slashDismissed = false;
     slashHintDismissed = false;
     atDismissed = false;
-    onDraftChange?.(val);
-    if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
+    onDraftChange?.(targetId, val);
+    nowIdempotencyKey = "";
+    if (!val.trim() && !attachments.length && !files.length) {
+      rotateComposerKeys(targetId);
+    } else if (sendFailed) {
+      rotateComposerKeys(targetId);
+    }
   }
 
   // Stable key per gate (not ephemeral nonce) so double-taps/rerenders keep lock & notice intact.
@@ -1627,6 +1699,7 @@
     gate: RemoteGate,
     payload: { nonce?: string; choice?: string; text?: string; selected?: string[] },
   ) {
+    const targetId = thread.id;
     const key = gateKey(gate);
     const nonce = payload.nonce || gate.nonce || gate.choices?.find((c) => c.nonce)?.nonce || "";
     if (!canApprove || submittingGate[key]) return;
@@ -1644,7 +1717,9 @@
         text: payload.text,
         selected: payload.selected,
       });
-      gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+      if (thread.id === targetId) {
+        gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+      }
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1656,9 +1731,11 @@
         return;
       }
       if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.status === 410)) {
-        gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+        if (thread.id === targetId) {
+          gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+        }
         onrefresh();
-      } else {
+      } else if (thread.id === targetId) {
         gateNotice = {
           ...gateNotice,
           [key]: {
@@ -1668,16 +1745,19 @@
         };
       }
     } finally {
-      submittingGate = { ...submittingGate, [key]: false };
+      if (thread.id === targetId) {
+        submittingGate = { ...submittingGate, [key]: false };
+      }
     }
   }
 
   async function handleStop() {
+    const targetId = thread.id;
     if (!canApprove || stopping) return;
     stopping = true;
     sendError = "";
     try {
-      await stopThread(thread.id);
+      await stopThread(targetId);
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1688,13 +1768,19 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not stop thread.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not stop thread.";
+      }
     } finally {
-      stopping = false;
+      if (thread.id === targetId) stopping = false;
     }
   }
 
   async function handleStopChild(childId: string) {
+    const targetId = thread.id;
     if (!canApprove || stoppingChild[childId]) return;
     stoppingChild = { ...stoppingChild, [childId]: true };
     sendError = "";
@@ -1714,16 +1800,26 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not stop subagent.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not stop subagent.";
+      }
     } finally {
-      stoppingChild = { ...stoppingChild, [childId]: false };
+      if (thread.id === targetId) {
+        stoppingChild = { ...stoppingChild, [childId]: false };
+      }
     }
   }
 
   async function sendComposerMessage(now = false) {
+    const targetId = thread.id;
     const text = draft.trim();
+    const sentAttachments = [...attachments];
+    const sentFiles = [...files];
     if (!canSend) return;
-    if (!attachments.length && !files.length) {
+    if (!sentAttachments.length && !sentFiles.length) {
       const dblBuiltin = text.match(/^\/\/(usage|diffs|files|new)$/i);
       if (dblBuiltin && !slashHintDismissed) {
         slashHintDismissed = false;
@@ -1734,56 +1830,35 @@
     }
     sending = true;
     sendError = "";
-    const images: RemoteImageInput[] = attachments.map((a) => ({
+    sendFailed = false;
+    const images: RemoteImageInput[] = sentAttachments.map((a) => ({
       data: a.data,
       mime: a.mime,
       name: a.name,
     }));
-    // Include interrupt/queue intent in idempotency key? Keep distinct key for now=true retries.
-    const key = now ? undefined : idempotencyKey || undefined;
+    // Use a dedicated idempotency key per now=true attempt (distinct from queue key).
+    const key = now
+      ? (nowIdempotencyKey ||= newIdempotencyKey())
+      : idempotencyKey || undefined;
     try {
       await sendThreadMessage(
-        thread.id,
+        targetId,
         text,
         images.length ? images : undefined,
         key,
-        files.length ? files : undefined,
+        sentFiles.length ? sentFiles : undefined,
         now,
       );
-      for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
-      onDraftChange?.("");
-      onAttachmentsChange?.([]);
-      onFilesChange?.([]);
-      onRotateIdempotencyKey?.();
-      attachError = "";
-      onrefresh();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 423) {
-        onlocked();
-        return;
+      for (const a of sentAttachments) URL.revokeObjectURL(a.previewUrl);
+      onDraftChange?.(targetId, "");
+      onAttachmentsChange?.(targetId, []);
+      onFilesChange?.(targetId, []);
+      onRotateIdempotencyKey?.(targetId);
+      if (thread.id === targetId) {
+        nowIdempotencyKey = "";
+        sendFailed = false;
+        attachError = "";
       }
-      if (err instanceof ApiError && err.status === 401) {
-        onunauthorized?.();
-        return;
-      }
-      sendError = err instanceof Error ? err.message : "Could not send message.";
-    } finally {
-      sending = false;
-    }
-  }
-
-  async function handleSend(e: SubmitEvent) {
-    e.preventDefault();
-    await sendComposerMessage(false);
-  }
-
-  async function handleQueueAction(waitingId: number, send: boolean) {
-    if (!canPrompt || queueBusy[waitingId] || queueBusy[0]) return;
-    queueBusy = { ...queueBusy, [waitingId]: true };
-    sendError = "";
-    try {
-      await queueThreadAction(thread.id, waitingId, send);
-      if (waitingId === 0) queueExpanded = false;
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1797,9 +1872,48 @@
       if (err instanceof ApiError && err.status === 409) {
         onrefresh();
       }
-      sendError = err instanceof Error ? err.message : "Could not update queued message.";
+      if (thread.id === targetId) {
+        sendFailed = true;
+        sendError = err instanceof Error ? err.message : "Could not send message.";
+      }
     } finally {
-      queueBusy = { ...queueBusy, [waitingId]: false };
+      if (thread.id === targetId) sending = false;
+    }
+  }
+
+  async function handleSend(e: SubmitEvent) {
+    e.preventDefault();
+    await sendComposerMessage(false);
+  }
+
+  async function handleQueueAction(waitingId: number, send: boolean) {
+    const targetId = thread.id;
+    if (!canPrompt || queueBusy[waitingId] || queueBusy[0] || (waitingId === 0 && anyQueueBusy)) return;
+    queueBusy = { ...queueBusy, [waitingId]: true };
+    sendError = "";
+    try {
+      await queueThreadAction(targetId, waitingId, send);
+      if (waitingId === 0 && thread.id === targetId) queueExpanded = false;
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not update queued message.";
+      }
+    } finally {
+      if (thread.id === targetId) {
+        queueBusy = { ...queueBusy, [waitingId]: false };
+      }
     }
   }
 
@@ -1874,7 +1988,7 @@
         if (picked) {
           e.preventDefault();
           const next = picked.builtin ? `/${picked.name}` : `/${picked.name} `;
-          onDraftChange?.(next);
+          onDraftChange?.(thread.id, next);
           if (!picked.builtin) slashDismissed = true;
           queueMicrotask(() => {
             composerEl?.focus();
@@ -2188,6 +2302,7 @@
       {canPrompt}
       onupdated={onthreadUpdated}
       onownUsageSent={onrefresh}
+      {onrefresh}
       {onlocked}
       {onunauthorized}
     />
@@ -2656,7 +2771,12 @@
       {/if}
     {/each}
 
-    {#if isWorking}
+    {#if isStarting}
+      <div class="live-status" aria-live="polite">
+        <StatusDot status="starting" label="Starting" />
+        <span class="live-text">Starting {activeAgentLabel}…</span>
+      </div>
+    {:else if isWorking}
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
         <span class="live-text" title={liveStep}>{liveStep}</span>
@@ -2814,15 +2934,29 @@
 
     {#if queuedMessages.length > 0}
       {@const qn = queuedMessages.length}
+      {@const waitsSignIn = thread.status === "signin"}
+      {@const keptCount = queuedMessages.filter((q) => q.kept).length}
+      {@const allKept = keptCount === qn}
+      {@const queueStateText = (q: (typeof queuedMessages)[number]) =>
+        q.kept
+          ? "Not sent"
+          : waitsSignIn
+            ? "Sent once you sign in"
+            : q.given
+              ? "Read at the next step"
+              : "Sent when done"}
       <div class="queue" role="group" aria-label="Messages that wait">
         {#if qn > 1}
           {@const top = queuedMessages[qn - 1]}
+          {@const pileText = waitsSignIn && !allKept
+            ? `${qn - keptCount} sent once you sign in${keptCount ? `, ${keptCount} not sent` : ""}`
+            : `${allKept ? qn : qn - keptCount} ${allKept ? "not sent" : "waiting"}${keptCount && !allKept ? `, ${keptCount} not sent` : ""}`}
           <div class="queued pile" class:three={qn > 2} class:line={queueExpanded}>
             <button
               class="what pile-btn"
               type="button"
               aria-expanded={queueExpanded}
-              aria-label="{qn} messages waiting"
+              aria-label={allKept ? `${qn} messages not sent` : waitsSignIn ? pileText : `${qn} messages waiting`}
               title={queueExpanded ? "Show them as one" : "Show each"}
               onclick={() => (queueExpanded = !queueExpanded)}
             >
@@ -2830,18 +2964,18 @@
                 <span>{top.text || "(attachment)"}</span>
               {/if}
               <small>
-                <span class="say">{qn} waiting</span>
+                <span class="say">{pileText}</span>
                 <i aria-hidden="true" class="codicon codicon-chevron-{queueExpanded ? 'down' : 'up'}"></i>
               </small>
             </button>
-            {#if canPrompt}
+            {#if canPrompt && queueReady}
               <div class="queue-actions">
                 <button
                   class="btn queue-btn"
                   type="button"
-                  aria-label="Send all queued messages"
-                  title={isWorking ? "Stops the agent, and sends all" : "Sends all"}
-                  disabled={!!thread.stopping || !!queueBusy[0]}
+                  aria-label={isWorking && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
+                  title={isWorking && !allKept ? "Stops the agent, and sends all" : "Sends all"}
+                  disabled={!!thread.stopping || anyQueueBusy}
                   onclick={() => handleQueueAction(0, true)}
                 >
                   {queueBusy[0] ? "Sending…" : "Send all"}
@@ -2849,34 +2983,46 @@
               </div>
             {/if}
           </div>
+        {:else if keptCount > 0}
+          <div class="queue-note"><span>Not sent, as the agent stopped</span></div>
         {/if}
         {#if qn === 1 || queueExpanded}
           {#each queuedMessages as q (q.id)}
+            {@const rowBusy = !!queueBusy[q.id] || !!queueBusy[0]}
             <div class="queued">
-              <i aria-hidden="true" class="codicon codicon-clock"></i>
+              <i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i>
               <span class="what">
                 <span title={q.text || "(attachment)"}>{q.text || "(attachment)"}</span>
+                {#if !q.kept || qn > 1}
+                  <small>{queueStateText(q)}</small>
+                {/if}
               </span>
               {#if canPrompt}
                 <div class="queue-actions">
-                  <button
-                    class="btn queue-btn"
-                    type="button"
-                    disabled={!!queueBusy[q.id]}
-                    onclick={() => handleQueueAction(q.id, true)}
-                  >
-                    Send now
-                  </button>
-                  <button
-                    class="icon-btn queue-rm"
-                    type="button"
-                    aria-label="Remove queued message"
-                    title="Remove"
-                    disabled={!!queueBusy[q.id]}
-                    onclick={() => handleQueueAction(q.id, false)}
-                  >
-                    <i aria-hidden="true" class="codicon codicon-close"></i>
-                  </button>
+                  {#if queueReady}
+                    <button
+                      class="btn queue-btn"
+                      type="button"
+                      aria-label={isWorking && !q.kept ? "Send now" : "Send"}
+                      title={isWorking && !q.kept ? "Stops the agent, and sends this" : ""}
+                      disabled={!!thread.stopping || rowBusy}
+                      onclick={() => handleQueueAction(q.id, true)}
+                    >
+                      {isWorking && !q.kept ? "Send now" : "Send"}
+                    </button>
+                  {/if}
+                  {#if !q.given}
+                    <button
+                      class="icon-btn queue-rm"
+                      type="button"
+                      aria-label="Remove queued message"
+                      title="Remove"
+                      disabled={rowBusy}
+                      onclick={() => handleQueueAction(q.id, false)}
+                    >
+                      <i aria-hidden="true" class="codicon codicon-close"></i>
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -3302,7 +3448,9 @@
               {/if}
 
               {#if !modelOption && !effortOption}
-                {#if thread.met}
+                {#if thread.status === "starting"}
+                  <p class="pop-empty">Loading models…</p>
+                {:else if thread.met}
                   <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
                 {:else}
                   <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
@@ -4193,6 +4341,22 @@
   .queued > i {
     flex: none;
     font-size: 14px;
+  }
+
+  .queued > i.off {
+    opacity: 0.35;
+  }
+
+  .queue-note {
+    padding: 0 4px 0 10px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .queued .what > small {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-3);
   }
 
   .queued .what {

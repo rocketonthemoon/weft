@@ -949,7 +949,7 @@ func (m *Manager) SignIn(id, way string) error {
 
 // Ask sends a request, or puts it in the queue while the agent works.
 func (m *Manager) Ask(id string, r Request) error {
-	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 {
+	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 && len(r.Files) == 0 {
 		return Refused("There is nothing to send.")
 	}
 	if err := m.ready(context.Background(), id); err != nil {
@@ -1750,6 +1750,9 @@ func (m *Manager) Answer(id string, entry int, choice string, instead *Request) 
 
 // SetOption changes the model, the mode or another setting of a thread.
 func (m *Manager) SetOption(ctx context.Context, id, option, value string) error {
+	if err := m.ready(ctx, id); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	t, err := m.find(id)
 	if err != nil {

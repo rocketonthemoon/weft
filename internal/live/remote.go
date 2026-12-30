@@ -174,20 +174,7 @@ func (s *Server) notifyRemote(kind string, v any) {
 				}
 			}
 			sum := remoteThreadSummary(h, pending, true)
-			// Preserve real child counts on thread WS updates so parent badges never get wiped to 0.
-			if ss != nil {
-				for _, other := range ss.threads.List() {
-					if other.Parent != h.ID {
-						continue
-					}
-					sum.ChildCount++
-					if other.Status == agent.Asking || other.Status == agent.SignIn {
-						sum.ChildAsking++
-					} else if other.Status == agent.Working || other.Status == agent.Checking || other.Status == agent.Starting {
-						sum.ChildWorking++
-					}
-				}
-			}
+			populateChildCounts(ss, &sum)
 			s.remote.Notify("thread", sum)
 			// Notify home view on child or gate state transitions so banners/pills stay accurate.
 			if h.Parent != "" || h.Status == agent.Asking {
@@ -300,7 +287,7 @@ var deniedRemoteCommands = map[string]bool{
 
 func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
 	if len(cmds) == 0 {
-		return nil
+		return []agent.Command{}
 	}
 	out := make([]agent.Command, 0, len(cmds))
 	seen := make(map[string]bool, len(cmds))
@@ -319,14 +306,14 @@ func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
 		out = append(out, agent.Command{Name: name, About: about, Hint: hint})
 	}
 	if len(out) == 0 {
-		return nil
+		return []agent.Command{}
 	}
 	return out
 }
 
 func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
 	if len(opts) == 0 {
-		return nil
+		return []agent.Option{}
 	}
 	out := make([]agent.Option, 0, len(opts))
 	for _, o := range opts {
@@ -347,6 +334,26 @@ func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
 		})
 	}
 	return out
+}
+
+func populateChildCounts(ss *session, sum *remote.ThreadSummary) {
+	if ss == nil || sum == nil {
+		return
+	}
+	sum.ChildCount = 0
+	sum.ChildAsking = 0
+	sum.ChildWorking = 0
+	for _, other := range ss.threads.List() {
+		if other.Parent != sum.ID {
+			continue
+		}
+		sum.ChildCount++
+		if other.Status == agent.Asking || other.Status == agent.SignIn {
+			sum.ChildAsking++
+		} else if other.Status == agent.Working || other.Status == agent.Checking || other.Status == agent.Starting {
+			sum.ChildWorking++
+		}
+	}
 }
 
 func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
@@ -956,9 +963,11 @@ func (h remoteHost) RefreshQuota(ctx context.Context, id string, redact bool) (r
 			}
 		}
 	}
+	sum := remoteThreadSummary(head, pending, redact)
+	populateChildCounts(ss, &sum)
 	return remote.ThreadUsageResponse{
 		Told:   told,
-		Thread: remoteThreadSummary(head, pending, redact),
+		Thread: sum,
 	}, nil
 }
 
@@ -1028,7 +1037,9 @@ func (h remoteHost) SetThreadOption(ctx context.Context, id, option, value strin
 			}
 		}
 	}
-	return remoteThreadSummary(head, pending, redact), nil
+	sum := remoteThreadSummary(head, pending, redact)
+	populateChildCounts(ss, &sum)
+	return sum, nil
 }
 
 func (h remoteHost) SetThreadAccess(ctx context.Context, id, access string, redact bool) (remote.ThreadSummary, error) {
@@ -1060,7 +1071,9 @@ func (h remoteHost) SetThreadAccess(ctx context.Context, id, access string, reda
 			}
 		}
 	}
-	return remoteThreadSummary(head, pending, redact), nil
+	sum := remoteThreadSummary(head, pending, redact)
+	populateChildCounts(ss, &sum)
+	return sum, nil
 }
 
 func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment, files []string) (remote.ThreadSummary, error) {
@@ -1099,10 +1112,16 @@ func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images 
 	}
 	if strings.TrimSpace(text) != "" || len(images) > 0 || len(files) > 0 {
 		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images), Files: files}); err != nil {
+			_ = ss.threads.Remove(context.WithoutCancel(ctx), th.ID)
 			return remote.ThreadSummary{}, err
 		}
+		if head, _, rerr := ss.threads.Read(ctx, th.ID); rerr == nil {
+			th = head
+		}
 	}
-	return remoteThreadSummary(th, 0, true), nil
+	sum := remoteThreadSummary(th, 0, true)
+	populateChildCounts(ss, &sum)
+	return sum, nil
 }
 
 func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string, now bool) error {

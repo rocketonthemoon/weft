@@ -19,6 +19,7 @@
     canPrompt = false,
     onupdated,
     onownUsageSent,
+    onrefresh,
     onlocked,
     onunauthorized,
   }: {
@@ -28,6 +29,7 @@
     canPrompt?: boolean;
     onupdated?: (next: RemoteThreadSummary) => void;
     onownUsageSent?: () => void;
+    onrefresh?: () => void;
     onlocked?: () => void;
     onunauthorized?: () => void;
   } = $props();
@@ -43,7 +45,7 @@
   const pools = $derived(
     (quota?.pools ?? []).filter((p) => (p.meters?.length ?? 0) > 0 || p.description || p.state),
   );
-  const agentLabel = $derived(agentName || thread?.agent || "This agent");
+  const agentLabel = $derived(agentName || "This agent");
   const hasOwnUsageCmd = $derived(
     (thread?.commands ?? []).some(
       (c) => c.name.trim().replace(/^\/+/, "").toLowerCase() === "usage",
@@ -180,6 +182,9 @@
         onunauthorized?.();
         return;
       }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh?.();
+      }
       errMsg = err instanceof Error ? err.message : "Could not check usage.";
     } finally {
       if (thread?.id === targetId) loading = false;
@@ -207,6 +212,9 @@
         open = false;
         onunauthorized?.();
         return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh?.();
       }
       errMsg = err instanceof Error ? err.message : "Could not send /usage.";
     } finally {
@@ -246,7 +254,7 @@
 </button>
 
 {#if open}
-  <MobileSheet label="Usage" subtitle={agentName || thread?.agent || ""} onclose={() => (open = false)}>
+  <MobileSheet label="Usage" subtitle={agentName} onclose={() => (open = false)}>
     {#snippet headerActions()}
       <button
         class="icon-btn"

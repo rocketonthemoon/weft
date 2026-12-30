@@ -272,30 +272,30 @@ type MeResponse struct {
 
 // ThreadSummary is a compact thread row for the mobile home view.
 type ThreadSummary struct {
-	ID             string `json:"id"`
-	Agent          string `json:"agent"`
-	Title          string `json:"title"`
-	Updated        int64  `json:"updated"`
-	Status         string `json:"status"`
-	Focus          string `json:"focus,omitempty"`
-	Problem        string `json:"problem,omitempty"`
-	Pending        bool   `json:"pending,omitempty"`
-	PendingGates   int    `json:"pendingGates,omitempty"`
-	Turns          int    `json:"turns,omitempty"`
+	ID             string          `json:"id"`
+	Agent          string          `json:"agent"`
+	Title          string          `json:"title"`
+	Updated        int64           `json:"updated"`
+	Status         string          `json:"status"`
+	Focus          string          `json:"focus"`
+	Problem        string          `json:"problem"`
+	Pending        bool            `json:"pending"`
+	PendingGates   int             `json:"pendingGates"`
+	Turns          int             `json:"turns,omitempty"`
 	SupportsImages bool            `json:"supportsImages,omitempty"`
 	Met            bool            `json:"met,omitempty"`
 	ParentID       string          `json:"parentId,omitempty"`
-	Goal           string `json:"goal,omitempty"`
-	ChildCount     int          `json:"childCount,omitempty"`
-	ChildAsking    int          `json:"childAsking,omitempty"`
-	ChildWorking   int          `json:"childWorking,omitempty"`
+	Goal           string          `json:"goal,omitempty"`
+	ChildCount     int             `json:"childCount"`
+	ChildAsking    int             `json:"childAsking"`
+	ChildWorking   int             `json:"childWorking"`
 	Used           int64           `json:"used,omitempty"`
 	Size           int64           `json:"size,omitempty"`
 	Quota          *agent.Quota    `json:"quota,omitempty"`
 	Commands       []agent.Command `json:"commands,omitempty"`
 	Access         string          `json:"access,omitempty"`
 	Options        []agent.Option  `json:"options,omitempty"`
-	Stopping       bool            `json:"stopping,omitempty"`
+	Stopping       bool            `json:"stopping"`
 	Queue          []agent.Waiting `json:"queue"`
 }
 

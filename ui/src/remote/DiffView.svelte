@@ -16,6 +16,7 @@
     allowScreenshots,
     conn = "live",
     onback,
+    onrefresh,
     onlocked,
     onunauthorized,
     onreconnect,
@@ -26,6 +27,7 @@
     allowScreenshots: boolean;
     conn?: ConnState;
     onback: () => void;
+    onrefresh?: () => void;
     onlocked?: () => void;
     onunauthorized?: () => void;
     onreconnect?: () => void;
@@ -95,6 +97,9 @@
       if (err instanceof ApiError && err.status === 401) {
         onunauthorized?.();
         return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh?.();
       }
       diffError = err instanceof Error ? err.message : "Could not load diffs.";
     } finally {
