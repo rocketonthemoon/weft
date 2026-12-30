@@ -17,6 +17,10 @@ function spot(n: number) {
 
 /** How many pages come on the canvas by themselves. Each is a live copy of the app. */
 export const LIMIT = 12;
+/** How many query-variant artboards (?key=val) can sit on the canvas at once. */
+export const MAX_QUERY_VARIANTS = 8;
+/** How to match an address to a canvas artboard slot. */
+export type PageMatch = "path" | "exact";
 
 /** kept is the address of a page that the person or an agent put here: it is there again the next time. */
 export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; kept?: string }
@@ -58,13 +62,37 @@ export function pagePath(address: string, routes: string[] = []): string {
   return route ?? path.split("/").map((s) => (partly.test(s) ? "[id]" : s)).join("/");
 }
 
+/**
+ * The canvas slot key of an address.
+ * "path" (default) groups addresses by route/pathname.
+ * "exact" keeps a non-empty query string (without #hash) so / and /?v=1 occupy distinct artboards.
+ */
+export function pageKey(address: string, routes: string[] = [], match: PageMatch = "path"): string {
+  const path = pagePath(address, routes);
+  if (match !== "exact") return path;
+  const u = URL.parse(address);
+  return u?.search ? path + u.search : path;
+}
+
+const queryVariants = (c: Canvas) => c.artboards.filter((a) => a.path.includes("?"));
+
 /** Adds an artboard for the page at address, unless there is one, and returns it. */
-export function addPage(c: Canvas, address: string, keep = true): Artboard {
-  const path = pagePath(address, c.routes);
+export function addPage(c: Canvas, address: string, keep = true, match: PageMatch = "path"): Artboard {
+  const path = pageKey(address, c.routes, match);
+  const found = c.artboards.find((a) => a.path === path);
+  if (found) {
+    c.more = c.more.filter((p) => p.path !== path);
+    if (keep) c.removed = c.removed.filter((p) => p !== path);
+    return found;
+  }
+  if (match === "exact" && path.includes("?") && queryVariants(c).length >= MAX_QUERY_VARIANTS) {
+    const base = pagePath(address, c.routes);
+    return c.artboards.find((a) => a.path === base)
+      ?? c.artboards.find((a) => a.path.startsWith(`${base}?`))
+      ?? queryVariants(c)[0];
+  }
   c.more = c.more.filter((p) => p.path !== path);
   if (keep) c.removed = c.removed.filter((p) => p !== path);
-  const found = c.artboards.find((a) => a.path === path);
-  if (found) return found;
   const a = place(c, path, address);
   if (keep) a.kept = short(address);
   addFrame(c, a);
@@ -131,25 +159,33 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   const from = c.artboards.find((a) => a.id === frame?.artboard);
   const u = URL.parse(address);
   if (!frame || !from || !u || u.origin !== c.origin) return undefined;
-  const path = pagePath(address, c.routes);
-  const changed = path !== frame.path;
+  const basePath = pagePath(address, c.routes);
+  const exactKey = pageKey(address, c.routes, "exact");
+  const fromIsExact = from.path.includes("?");
+  const exactBoard = c.artboards.find((a) => a.path === exactKey);
+  const targetKey = exactBoard ? exactKey : exactKey !== basePath && fromIsExact ? exactKey : basePath;
+  const changed = targetKey !== frame.path;
   frame.address = address;
-  frame.path = path;
-  if (!changed || !byPerson || path === from.path) {
-    if (path === from.path) {
-      from.address = address;
-      if (title) from.title = title;
-    }
+  frame.path = targetKey;
+
+  if (exactKey === from.path || (!fromIsExact && basePath === from.path && (!exactBoard || exactBoard.id === from.id))) {
+    from.address = address;
+    if (title) from.title = title;
     return undefined;
   }
-  c.more = c.more.filter((p) => p.path !== path);
-  let to = c.artboards.find((a) => a.path === path);
+  if (!changed || !byPerson) return undefined;
+  if (fromIsExact && !exactBoard && exactKey !== basePath) return undefined;
+
+  let to = exactBoard ?? c.artboards.find((a) => a.path === basePath);
+  const destKey = to ? to.path : basePath;
+  if (destKey === from.path) return undefined;
+  c.more = c.more.filter((p) => p.path !== destKey);
   if (!to) {
-    to = place(c, path, address);
+    to = place(c, basePath, address);
     // Without what follows ?, which can be a secret of a sign-in.
     if (!acts.test(u.pathname)) to.kept = u.pathname;
   }
-  c.removed = c.removed.filter((p) => p !== path);
+  c.removed = c.removed.filter((p) => p !== destKey);
   to.address = address;
   if (title) to.title = title;
   c.frames = c.frames.filter((f) => f.artboard !== to.id);
@@ -179,6 +215,7 @@ export function removeArtboard(c: Canvas, id: number) {
   if (!a) return;
   c.artboards = c.artboards.filter((x) => x.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
+  c.more = c.more.filter((p) => p.path !== a.path);
   c.more.unshift({ path: a.path, address: a.address });
   if (!c.removed.includes(a.path)) c.removed.push(a.path);
 }
@@ -199,7 +236,11 @@ export function canvasOf(origin: string, routes: string[], kept: Partial<Kept> |
   // Pages were smaller once, and stood three in a row. What was in that order comes into the new one.
   if (Object.values(c.spots).some(([x]) => x === 1300 || x === 2600)) for (const [p, [x, y]] of Object.entries(c.spots)) if (!(x % 1300) && !(y % 1020)) delete c.spots[p];
   addRoutes(c);
-  for (const p of kept?.added ?? []) if (typeof p === "string" && p.startsWith("/") && !p.startsWith("//")) addPage(c, origin + p);
+  for (const p of kept?.added ?? []) {
+    if (typeof p === "string" && p.startsWith("/") && !p.startsWith("//")) {
+      addPage(c, origin + p, true, URL.parse(origin + p)?.search ? "exact" : "path");
+    }
+  }
   return c;
 }
 

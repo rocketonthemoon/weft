@@ -113,11 +113,12 @@ func (s *Server) pageTools() {
 		})
 	type address struct {
 		Page       string `json:"page" about:"path in the app, such as /search?q=ferry"`
-		HardReload bool   `json:"hardReload,omitempty" about:"flush cached styles and scripts before reloading"`
+		Match      string `json:"match,omitempty" one:"path|exact" about:"path reuses same-path artboard; exact keeps distinct ?query slots (default with ?query)"`
+		HardReload bool   `json:"hardReload,omitempty" about:"flush the browser cache before reloading"`
 		Screenshot bool   `json:"screenshot,omitempty" about:"also return a picture of the page"`
 		Quiet      bool   `json:"quiet,omitempty" about:"omit the page text outline; only return status, errors and any picture"`
 	}
-	add(s, "page_open", "Open a page", usual, "Shows a page of the app on the canvas, or loads it again. Gives what is on it, as page_read does unless quiet is true. Use hardReload to bypass cached assets and screenshot to capture a picture in the same call.",
+	add(s, "page_open", "Open a page", usual, "Shows a page of the app on the canvas, or loads it again. Gives what is on it, as page_read does unless quiet is true. Use hardReload to flush the cache and screenshot for a picture.",
 		func(_ context.Context, _ use, in address) (words, error) {
 			if in.HardReload {
 				return words{text: "Hard-reload " + oneLine(in.Page)}, nil

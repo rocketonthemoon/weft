@@ -305,30 +305,52 @@ async function start() {
 /** Tells weft's page what happens in the frames of the canvas. A frame is known by the name it was made with. */
 function followFrames() {
   const wc = win.webContents;
-  const known = new Map(); // frame tree node -> its name, and whether the person used it since it last arrived
+  const known = new Map(); // frame tree node -> its name, path+search, last title, and whether the person used it since it last arrived
+  const titleTimers = new Map(); // frame tree node -> delayed SPA title refresh timer
+  const clearTitleTimer = (id) => {
+    const timer = titleTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      titleTimers.delete(id);
+    }
+  };
+  const clearAllTitleTimers = () => {
+    for (const timer of titleTimers.values()) clearTimeout(timer);
+    titleTimers.clear();
+  };
   const pruneKnown = () => {
     const main = wc.mainFrame;
     const live = new Set(main && !main.detached ? main.frames.map((f) => f.frameTreeNodeId) : []);
-    for (const id of known.keys()) if (!live.has(id)) known.delete(id);
+    for (const id of known.keys()) {
+      if (!live.has(id)) {
+        known.delete(id);
+        clearTitleTimer(id);
+      }
+    }
+    for (const id of titleTimers.keys()) if (!live.has(id)) clearTitleTimer(id);
   };
   const entry = (frame) => {
     if (!frame || frame.parent !== wc.mainFrame || !appOrigin || frame.origin !== appOrigin) return undefined;
     if (!known.has(frame.frameTreeNodeId) && /^weft-\d+$/.test(frame.name)) {
       if (known.size >= 32) pruneKnown();
-      known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "" });
+      known.set(frame.frameTreeNodeId, { name: frame.name, used: false, path: "", title: "" });
     }
     return known.get(frame.frameTreeNodeId);
   };
   wc.on("did-navigate", pruneKnown);
-  wc.on("render-process-gone", () => known.clear());
-  const tell = (m) => wc.mainFrame.send("page", m);
+  wc.on("render-process-gone", () => { clearAllTitleTimers(); known.clear(); });
+  wc.once("destroyed", clearAllTitleTimers);
+  const tell = (m) => { if (!wc.isDestroyed() && !wc.mainFrame.detached) wc.mainFrame.send("page", m); };
   const arrived = (frame, address, title) => {
     const k = entry(frame);
-    if (!k || originOf(address) !== appOrigin) return;
-    const path = new URL(address).pathname;
+    const u = URL.parse(address);
+    if (!k || !u || originOf(address) !== appOrigin) return;
+    clearTitleTimer(frame.frameTreeNodeId);
+    const path = u.pathname + u.search;
     tell({ kind: "moved", name: k.name, address, title, used: k.used });
     if (path !== k.path) k.used = false;
     k.path = path;
+    if (title) k.title = title;
   };
   ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
   ipcMain.on("frame", (e, m) => {
@@ -366,7 +388,30 @@ function followFrames() {
     }
   });
   wc.on("did-navigate-in-page", (_, url, isMain, processId, routingId) => {
-    if (!isMain) arrived(wc.mainFrame.frames.find((x) => x.processId === processId && x.routingId === routingId), url, "");
+    if (isMain || wc.isDestroyed()) return;
+    const frame = wc.mainFrame.frames.find((x) => x.processId === processId && x.routingId === routingId);
+    if (!frame) return;
+    arrived(frame, url, "");
+    const frameId = frame.frameTreeNodeId;
+    const timer = setTimeout(() => {
+      titleTimers.delete(frameId);
+      if (wc.isDestroyed() || frame.detached || frameGone(frame)) return;
+      const k = entry(frame);
+      if (!k || frame.url !== url || originOf(frame.url) !== appOrigin) return;
+      try {
+        frame.executeJavaScript("String(document.title ?? '').slice(0, 300)", false).then((t) => {
+          if (wc.isDestroyed() || frame.detached || frameGone(frame) || frame.url !== url) return;
+          const nextTitle = typeof t === "string" ? t.slice(0, 300) : "";
+          if (!nextTitle || nextTitle === k.title) return;
+          k.title = nextTitle;
+          tell({ kind: "moved", name: k.name, address: frame.url, title: nextTitle, used: false });
+        }).catch(() => {});
+      } catch {
+        // frame disappeared between check and execution
+      }
+    }, 150);
+    timer.unref?.();
+    titleTimers.set(frameId, timer);
   });
   // A page that leaves the app, such as a sign-in at another company, gets a window of its own. It shares the
   // app's cookies, and many such pages refuse to be shown inside another page anyway.
