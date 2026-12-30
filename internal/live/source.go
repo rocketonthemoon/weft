@@ -334,15 +334,25 @@ func (s *Server) sourceRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		f := tags.Find(in.Page, around(in.Nodes, len(in.Nodes)-1), in.Codes...)
-		if f.Sure != source.Exact {
+		if len(in.Nodes) == 0 {
 			return no{No: "weft is not sure where this is in the code."}, nil
 		}
+		f := tags.Find(in.Page, around(in.Nodes, len(in.Nodes)-1), in.Codes...)
+		if f.Sure == source.Unknown { // an element that the page made, as in /live/source
+			if file, _ := findInTemplates(ss.project.Folder, ss.code.files, in.Nodes[len(in.Nodes)-1].Element); file != "" {
+				f.Sure = source.Likely
+			}
+		}
 		var e source.Edit
-		if in.Want.Property == "words" {
+		switch {
+		case f.Sure == source.Exact && in.Want.Property == "words":
 			e, err = x.Say(f.Tag, in.Nodes[len(in.Nodes)-1].Text, in.Want.Value)
-		} else {
+		case f.Sure == source.Exact:
 			e, err = x.Plan(f.Tag, in.Want)
+		case f.Sure == source.Likely && in.Want.Property != "words" && !in.Want.Inline && in.Want.Selector != "":
+			e, err = x.Rule(f.Tag, in.Want) // only a rule of a style sheet, found by its selector, is safe to change
+		default:
+			return no{No: "weft is not sure where this is in the code."}, nil
 		}
 		if n, ok := err.(source.No); ok {
 			return no{No: n.Why, Others: n.Others}, nil
