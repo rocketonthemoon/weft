@@ -12,7 +12,11 @@ import (
 // The canvas, its pages and the panes live in the window. So the core asks the window to do what an agent wants there.
 
 // takes is how long the window has to say that it heard.
-var takes = 10 * time.Second
+// errandExecTimeout is the hard deadline after the window acknowledges an errand so a stalled WebView never hangs forever.
+var (
+	takes             = 10 * time.Second
+	errandExecTimeout = 25 * time.Second
+)
 
 // errand is something that the window does for an agent.
 type errand struct {
@@ -79,7 +83,13 @@ func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what st
 		select {
 		case <-got:
 			got = nil
-			late.Stop()
+			if !late.Stop() {
+				select {
+				case <-late.C:
+				default:
+				}
+			}
+			late.Reset(errandExecTimeout)
 		case <-late.C:
 			return noWindow
 		case <-ctx.Done():

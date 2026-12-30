@@ -33,8 +33,24 @@
   let didCheckUrl = false;
   let now = $state(Date.now());
 
+  // Crockford base32 normalization: map I/L -> 1, O -> 0, strip U and non-alphanumeric chars.
+  function sanitizeCrockford(raw: string): string {
+    return raw
+      .toUpperCase()
+      .replace(/[IL]/g, "1")
+      .replace(/O/g, "0")
+      .replace(/[^0-9A-HJ-KM-NP-TV-Z]/g, "")
+      .slice(0, 8);
+  }
+
+  function formatCode(clean: string): string {
+    return clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+  }
+
   function extractLinkCode(): string {
-    const hashParams = new URLSearchParams(location.hash.startsWith("#") ? location.hash.slice(1) : location.hash);
+    const hashParams = new URLSearchParams(
+      location.hash.startsWith("#") ? location.hash.slice(1) : location.hash,
+    );
     const hashCode = hashParams.get("code");
     if (hashCode !== null) return hashCode;
     const searchParams = new URLSearchParams(location.search);
@@ -45,29 +61,25 @@
   $effect(() => {
     if (didCheckUrl) return;
     didCheckUrl = true;
-    const fromProp = initialCode.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    const fromProp = sanitizeCrockford(initialCode);
     if (fromProp) {
       codeInput = fromProp;
       prefilledFromLink = true;
-      queueMicrotask(() => {
-        labelEl?.focus();
-      });
+      queueMicrotask(() => labelEl?.focus());
       return;
     }
     const raw = extractLinkCode();
     if (!raw && !location.hash.includes("code=") && !location.search.includes("code=")) return;
-    const sanitized = raw.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
     try {
       window.history.replaceState(null, "", location.pathname);
     } catch {
       // ignore
     }
+    const sanitized = sanitizeCrockford(raw);
     if (sanitized) {
       codeInput = sanitized;
       prefilledFromLink = true;
-      queueMicrotask(() => {
-        labelEl?.focus();
-      });
+      queueMicrotask(() => labelEl?.focus());
     }
   });
 
@@ -80,10 +92,8 @@
     return () => window.clearInterval(id);
   });
 
-  const cleanCode = $derived(codeInput.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8));
-  const formattedCode = $derived(
-    cleanCode.length > 4 ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}` : cleanCode,
-  );
+  const cleanCode = $derived(sanitizeCrockford(codeInput));
+  const formattedCode = $derived(formatCode(cleanCode));
   const secondsLeft = $derived(expiresAt ? Math.max(0, Math.ceil((expiresAt - now) / 1000)) : 0);
   const timeLeft = $derived(
     secondsLeft > 0
@@ -91,17 +101,30 @@
       : "",
   );
 
+  // Preserve caret position when editing mid-code (accounting for the automatic dash after char 4).
   function handleCodeInput(e: Event) {
     const el = e.currentTarget as HTMLInputElement;
-    const raw = el.value.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    const rawVal = el.value;
+    const rawCaret = el.selectionStart ?? rawVal.length;
+    const cleanBeforeCaret = sanitizeCrockford(rawVal.slice(0, rawCaret)).length;
+    const raw = sanitizeCrockford(rawVal);
     codeInput = raw;
-    const shown = raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
-    if (el.value !== shown) el.value = shown;
+    const shown = formatCode(raw);
+    if (el.value !== shown) {
+      el.value = shown;
+      const nextCaret = cleanBeforeCaret > 4 ? cleanBeforeCaret + 1 : cleanBeforeCaret;
+      try {
+        el.setSelectionRange(nextCaret, nextCaret);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
     if (cleanCode.length !== 8 || busy) return;
+    prefilledFromLink = false;
     onpair(cleanCode, labelInput.trim());
   }
 
@@ -114,7 +137,7 @@
       <img class="mark" src="./remote-icon.svg" width="22" height="22" alt="" />
       <span>weft remote</span>
     </div>
-    <span class="conn-pill {conn}">
+    <span class="conn-pill {conn}" role="status" aria-label="Connection: {connLabel}">
       <span class="dot" aria-hidden="true"></span>
       <span>{connLabel}</span>
     </span>
@@ -127,8 +150,8 @@
           <i aria-hidden="true" class="codicon codicon-lock"></i>
           <h1>Locked</h1>
         </div>
-        <p class="lead">Remote access is locked. Unlock from weft on your Mac.</p>
-        <p class="sub">All paired sessions and pending approvals are paused until unlocked on your Mac.</p>
+        <p class="lead">Remote access is locked. Unlock from weft on this computer.</p>
+        <p class="sub">All paired sessions and pending approvals are paused until unlocked on this computer.</p>
         <button class="btn" type="button" onclick={onretry}>
           <i aria-hidden="true" class="codicon codicon-refresh"></i>
           <span>Check status</span>
@@ -140,7 +163,7 @@
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
           <h1>Waiting for approval</h1>
         </div>
-        <p class="lead">Confirm on your Mac in <strong>Settings › Remote</strong>.</p>
+        <p class="lead">Confirm on this computer in <strong>Remote in Settings</strong>.</p>
         <div class="meta-row">
           <span>Approval window</span>
           <span class="mono">{timeLeft || "Expiring…"}</span>
@@ -158,24 +181,24 @@
     {:else}
       <section class="panel">
         <h1>Pair this device</h1>
-        <p class="lead">Open <strong>Settings › Remote</strong> in weft on your Mac and enter the 8-character pairing code.</p>
+        <p class="lead">Open <strong>Remote in Settings</strong> in weft on this computer and enter the 8-character pairing code.</p>
 
         {#if prefilledFromLink}
           <div class="note-box link-note" role="status">
             <i aria-hidden="true" class="codicon codicon-info"></i>
-            <span>Code filled from link — tap Pair to request approval on your Mac.</span>
+            <span>Code filled from link — tap Pair to request approval on this computer.</span>
           </div>
         {/if}
 
         {#if conn === "offline"}
           <div class="err-box" role="alert">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
-            <span>Cannot reach your Mac right now. Check your network or Tailscale connection.</span>
+            <span>Cannot reach this computer right now. Check your network or Tailscale connection.</span>
           </div>
         {:else if !pairingOpen}
           <div class="note-box">
             <i aria-hidden="true" class="codicon codicon-info"></i>
-            <span>Pairing is currently closed on your Mac. Start pairing in Settings › Remote first.</span>
+            <span>Pairing is currently closed on this computer. Start pairing in Remote in Settings first.</span>
           </div>
         {/if}
 
@@ -288,7 +311,7 @@
   .conn-pill .dot {
     width: 7px;
     height: 7px;
-    border-radius: 1px;
+    border-radius: 0;
     background: var(--off);
   }
 
@@ -308,19 +331,43 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    justify-content: center;
     align-items: center;
     padding: 20px 16px;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .panel {
     width: 100%;
     max-width: 400px;
+    margin: auto 0;
     padding: 22px 18px 20px;
     background: var(--panel);
     border: 1px solid var(--line-2);
     border-radius: 0;
+  }
+
+  @media (max-height: 500px) {
+    .pair-main {
+      padding: 10px 14px;
+    }
+
+    .panel {
+      margin: 0 auto;
+      padding: 14px 16px;
+    }
+
+    .lead {
+      margin: 4px 0 10px;
+    }
+
+    form {
+      gap: 10px;
+    }
+
+    .code-input {
+      min-height: 44px;
+    }
   }
 
   .locked-panel {

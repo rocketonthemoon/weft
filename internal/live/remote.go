@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/remote"
@@ -35,9 +36,16 @@ func (s *Server) remoteRoutes() {
 	})
 	route(s, "/live/remote/enable", func(ctx context.Context, in struct {
 		Enabled bool `json:"enabled"`
-		Port    int  `json:"port"`
+		Port    *int `json:"port"`
 	}) (any, error) {
-		st, err := s.remote.SetEnabled(ctx, in.Enabled, in.Port)
+		port := 0
+		if in.Port != nil {
+			if *in.Port < remote.MinPort || *in.Port > remote.MaxPort {
+				return nil, httpError{http.StatusBadRequest, fmt.Sprintf("port must be between %d and %d", remote.MinPort, remote.MaxPort)}
+			}
+			port = *in.Port
+		}
+		st, err := s.remote.SetEnabled(ctx, in.Enabled, port)
 		if err != nil {
 			return nil, httpError{http.StatusBadRequest, err.Error()}
 		}
@@ -113,9 +121,16 @@ func (s *Server) remoteRoutes() {
 	})
 	route(s, "/live/remote/tailscale/serve", func(ctx context.Context, in struct {
 		Enabled   bool `json:"enabled"`
-		HTTPSPort int  `json:"httpsPort"`
+		HTTPSPort *int `json:"httpsPort"`
 	}) (any, error) {
-		st, err := s.remote.SetTailscaleServe(ctx, in.Enabled, in.HTTPSPort)
+		hp := 443
+		if in.HTTPSPort != nil {
+			if *in.HTTPSPort < 1 || *in.HTTPSPort > 65535 {
+				return nil, httpError{http.StatusBadRequest, "httpsPort must be between 1 and 65535"}
+			}
+			hp = *in.HTTPSPort
+		}
+		st, err := s.remote.SetTailscaleServe(ctx, in.Enabled, hp)
 		if err != nil {
 			return nil, httpError{http.StatusConflict, err.Error()}
 		}
@@ -134,31 +149,49 @@ func (s *Server) notifyRemote(kind string, v any) {
 	case "thread":
 		if h, ok := v.(agent.Head); ok {
 			pending := 0
+			s.mu.Lock()
+			ss := s.session
+			s.mu.Unlock()
 			if h.Status != agent.Asking {
 				s.remote.ExpireThread(h.ID)
-			} else {
-				s.mu.Lock()
-				ss := s.session
-				s.mu.Unlock()
-				if ss != nil {
-					if _, rawEntries, rerr := ss.threads.Read(context.Background(), h.ID); rerr == nil {
-						for _, raw := range rawEntries {
-							var e agent.Entry
-							if json.Unmarshal(raw, &e) == nil {
-								if g, ok := buildGateView(ss.project.ID, h, e, true); ok && !g.Forbidden {
-									pending++
-								}
+			} else if ss != nil {
+				if _, rawEntries, rerr := ss.threads.Read(context.Background(), h.ID); rerr == nil {
+					for _, raw := range rawEntries {
+						var e agent.Entry
+						if json.Unmarshal(raw, &e) == nil {
+							if g, ok := buildGateView(ss.project.ID, h, e, true); ok && !g.Forbidden {
+								pending++
 							}
 						}
 					}
 				}
 			}
-			s.remote.Notify("thread", remoteThreadSummary(h, pending))
+			sum := remoteThreadSummary(h, pending)
+			// Preserve real child counts on thread WS updates so parent badges never get wiped to 0.
+			if ss != nil {
+				for _, other := range ss.threads.List() {
+					if other.Parent != h.ID {
+						continue
+					}
+					sum.ChildCount++
+					if other.Status == agent.Asking || other.Status == agent.SignIn {
+						sum.ChildAsking++
+					} else if other.Status == agent.Working || other.Status == agent.Checking || other.Status == agent.Starting {
+						sum.ChildWorking++
+					}
+				}
+			}
+			s.remote.Notify("thread", sum)
+			// Notify home view on child or gate state transitions so banners/pills stay accurate.
+			if h.Parent != "" || h.Status == agent.Asking {
+				s.remote.Notify("state", map[string]string{"reason": "thread", "threadId": h.ID})
+			}
 		} else {
 			s.remote.Notify("thread", v)
 		}
 	case "entries":
 		var threadID string
+		resolvedGate := false
 		if b, err := json.Marshal(v); err == nil {
 			var ev struct {
 				Thread  string `json:"thread"`
@@ -179,6 +212,7 @@ func (s *Server) notifyRemote(kind string, v any) {
 					}
 					if len(e.Tool.Choices) == 0 && e.Tool.Status != "" {
 						s.remote.ExpireEntry(ev.Thread, e.ID)
+						resolvedGate = true
 					} else if len(e.Tool.Choices) > 0 {
 						hasGate = true
 					}
@@ -194,6 +228,9 @@ func (s *Server) notifyRemote(kind string, v any) {
 			payload["threadId"] = threadID
 		}
 		s.remote.Notify("entries", payload)
+		if resolvedGate {
+			s.remote.Notify("state", map[string]string{"reason": "gate_resolved", "threadId": threadID})
+		}
 	}
 }
 
@@ -467,7 +504,11 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			ev.ImageCount = len(e.Images)
 			names := make([]string, 0, len(e.Images))
 			for i, img := range e.Images {
-				if n := strings.TrimSpace(img.Name); n != "" {
+				n := strings.Join(strings.Fields(agent.Clean(img.Name)), " ")
+				if r := []rune(n); len(r) > 80 {
+					n = string(r[:80])
+				}
+				if n != "" {
 					names = append(names, n)
 				} else {
 					names = append(names, fmt.Sprintf("photo-%d", i+1))
@@ -599,19 +640,26 @@ func (h remoteHost) AnswerGate(ctx context.Context, in remote.GateAnswerInput) e
 	}
 	var instead *agent.Request
 	choiceID := in.ChoiceID
-	hasText := strings.TrimSpace(in.Text) != ""
+	trimmedText := strings.TrimSpace(in.Text)
 	if len(in.Selected) > 0 {
-		instead = &agent.Request{Text: strings.Join(in.Selected, ", ")}
-		// Prefer custom choice for multi-select answers if offered.
+		combined := strings.Join(in.Selected, ", ")
+		if trimmedText != "" {
+			combined = combined + ", " + trimmedText
+		}
+		instead = &agent.Request{Text: combined}
+		foundCustom := false
 		for _, c := range target.Tool.Choices {
 			if c.Kind == "question_custom" {
 				choiceID = c.ID
+				foundCustom = true
 				break
 			}
 		}
-	} else if hasText {
+		if !foundCustom {
+			return errors.New("this question does not support custom multi-select replies")
+		}
+	} else if trimmedText != "" {
 		instead = &agent.Request{Text: in.Text}
-		// agent.Manager.Answer requires reject_once or question_custom when instead != nil.
 		curKind := ""
 		for _, c := range target.Tool.Choices {
 			if c.ID == choiceID {
@@ -620,11 +668,16 @@ func (h remoteHost) AnswerGate(ctx context.Context, in remote.GateAnswerInput) e
 			}
 		}
 		if curKind != "reject_once" && curKind != "question_custom" {
+			foundCustom := false
 			for _, c := range target.Tool.Choices {
 				if c.Kind == "question_custom" {
 					choiceID = c.ID
+					foundCustom = true
 					break
 				}
+			}
+			if !foundCustom {
+				return errors.New("this prompt does not support custom text replies")
 			}
 		}
 	}
@@ -713,8 +766,10 @@ func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, remote.ErrNoWindow
 	}
+	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	var got seen
-	err = h.s.askWindow(ctx, ss, "", "remote", "picture", onPage{}, &got)
+	err = h.s.askWindow(sctx, ss, "", "remote", "picture", onPage{}, &got)
 	if err != nil {
 		if errors.Is(err, noWindow) {
 			return nil, remote.ErrNoWindow

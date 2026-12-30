@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
+	"image/jpeg"
 	_ "image/png"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
 )
 
 const (
@@ -25,6 +28,8 @@ const (
 	MaxImagePixels = 16_000_000
 	// MaxImageRequestBody is the route-scoped body cap for thread/send and thread/new (24 MiB).
 	MaxImageRequestBody = 24 << 20
+	// MaxPromptTextBytes caps remote prompt text (256 KiB).
+	MaxPromptTextBytes = 256 << 10
 )
 
 // RemoteImageInput is the client JSON payload for an attached photo.
@@ -40,8 +45,8 @@ type ValidatedImagesResult struct {
 	TotalBytes int
 }
 
-// ValidateAndStripImages enforces count, byte, dimension, pixel, and magic-byte allowlist (PNG/JPEG/WebP only),
-// ignoring client-supplied MIME types, and strips EXIF/XMP/text/comment metadata using pure Go stdlib parsers.
+// ValidateAndStripImages enforces count, byte, dimension, pixel, structural integrity, animation, and magic-byte allowlist
+// (PNG/JPEG/WebP only), ignoring client MIME types, and strips EXIF/XMP/text/comment metadata using pure Go stdlib.
 func ValidateAndStripImages(in []RemoteImageInput) (ValidatedImagesResult, error) {
 	if len(in) == 0 {
 		return ValidatedImagesResult{}, nil
@@ -59,12 +64,12 @@ func ValidateAndStripImages(in []RemoteImageInput) (ValidatedImagesResult, error
 		if idx := strings.Index(rawB64, ","); strings.HasPrefix(strings.ToLower(rawB64), "data:") && idx > 0 {
 			rawB64 = rawB64[idx+1:]
 		}
-		// Reject obviously oversized base64 before allocating full decode buffer.
+		rawB64 = stripASCIIWhitespace(rawB64)
 		maxB64 := base64.StdEncoding.EncodedLen(MaxDecodedImageBytes) + 64
 		if len(rawB64) > maxB64 {
 			return ValidatedImagesResult{}, fmt.Errorf("image %d exceeds %d MiB limit", i+1, MaxDecodedImageBytes>>20)
 		}
-		decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.ReplaceAll(rawB64, "\n", ""), "\r", ""))
+		decoded, err := base64.StdEncoding.DecodeString(rawB64)
 		if err != nil {
 			return ValidatedImagesResult{}, fmt.Errorf("image %d has invalid base64 data", i+1)
 		}
@@ -80,14 +85,14 @@ func ValidateAndStripImages(in []RemoteImageInput) (ValidatedImagesResult, error
 		}
 		w, h, err := decodeImageDimensions(decoded, mime)
 		if err != nil {
-			return ValidatedImagesResult{}, fmt.Errorf("image %d: invalid image header", i+1)
+			return ValidatedImagesResult{}, fmt.Errorf("image %d: %w", i+1, err)
 		}
 		if w <= 0 || h <= 0 || w > MaxImageDimension || h > MaxImageDimension || int64(w)*int64(h) > MaxImagePixels {
 			return ValidatedImagesResult{}, fmt.Errorf("image %d dimensions (%dx%d) exceed limit (%dx%d, 16 MP)", i+1, w, h, MaxImageDimension, MaxImageDimension)
 		}
 		stripped, err := stripImageMetadata(decoded, mime)
 		if err != nil {
-			return ValidatedImagesResult{}, fmt.Errorf("image %d: failed to strip metadata", i+1)
+			return ValidatedImagesResult{}, fmt.Errorf("image %d: %w", i+1, err)
 		}
 		if len(stripped) > MaxDecodedImageBytes {
 			return ValidatedImagesResult{}, fmt.Errorf("image %d exceeds %d MiB limit", i+1, MaxDecodedImageBytes>>20)
@@ -106,17 +111,37 @@ func ValidateAndStripImages(in []RemoteImageInput) (ValidatedImagesResult, error
 	return ValidatedImagesResult{Images: out, TotalBytes: total}, nil
 }
 
+func stripASCIIWhitespace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		if c == '\r' || c == '\n' || c == ' ' || c == '\t' {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func cleanRuneLimit(s string, maxRunes int) string {
+	s = agent.Clean(s)
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > maxRunes {
+		r := []rune(s)
+		return string(r[:maxRunes])
+	}
+	return s
+}
+
 func cleanImageName(name string, idx int) string {
-	n := strings.TrimSpace(name)
-	n = strings.ReplaceAll(n, "\\", "/")
+	n := strings.ReplaceAll(strings.TrimSpace(name), "\\", "/")
 	if last := strings.LastIndexByte(n, '/'); last >= 0 {
 		n = n[last+1:]
 	}
+	n = cleanRuneLimit(n, 80)
 	if n == "" {
 		return fmt.Sprintf("photo-%d", idx+1)
-	}
-	if len(n) > 80 {
-		n = n[:80]
 	}
 	return n
 }
@@ -125,19 +150,15 @@ func sniffAllowedImageMime(data []byte) (string, error) {
 	if len(data) < 12 {
 		return "", errors.New("unsupported or truncated image format")
 	}
-	// PNG signature
 	if bytes.HasPrefix(data, []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}) {
 		return "image/png", nil
 	}
-	// JPEG SOI + marker prefix
 	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
 		return "image/jpeg", nil
 	}
-	// WebP: RIFF....WEBP
 	if bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")) {
 		return "image/webp", nil
 	}
-	// Explicitly describe common rejected formats for clearer errors.
 	if bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")) {
 		return "", errors.New("GIF images are not supported (use PNG, JPEG, or WebP)")
 	}
@@ -157,7 +178,7 @@ func decodeImageDimensions(data []byte, mime string) (int, int, error) {
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, errors.New("invalid image header")
 	}
 	return cfg.Width, cfg.Height, nil
 }
@@ -172,7 +193,7 @@ func parseWebPDimensions(data []byte) (int, int, error) {
 		size := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
 		payloadStart := off + 8
 		payloadEnd := payloadStart + size
-		if payloadEnd > len(data) {
+		if payloadEnd > len(data) || payloadEnd < payloadStart {
 			return 0, 0, errors.New("truncated webp chunk")
 		}
 		payload := data[payloadStart:payloadEnd]
@@ -180,6 +201,10 @@ func parseWebPDimensions(data []byte) (int, int, error) {
 		case "VP8X":
 			if len(payload) < 10 {
 				return 0, 0, errors.New("invalid vp8x")
+			}
+			// Reject animated WebP (animation flag bit 0x02).
+			if payload[0]&0x02 != 0 {
+				return 0, 0, errors.New("animated WebP images are not supported")
 			}
 			w := 1 + int(payload[4]) | (int(payload[5]) << 8) | (int(payload[6]) << 16)
 			h := 1 + int(payload[7]) | (int(payload[8]) << 8) | (int(payload[9]) << 16)
@@ -199,6 +224,8 @@ func parseWebPDimensions(data []byte) (int, int, error) {
 			w := int(binary.LittleEndian.Uint16(payload[6:8]) & 0x3fff)
 			h := int(binary.LittleEndian.Uint16(payload[8:10]) & 0x3fff)
 			return w, h, nil
+		case "ANIM":
+			return 0, 0, errors.New("animated WebP images are not supported")
 		}
 		off = payloadEnd + (size & 1)
 	}
@@ -218,7 +245,7 @@ func stripImageMetadata(data []byte, mime string) ([]byte, error) {
 	}
 }
 
-// stripPNGMetadata removes eXIf, tEXt, iTXt, zTXt, and tIME chunks from a PNG file.
+// stripPNGMetadata requires valid IHDR and IEND chunks and removes eXIf, tEXt, iTXt, zTXt, and tIME chunks.
 func stripPNGMetadata(data []byte) ([]byte, error) {
 	if len(data) < 8 || !bytes.HasPrefix(data, []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}) {
 		return nil, errors.New("invalid png")
@@ -226,12 +253,16 @@ func stripPNGMetadata(data []byte) ([]byte, error) {
 	var out bytes.Buffer
 	out.Write(data[:8])
 	off := 8
+	sawIHDR, sawIEND := false, false
 	for off+12 <= len(data) {
 		length := int(binary.BigEndian.Uint32(data[off : off+4]))
 		chunkType := string(data[off+4 : off+8])
 		end := off + 12 + length
 		if end > len(data) || end < off {
 			return nil, errors.New("truncated png chunk")
+		}
+		if chunkType == "IHDR" {
+			sawIHDR = true
 		}
 		switch chunkType {
 		case "eXIf", "tEXt", "iTXt", "zTXt", "tIME":
@@ -241,13 +272,95 @@ func stripPNGMetadata(data []byte) ([]byte, error) {
 		}
 		off = end
 		if chunkType == "IEND" {
+			sawIEND = true
 			break
 		}
+	}
+	if !sawIHDR || !sawIEND {
+		return nil, errors.New("truncated or corrupt PNG (missing IHDR/IEND)")
 	}
 	return out.Bytes(), nil
 }
 
-// stripJPEGMetadata removes APP1..APP15 (EXIF/XMP/IPTC/ICC profiles etc.) and COM markers.
+// jpegEXIFOrientation extracts the TIFF Orientation tag (0x0112) from an APP1 Exif segment if present.
+func jpegEXIFOrientation(seg []byte) int {
+	if len(seg) < 14 || !bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
+		return 1
+	}
+	tiff := seg[6:]
+	var bo binary.ByteOrder
+	switch string(tiff[0:2]) {
+	case "II":
+		bo = binary.LittleEndian
+	case "MM":
+		bo = binary.BigEndian
+	default:
+		return 1
+	}
+	if bo.Uint16(tiff[2:4]) != 42 {
+		return 1
+	}
+	ifdOff := int(bo.Uint32(tiff[4:8]))
+	if ifdOff < 8 || ifdOff+2 > len(tiff) {
+		return 1
+	}
+	count := int(bo.Uint16(tiff[ifdOff : ifdOff+2]))
+	for i := range count {
+		ent := ifdOff + 2 + i*12
+		if ent+12 > len(tiff) {
+			break
+		}
+		if bo.Uint16(tiff[ent:ent+2]) == 0x0112 && bo.Uint16(tiff[ent+2:ent+4]) == 3 {
+			return int(bo.Uint16(tiff[ent+8 : ent+10]))
+		}
+	}
+	return 1
+}
+
+// applyOrientation rotates/flips a decoded image according to EXIF orientation (2..8).
+func applyOrientation(src image.Image, orient int) image.Image {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	switch orient {
+	case 2: // flip H
+		dst := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				dst.Set(w-1-x, y, src.At(b.Min.X+x, b.Min.Y+y))
+			}
+		}
+		return dst
+	case 3: // rotate 180
+		dst := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				dst.Set(w-1-x, h-1-y, src.At(b.Min.X+x, b.Min.Y+y))
+			}
+		}
+		return dst
+	case 6: // rotate 90 CW
+		dst := image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := range h {
+			for x := range w {
+				dst.Set(h-1-y, x, src.At(b.Min.X+x, b.Min.Y+y))
+			}
+		}
+		return dst
+	case 8: // rotate 270 CW
+		dst := image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := range h {
+			for x := range w {
+				dst.Set(y, w-1-x, src.At(b.Min.X+x, b.Min.Y+y))
+			}
+		}
+		return dst
+	default:
+		return src
+	}
+}
+
+// stripJPEGMetadata validates SOS+EOI, preserves EXIF orientation if != 1 by decoding/re-encoding cleanly,
+// and strips APP1..APP15 and COM segments.
 func stripJPEGMetadata(data []byte) ([]byte, error) {
 	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
 		return nil, errors.New("invalid jpeg")
@@ -255,6 +368,8 @@ func stripJPEGMetadata(data []byte) ([]byte, error) {
 	var out bytes.Buffer
 	out.Write(data[:2])
 	off := 2
+	orient := 1
+	sawSOS, sawEOI := false, false
 	for off < len(data) {
 		if data[off] != 0xff {
 			return nil, errors.New("invalid jpeg marker")
@@ -267,12 +382,11 @@ func stripJPEGMetadata(data []byte) ([]byte, error) {
 		}
 		marker := data[off]
 		off++
-		// EOI
 		if marker == 0xd9 {
 			out.Write([]byte{0xff, 0xd9})
-			return out.Bytes(), nil
+			sawEOI = true
+			break
 		}
-		// Standalone restart markers or TEM
 		if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7) {
 			out.Write([]byte{0xff, marker})
 			continue
@@ -284,13 +398,21 @@ func stripJPEGMetadata(data []byte) ([]byte, error) {
 		if segLen < 2 || off+segLen > len(data) {
 			return nil, errors.New("invalid jpeg segment length")
 		}
-		// SOS: copy remaining entropy-coded image stream through EOI verbatim.
 		if marker == 0xda {
+			sawSOS = true
+			rest := data[off:]
+			if bytes.Contains(rest, []byte{0xff, 0xd9}) {
+				sawEOI = true
+			}
 			out.Write([]byte{0xff, marker})
-			out.Write(data[off:])
-			return out.Bytes(), nil
+			out.Write(rest)
+			break
 		}
-		// Strip APP1..APP15 (0xE1..0xEF) and COM (0xFE).
+		if marker == 0xe1 && segLen > 2 {
+			if o := jpegEXIFOrientation(data[off+2 : off+segLen]); o > 1 && o <= 8 {
+				orient = o
+			}
+		}
 		if (marker >= 0xe1 && marker <= 0xef) || marker == 0xfe {
 			off += segLen
 			continue
@@ -299,10 +421,22 @@ func stripJPEGMetadata(data []byte) ([]byte, error) {
 		out.Write(data[off : off+segLen])
 		off += segLen
 	}
+	if !sawSOS || !sawEOI {
+		return nil, errors.New("truncated or corrupt JPEG (missing SOS/EOI)")
+	}
+	if orient > 1 {
+		if decoded, err := jpeg.Decode(bytes.NewReader(out.Bytes())); err == nil {
+			rotated := applyOrientation(decoded, orient)
+			var reenc bytes.Buffer
+			if err := jpeg.Encode(&reenc, rotated, &jpeg.Options{Quality: 88}); err == nil {
+				return reenc.Bytes(), nil
+			}
+		}
+	}
 	return out.Bytes(), nil
 }
 
-// stripWebPMetadata drops EXIF and XMP RIFF chunks and clears their flags in VP8X.
+// stripWebPMetadata rejects animated WebP, drops EXIF and XMP RIFF chunks, and clears their flags in VP8X.
 func stripWebPMetadata(data []byte) ([]byte, error) {
 	if len(data) < 12 || !bytes.HasPrefix(data, []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WEBP")) {
 		return nil, errors.New("invalid webp")
@@ -315,7 +449,7 @@ func stripWebPMetadata(data []byte) ([]byte, error) {
 		size := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
 		payloadStart := off + 8
 		payloadEnd := payloadStart + size
-		if payloadEnd > len(data) {
+		if payloadEnd > len(data) || payloadEnd < payloadStart {
 			return nil, errors.New("truncated webp chunk")
 		}
 		pad := size & 1
@@ -323,14 +457,20 @@ func stripWebPMetadata(data []byte) ([]byte, error) {
 		if totalEnd > len(data) {
 			totalEnd = payloadEnd
 		}
+		if tag == "ANIM" || tag == "ANMF" {
+			return nil, errors.New("animated WebP images are not supported")
+		}
 		if tag == "EXIF" || tag == "XMP " {
 			off = totalEnd
 			continue
 		}
 		payload := data[payloadStart:payloadEnd]
 		if tag == "VP8X" && len(payload) >= 1 {
+			if payload[0]&0x02 != 0 {
+				return nil, errors.New("animated WebP images are not supported")
+			}
 			cp := append([]byte(nil), payload...)
-			cp[0] &^= 0x0c // clear EXIF (0x08) and XMP (0x04) feature bits
+			cp[0] &^= 0x0c
 			payload = cp
 		}
 		body.WriteString(tag)

@@ -13,6 +13,7 @@
     getThread,
     lockRemote,
     logoutRemote,
+    newIdempotencyKey,
     openProject,
     scopeLabel,
     setSessionToken,
@@ -20,6 +21,7 @@
     submitPair,
     type ConnState,
     type DeviceInfo,
+    type PendingAttachment,
     type RemoteEntry,
     type RemoteGate,
     type RemoteProject,
@@ -38,6 +40,12 @@
   const PENDING_KEY = "weft_remote_pending";
 
   type Screen = "loading" | "pair" | "waiting" | "locked" | "home" | "thread" | "diffs";
+
+  interface ThreadDraftState {
+    draft: string;
+    attachments: PendingAttachment[];
+    idempotencyKey: string;
+  }
 
   let screen = $state<Screen>("loading");
   let conn = $state<ConnState>("reconnecting");
@@ -65,7 +73,11 @@
   let threadParent = $state<SubagentSummary | null>(null);
   let threadChildren = $state<SubagentSummary[]>([]);
   let threadLoading = $state(false);
+  let threadError = $state("");
   let homeError = $state("");
+
+  // Lifted per-thread draft + attachments + idempotency key so switching threads/diffs never loses text/photos.
+  let threadDrafts = $state<Record<string, ThreadDraftState>>({});
 
   let showProjects = $state(false);
   let pendingSwitch = $state<RemoteProject | null>(null);
@@ -73,6 +85,7 @@
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
   let newThreadText = $state("");
+  let newThreadKey = $state(newIdempotencyKey());
   let newThreadBusy = $state(false);
   let newThreadError = $state("");
   let switchingProject = $state(false);
@@ -80,9 +93,13 @@
   let socket: RemoteSocketHandle | null = null;
   let pollTimer: number | null = null;
   let entriesRefreshTimer: number | null = null;
+  let authProbeInFlight = false;
 
   const activeThread = $derived(
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
+  );
+  const currentDraftState = $derived<ThreadDraftState>(
+    threadDrafts[activeThreadId] ?? { draft: "", attachments: [], idempotencyKey: "" },
   );
   const currentHasRunning = $derived(
     remoteState.threads.some((t) => t.status === "working" || t.status === "asking"),
@@ -91,6 +108,43 @@
   const firstPendingGate = $derived(remoteState.pendingGates[0] ?? null);
   const canPrompt = $derived(me?.scope === "prompt");
   const canSwitchProject = $derived(me?.scope === "approve" || me?.scope === "prompt");
+
+  function ensureDraftKey(tid: string): string {
+    const existing = threadDrafts[tid];
+    if (existing?.idempotencyKey) return existing.idempotencyKey;
+    const key = newIdempotencyKey();
+    threadDrafts = {
+      ...threadDrafts,
+      [tid]: {
+        draft: existing?.draft ?? "",
+        attachments: existing?.attachments ?? [],
+        idempotencyKey: key,
+      },
+    };
+    return key;
+  }
+
+  function updateThreadDraft(tid: string, draft: string) {
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    threadDrafts = { ...threadDrafts, [tid]: { ...existing, draft } };
+  }
+
+  function updateThreadAttachments(tid: string, attachments: PendingAttachment[]) {
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    threadDrafts = { ...threadDrafts, [tid]: { ...existing, attachments } };
+  }
+
+  function rotateThreadKey(tid: string) {
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: "" };
+    threadDrafts = { ...threadDrafts, [tid]: { ...existing, idempotencyKey: newIdempotencyKey() } };
+  }
+
+  function revokeAllDraftAttachments() {
+    for (const d of Object.values(threadDrafts)) {
+      for (const a of d.attachments) URL.revokeObjectURL(a.previewUrl);
+    }
+    threadDrafts = {};
+  }
 
   function savePending(id: string, token: string, exp: number) {
     try {
@@ -134,6 +188,43 @@
     }
   }
 
+  function wipeSessionState(nextScreen: "pair" | "locked", message = "") {
+    stopSocket();
+    clearSessionToken();
+    clearPending();
+    revokeAllDraftAttachments();
+    if (entriesRefreshTimer !== null) {
+      window.clearTimeout(entriesRefreshTimer);
+      entriesRefreshTimer = null;
+    }
+    me = null;
+    remoteState = {
+      project: null,
+      projects: [],
+      threads: [],
+      pendingGates: [],
+      appRunning: false,
+    };
+    activeThreadId = "";
+    threadEntries = [];
+    threadGates = [];
+    threadParent = null;
+    threadChildren = [];
+    threadError = "";
+    homeError = "";
+    showProjects = false;
+    pendingSwitch = null;
+    showLockConfirm = false;
+    showLogoutConfirm = false;
+    showNewThread = false;
+    newThreadText = "";
+    newThreadError = "";
+    newThreadKey = newIdempotencyKey();
+    initialPairCode = "";
+    pairError = message;
+    screen = nextScreen;
+  }
+
   function toMillis(ts: string | number | undefined): number {
     if (!ts) return 0;
     if (typeof ts === "number") return ts < 1e12 ? ts * 1000 : ts;
@@ -144,18 +235,17 @@
   function handleWsEvent(ev: RemoteWsEvent) {
     switch (ev.type) {
       case "locked":
-        stopSocket();
-        clearPending();
-        screen = "locked";
+        wipeSessionState("locked");
         return;
       case "revoked":
-        stopSocket();
-        clearSessionToken();
-        clearPending();
-        me = null;
-        pairError = "This device was revoked on your Mac. Pair again to reconnect.";
-        screen = "pair";
+        wipeSessionState("pair", "This device was revoked on this computer. Pair again to reconnect.");
         return;
+      case "scope": {
+        const next = ev.data as { scope?: DeviceInfo["scope"] } | null;
+        if (me && next?.scope) me = { ...me, scope: next.scope };
+        void refreshState();
+        return;
+      }
       case "state": {
         const next = ev.data as Partial<RemoteStateResponse> | null;
         if (next && typeof next === "object") {
@@ -176,13 +266,25 @@
         if (!t?.id) return;
         const idx = remoteState.threads.findIndex((x) => x.id === t.id);
         const list = [...remoteState.threads];
-        const gateCount = remoteState.pendingGates.filter((g) => g.threadId === t.id).length;
-        const merged: RemoteThreadSummary =
-          idx >= 0 ? { ...list[idx], ...t } : t;
+        const prev = idx >= 0 ? list[idx] : undefined;
+        const merged: RemoteThreadSummary = prev ? { ...prev, ...t } : t;
+        // Preserve parent subagent counts when WS thread updates omit them.
+        if (prev) {
+          if (t.childCount === undefined && prev.childCount !== undefined) merged.childCount = prev.childCount;
+          if (t.childAsking === undefined && prev.childAsking !== undefined) merged.childAsking = prev.childAsking;
+          if (t.childWorking === undefined && prev.childWorking !== undefined) merged.childWorking = prev.childWorking;
+        }
+        // Prune stale pending gates when thread leaves asking with zero pending.
+        let pendingGates = remoteState.pendingGates;
+        const isPendingZero = t.pending === 0 || t.pending === false || t.pending === undefined;
+        if (isPendingZero && t.status !== "asking") {
+          pendingGates = pendingGates.filter((g) => g.threadId !== t.id);
+        }
+        const gateCount = pendingGates.filter((g) => g.threadId === t.id).length;
         if (gateCount > 0 && !merged.pending) merged.pending = gateCount;
         if (idx >= 0) list[idx] = merged;
         else list.unshift(merged);
-        remoteState = { ...remoteState, threads: list };
+        remoteState = { ...remoteState, threads: list, pendingGates };
         return;
       }
       case "entries": {
@@ -200,7 +302,6 @@
           threadEntries = [...map.values()].sort((a, b) => a.id - b.id);
           return;
         }
-        // Handle invalidation/update notifications (e.g. { reason: "updated", threadId? }).
         if (
           activeThreadId &&
           (screen === "thread" || screen === "diffs") &&
@@ -224,11 +325,41 @@
     }
   }
 
+  async function probeAuth() {
+    if (authProbeInFlight || (screen !== "home" && screen !== "thread" && screen !== "diffs")) return;
+    authProbeInFlight = true;
+    try {
+      const device = await getMe();
+      if (device.locked) {
+        wipeSessionState("locked");
+        return;
+      }
+      me = device;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        wipeSessionState("locked");
+      } else if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+      }
+    } finally {
+      authProbeInFlight = false;
+    }
+  }
+
   function startSocket() {
     stopSocket();
     socket = connectRemoteSocket({
       onState(next) {
         conn = next;
+      },
+      onOpen() {
+        void refreshState();
+        if (activeThreadId && (screen === "thread" || screen === "diffs")) {
+          void loadThread(activeThreadId, true);
+        }
+      },
+      onNeedAuthProbe() {
+        void probeAuth();
       },
       onEvent: handleWsEvent,
     });
@@ -247,13 +378,9 @@
       homeError = "";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        stopSocket();
-        screen = "locked";
+        wipeSessionState("locked");
       } else if (err instanceof ApiError && err.status === 401) {
-        stopSocket();
-        clearSessionToken();
-        me = null;
-        screen = "pair";
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
       } else {
         homeError = err instanceof Error ? err.message : "Could not refresh state.";
       }
@@ -261,7 +388,10 @@
   }
 
   async function loadThread(id: string, silent = false) {
-    if (!silent) threadLoading = true;
+    if (!silent) {
+      threadLoading = true;
+      threadError = "";
+    }
     try {
       const detail = await getThread(id);
       if (activeThreadId !== id) return;
@@ -269,6 +399,7 @@
       threadGates = detail.gates ?? [];
       threadParent = detail.parent ?? null;
       threadChildren = detail.children ?? [];
+      threadError = "";
       if (detail.thread) {
         const idx = remoteState.threads.findIndex((x) => x.id === id);
         const list = [...remoteState.threads];
@@ -278,10 +409,13 @@
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        stopSocket();
-        screen = "locked";
+        wipeSessionState("locked");
+      } else if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+      } else if (err instanceof ApiError && err.status === 404) {
+        threadError = "This thread is no longer available. It may have been deleted or belongs to another project.";
       } else if (!silent) {
-        homeError = err instanceof Error ? err.message : "Could not load thread.";
+        threadError = err instanceof Error ? err.message : "Could not load thread.";
       }
     } finally {
       if (!silent) threadLoading = false;
@@ -291,7 +425,7 @@
   async function enterAuthedSession(device: DeviceInfo) {
     me = device;
     if (device.locked) {
-      screen = "locked";
+      wipeSessionState("locked");
       return;
     }
     await refreshState();
@@ -313,24 +447,26 @@
         if (res.state === "approved") {
           if (res.token) setSessionToken(res.token);
           clearPending();
+          initialPairCode = "";
           const device = res.device ?? (await getMe());
           await enterAuthedSession(device);
           return;
         }
         clearPending();
+        initialPairCode = "";
         pairError =
           res.state === "denied"
-            ? "Pairing request was denied on your Mac."
-            : "Pairing code expired. Start pairing again on your Mac.";
+            ? "Pairing request was denied on this computer."
+            : "Pairing code expired. Start pairing again on this computer.";
         screen = "pair";
       } catch (err) {
         if (err instanceof ApiError && err.status === 423) {
-          clearPending();
-          screen = "locked";
+          wipeSessionState("locked");
           return;
         }
         if (err instanceof ApiError && (err.status === 404 || err.status === 401 || err.status === 410)) {
           clearPending();
+          initialPairCode = "";
           pairError = "Pairing request expired or was cancelled.";
           screen = "pair";
           return;
@@ -349,7 +485,7 @@
       pairingOpen = !!health.pairingOpen;
       conn = "live";
       if (health.locked) {
-        screen = "locked";
+        wipeSessionState("locked");
         return;
       }
     } catch {
@@ -358,7 +494,6 @@
       return;
     }
 
-    // Check existing session cookie first.
     try {
       const device = await getMe();
       clearPending();
@@ -366,20 +501,23 @@
       return;
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        screen = "locked";
+        wipeSessionState("locked");
         return;
       }
     }
 
-    // Resume waiting state if user reloaded during approval window.
     const saved = loadPending();
     if (saved) {
-      pendingId = saved.id;
-      pollToken = saved.token;
-      pairExpiresAt = saved.exp;
-      screen = "waiting";
-      schedulePoll();
-      return;
+      if (saved.exp > 0 && saved.exp <= Date.now()) {
+        clearPending();
+      } else {
+        pendingId = saved.id;
+        pollToken = saved.token;
+        pairExpiresAt = saved.exp;
+        screen = "waiting";
+        schedulePoll();
+        return;
+      }
     }
 
     screen = "pair";
@@ -388,7 +526,9 @@
   function consumeLinkCode() {
     if (didStripUrl) return;
     didStripUrl = true;
-    const hashParams = new URLSearchParams(location.hash.startsWith("#") ? location.hash.slice(1) : location.hash);
+    const hashParams = new URLSearchParams(
+      location.hash.startsWith("#") ? location.hash.slice(1) : location.hash,
+    );
     const searchParams = new URLSearchParams(location.search);
     const raw = hashParams.get("code") ?? searchParams.get("code") ?? "";
     if (!raw && !hashParams.has("code") && !searchParams.has("code")) return;
@@ -397,17 +537,46 @@
     } catch {
       // ignore
     }
-    const sanitized = raw.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    const sanitized = raw
+      .toUpperCase()
+      .replace(/[IL]/g, "1")
+      .replace(/O/g, "0")
+      .replace(/[^0-9A-HJ-KM-NP-TV-Z]/g, "")
+      .slice(0, 8);
     if (sanitized) initialPairCode = sanitized;
+  }
+
+  async function resyncOnResume() {
+    if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
+    await probeAuth();
+    if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
+    void refreshState();
+    if (activeThreadId && (screen === "thread" || screen === "diffs")) {
+      void loadThread(activeThreadId, true);
+    }
+    socket?.reconnectNow();
   }
 
   $effect(() => {
     consumeLinkCode();
     void boot();
+
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void resyncOnResume();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void resyncOnResume();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+
     return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
       stopSocket();
       if (pollTimer !== null) window.clearTimeout(pollTimer);
       if (entriesRefreshTimer !== null) window.clearTimeout(entriesRefreshTimer);
+      revokeAllDraftAttachments();
     };
   });
 
@@ -416,6 +585,7 @@
     pairError = "";
     try {
       const res = await submitPair(code, label);
+      initialPairCode = "";
       pendingId = res.pendingId;
       pollToken = res.pollToken;
       pairExpiresAt = toMillis(res.expiresAt);
@@ -424,9 +594,9 @@
       schedulePoll();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        screen = "locked";
+        wipeSessionState("locked");
       } else if (err instanceof ApiError && err.status === 429) {
-        pairError = "Too many attempts. Start a new pairing code on your Mac.";
+        pairError = "Too many attempts. Start a new pairing code on this computer.";
       } else if (err instanceof ApiError && (err.status === 400 || err.status === 401 || err.status === 403)) {
         pairError = err.message || "Invalid or expired pairing code.";
       } else {
@@ -439,33 +609,27 @@
 
   function handleCancelWaiting() {
     clearPending();
+    initialPairCode = "";
     pairError = "";
     screen = "pair";
   }
 
   async function openThread(id: string) {
+    ensureDraftKey(id);
     activeThreadId = id;
     threadEntries = [];
     threadGates = [];
     threadParent = null;
     threadChildren = [];
+    threadError = "";
     screen = "thread";
     await loadThread(id);
   }
 
-  async function handleStopChild(childId: string) {
-    try {
-      await stopThread(childId);
-      if (activeThreadId) await loadThread(activeThreadId, true);
-      void refreshState();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 423) {
-        stopSocket();
-        screen = "locked";
-        return;
-      }
-      homeError = err instanceof Error ? err.message : "Could not stop subagent.";
-    }
+  async function handleStopChild(childId: string): Promise<void> {
+    await stopThread(childId);
+    if (activeThreadId) await loadThread(activeThreadId, true);
+    void refreshState();
   }
 
   function handleJumpToGate(gate: RemoteGate) {
@@ -477,11 +641,9 @@
     try {
       await lockRemote();
     } catch {
-      // Even on transient failure, move locally to locked check on retry
+      // Move locally to locked regardless
     }
-    stopSocket();
-    clearPending();
-    screen = "locked";
+    wipeSessionState("locked");
   }
 
   async function handleConfirmLogout() {
@@ -491,15 +653,7 @@
     } catch {
       // ignore
     }
-    stopSocket();
-    clearSessionToken();
-    clearPending();
-    me = null;
-    activeThreadId = "";
-    threadEntries = [];
-    threadGates = [];
-    pairError = "";
-    screen = "pair";
+    wipeSessionState("pair");
   }
 
   function requestProjectSwitch(proj: RemoteProject) {
@@ -532,8 +686,11 @@
       activeThreadId = "";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        stopSocket();
-        screen = "locked";
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
         return;
       }
       homeError = err instanceof Error ? err.message : "Could not open project.";
@@ -549,16 +706,20 @@
     newThreadBusy = true;
     newThreadError = "";
     try {
-      const res = await createThread({ text });
+      const res = await createThread({ text }, newThreadKey);
       newThreadText = "";
+      newThreadKey = newIdempotencyKey();
       showNewThread = false;
       await refreshState();
       const newId = res.id || res.thread?.id;
       if (newId) await openThread(newId);
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
-        stopSocket();
-        screen = "locked";
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
         return;
       }
       newThreadError = err instanceof Error ? err.message : "Could not start thread.";
@@ -595,7 +756,11 @@
     threadId={activeThreadId}
     threadTitle={activeThread?.title ?? ""}
     allowScreenshots={!!me?.allowScreenshots}
+    {conn}
     onback={() => (screen = "thread")}
+    onlocked={() => wipeSessionState("locked")}
+    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+    onreconnect={() => socket?.reconnectNow()}
   />
 {:else if screen === "thread" && activeThreadId}
   <ThreadView
@@ -605,7 +770,16 @@
     parent={threadParent}
     children={threadChildren}
     scope={me?.scope ?? "read"}
+    {conn}
+    {threadError}
+    draft={currentDraftState.draft}
+    attachments={currentDraftState.attachments}
+    idempotencyKey={currentDraftState.idempotencyKey}
+    onDraftChange={(txt) => updateThreadDraft(activeThreadId, txt)}
+    onAttachmentsChange={(list) => updateThreadAttachments(activeThreadId, list)}
+    onRotateIdempotencyKey={() => rotateThreadKey(activeThreadId)}
     onback={() => {
+      threadError = "";
       screen = "home";
       void refreshState();
     }}
@@ -614,12 +788,11 @@
       void loadThread(activeThreadId, true);
       void refreshState();
     }}
-    onlocked={() => {
-      stopSocket();
-      screen = "locked";
-    }}
+    onlocked={() => wipeSessionState("locked")}
+    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+    onreconnect={() => socket?.reconnectNow()}
     onopenThread={(tid) => void openThread(tid)}
-    onstopChild={(cid) => void handleStopChild(cid)}
+    onstopChild={handleStopChild}
   />
 {:else}
   <div class="home-shell">
@@ -634,11 +807,13 @@
         aria-label="Switch project"
       >
         <i aria-hidden="true" class="codicon codicon-folder"></i>
-        <span class="proj-name">{remoteState.project?.name || "No project"}</span>
+        <span class="proj-name" title={remoteState.project?.name || "No project"}>
+          {remoteState.project?.name || "No project"}
+        </span>
         <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
       </button>
 
-      <span class="conn-chip {conn}" title="Connection: {connLabel}">
+      <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
@@ -712,14 +887,17 @@
       {:else}
         <ul class="thread-list">
           {#each remoteState.threads as t (t.id)}
-            {@const pending = pendingCountFor(t.id) > 0 || (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) || t.status === "asking"}
+            {@const pending =
+              pendingCountFor(t.id) > 0 ||
+              (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) ||
+              t.status === "asking"}
             <li>
               <button class="thread-row" type="button" onclick={() => openThread(t.id)}>
                 <StatusDot status={t.status} />
                 <div class="row-main">
-                  <div class="row-title">{t.title || "Untitled thread"}</div>
+                  <div class="row-title" title={t.title || "Untitled thread"}>{t.title || "Untitled thread"}</div>
                   {#if t.focus || t.step}
-                    <div class="row-sub">{t.focus || t.step}</div>
+                    <div class="row-sub" title={t.focus || t.step}>{t.focus || t.step}</div>
                   {/if}
                 </div>
                 <div class="row-meta">
@@ -746,7 +924,7 @@
 
     <footer class="home-foot">
       <div class="foot-left">
-        <span class="device-label">
+        <span class="device-label" title={me?.label || "Paired device"}>
           <i aria-hidden="true" class="codicon codicon-shield"></i>
           <span>{me?.label || "Paired device"}</span>
         </span>
@@ -769,7 +947,7 @@
       }}
     >
       {#if !canSwitchProject}
-        <p class="sheet-note">Read-only device — change this device's access in Settings › Remote to switch projects.</p>
+        <p class="sheet-note">Read-only device — change this device's access in Remote in Settings to switch projects.</p>
       {/if}
 
       {#if pendingSwitch}
@@ -810,8 +988,8 @@
               >
                 <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
                 <div class="proj-row-text">
-                  <span class="proj-row-name">{proj.name}</span>
-                  <span class="proj-row-path mono"><bdi>{proj.folder}</bdi></span>
+                  <span class="proj-row-name" title={proj.name}>{proj.name}</span>
+                  <span class="proj-row-path mono" title={proj.folder}><bdi>{proj.folder}</bdi></span>
                 </div>
                 {#if proj.running || proj.asking}
                   <StatusDot status={proj.asking ? "asking" : "working"} />
@@ -830,7 +1008,7 @@
   {#if showLockConfirm}
     <MobileSheet label="Lock remote access?" onclose={() => (showLockConfirm = false)}>
       <p class="sheet-note">
-        This immediately stops all remote sessions and pending approvals. You can only unlock from weft on your Mac.
+        This immediately stops all remote sessions and pending approvals. You can only unlock from weft on this computer.
       </p>
       <div class="sheet-actions">
         <button class="btn" data-first type="button" onclick={() => (showLockConfirm = false)}>Cancel</button>
@@ -842,7 +1020,7 @@
   {#if showLogoutConfirm}
     <MobileSheet label="Sign out?" onclose={() => (showLogoutConfirm = false)}>
       <p class="sheet-note">
-        This clears the session on this browser. You will need a new pairing code from your Mac to reconnect.
+        This clears the session on this browser. You will need a new pairing code from this computer to reconnect.
       </p>
       <div class="sheet-actions">
         <button class="btn" data-first type="button" onclick={() => (showLogoutConfirm = false)}>Cancel</button>
@@ -862,6 +1040,9 @@
           rows="4"
           placeholder="What should the agent do?"
           bind:value={newThreadText}
+          oninput={() => {
+            if (!newThreadText.trim()) newThreadKey = newIdempotencyKey();
+          }}
           disabled={newThreadBusy}
         ></textarea>
         {#if newThreadError}
@@ -961,7 +1142,7 @@
   .conn-chip .dot {
     width: 7px;
     height: 7px;
-    border-radius: 1px;
+    border-radius: 0;
     background: var(--off);
   }
 
@@ -977,7 +1158,7 @@
     background: var(--madder);
   }
 
-  @media (max-width: 390px) {
+  @media (max-width: 350px) {
     .conn-text {
       position: absolute;
       width: 1px;
@@ -1150,10 +1331,26 @@
     flex: none;
   }
 
+  @media (max-width: 360px) {
+    .thread-row {
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+
+    .row-main {
+      flex: 1 1 calc(100% - 40px);
+    }
+
+    .row-meta {
+      margin-left: 37px;
+      width: auto;
+    }
+  }
+
   .unread-dot {
     width: 7px;
     height: 7px;
-    border-radius: 1px;
+    border-radius: 0;
     background: var(--blue);
   }
 
@@ -1316,6 +1513,8 @@
     font-size: 16px;
     line-height: 22px;
     resize: vertical;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .new-textarea:focus-visible {

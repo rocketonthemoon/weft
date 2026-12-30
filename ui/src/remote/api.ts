@@ -81,6 +81,15 @@ export interface RemoteImageInput {
   name?: string;
 }
 
+export interface PendingAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  data: string; // raw base64, no data: prefix
+  bytes: number;
+  previewUrl: string;
+}
+
 export interface SubagentSummary {
   id: string;
   agent?: string;
@@ -179,7 +188,7 @@ export interface RemoteDiffsResponse {
 }
 
 export interface RemoteWsEvent {
-  type: "state" | "thread" | "entries" | "gate" | "locked" | "revoked";
+  type: "state" | "thread" | "entries" | "gate" | "locked" | "revoked" | "scope";
   data: unknown;
 }
 
@@ -205,7 +214,17 @@ export function clearSessionToken() {
   sessionToken = "";
 }
 
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `m-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    return new ApiError(res.status, "weft on this computer is unreachable or restarting.");
+  }
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
     try {
@@ -218,19 +237,53 @@ async function parseError(res: Response): Promise<ApiError> {
   }
   try {
     const text = (await res.text()).trim();
-    if (text) return new ApiError(res.status, text);
+    if (text && !text.startsWith("<")) return new ApiError(res.status, text);
   } catch {
     // fall through
   }
   return new ApiError(res.status, res.statusText || `Request failed (${res.status})`);
 }
 
+function mergeSignal(caller: AbortSignal | undefined, timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+  timedOut: () => boolean;
+} {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const timer = window.setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onCallerAbort = () => controller.abort();
+  if (caller) {
+    if (caller.aborted) controller.abort();
+    else caller.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      if (caller) caller.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
 async function request<T>(
   method: "GET" | "POST",
   path: string,
-  opts: { body?: object; bearer?: string; signal?: AbortSignal } = {},
+  opts: {
+    body?: object;
+    bearer?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
   if (method === "POST") {
     headers["X-Weft-Remote"] = "1";
     headers["Content-Type"] = "application/json";
@@ -238,89 +291,145 @@ async function request<T>(
   const token = opts.bearer ?? sessionToken;
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers,
-    body: method === "POST" ? JSON.stringify(opts.body ?? {}) : undefined,
-    signal: opts.signal,
-  });
+  const merged = mergeSignal(opts.signal, opts.timeoutMs ?? 15000);
+  try {
+    const res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers,
+      body: method === "POST" ? JSON.stringify(opts.body ?? {}) : undefined,
+      signal: merged.signal,
+      cache: "no-store",
+    });
 
-  if (!res.ok) throw await parseError(res);
-  if (res.status === 204) return undefined as T;
-  const ct = res.headers.get("content-type") ?? "";
-  if (!ct.includes("application/json")) return undefined as T;
-  return (await res.json()) as T;
+    if (!res.ok) throw await parseError(res);
+    if (res.status === 204) return undefined as T;
+    const ct = res.headers.get("content-type") ?? "";
+    if (!ct.includes("application/json")) return undefined as T;
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (merged.timedOut()) {
+      throw new ApiError(0, "Request timed out. Check your connection to this computer.");
+    }
+    throw err;
+  } finally {
+    merged.cleanup();
+  }
 }
 
 export const getHealth = (signal?: AbortSignal) =>
-  request<HealthInfo>("GET", "/remote/api/health", { signal });
+  request<HealthInfo>("GET", "/remote/api/health", { signal, timeoutMs: 8000 });
 
 export const submitPair = (code: string, label: string) =>
-  request<PairStartResponse>("POST", "/remote/api/pair", { body: { code, label } });
+  request<PairStartResponse>("POST", "/remote/api/pair", {
+    body: { code, label },
+    timeoutMs: 15000,
+  });
 
 export const getPairStatus = (pendingId: string, pollToken: string, signal?: AbortSignal) =>
   request<PairStatusResponse>(
     "GET",
     `/remote/api/pair/status?id=${encodeURIComponent(pendingId)}`,
-    { bearer: pollToken, signal },
+    { bearer: pollToken, signal, timeoutMs: 8000 },
   );
 
 export const getMe = (signal?: AbortSignal) =>
-  request<DeviceInfo>("GET", "/remote/api/me", { signal });
+  request<DeviceInfo>("GET", "/remote/api/me", { signal, timeoutMs: 8000 });
 
 export const lockRemote = () =>
-  request<{ ok?: boolean; locked?: boolean }>("POST", "/remote/api/lock", { body: {} });
+  request<{ ok?: boolean; locked?: boolean }>("POST", "/remote/api/lock", {
+    body: {},
+    timeoutMs: 15000,
+  });
 
 export const logoutRemote = () =>
-  request<{ ok?: boolean }>("POST", "/remote/api/logout", { body: {} });
+  request<{ ok?: boolean }>("POST", "/remote/api/logout", { body: {}, timeoutMs: 15000 });
 
 export const getState = (signal?: AbortSignal) =>
-  request<RemoteStateResponse>("GET", "/remote/api/state", { signal });
+  request<RemoteStateResponse>("GET", "/remote/api/state", { signal, timeoutMs: 15000 });
 
 export const openProject = (folder: string) =>
-  request<RemoteStateResponse>("POST", "/remote/api/project/open", { body: { folder } });
+  request<RemoteStateResponse>("POST", "/remote/api/project/open", {
+    body: { folder },
+    timeoutMs: 15000,
+  });
 
 export const getThread = (id: string, signal?: AbortSignal) =>
-  request<RemoteThreadDetail>("GET", `/remote/api/thread?id=${encodeURIComponent(id)}`, { signal });
+  request<RemoteThreadDetail>("GET", `/remote/api/thread?id=${encodeURIComponent(id)}`, {
+    signal,
+    timeoutMs: 15000,
+  });
 
 export const answerGate = (payload: {
   nonce: string;
   choice?: string;
   text?: string;
   selected?: string[];
-}) => request<{ ok?: boolean; status?: string }>("POST", "/remote/api/gate/answer", { body: payload });
+}) =>
+  request<{ ok?: boolean; status?: string }>("POST", "/remote/api/gate/answer", {
+    body: payload,
+    timeoutMs: 15000,
+  });
 
 export const stopThread = (id: string) =>
-  request<{ ok?: boolean }>("POST", "/remote/api/thread/stop", { body: { id } });
+  request<{ ok?: boolean }>("POST", "/remote/api/thread/stop", {
+    body: { id },
+    timeoutMs: 15000,
+  });
 
-export const createThread = (payload: { agentId?: string; text: string; images?: RemoteImageInput[] }) =>
-  request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", { body: payload });
+export const createThread = (
+  payload: { agentId?: string; text: string; images?: RemoteImageInput[] },
+  idempotencyKey?: string,
+) =>
+  request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", {
+    body: payload,
+    timeoutMs: payload.images?.length ? 60000 : 15000,
+    headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
 
-export const sendThreadMessage = (id: string, text: string, images?: RemoteImageInput[]) =>
+export const sendThreadMessage = (
+  id: string,
+  text: string,
+  images?: RemoteImageInput[],
+  idempotencyKey?: string,
+) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/send", {
     body: images?.length ? { id, text, images } : { id, text },
+    timeoutMs: images?.length ? 60000 : 15000,
+    headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
   });
 
 export const getDiffs = (threadId: string, signal?: AbortSignal) =>
   request<RemoteDiffsResponse>(
     "GET",
     `/remote/api/diffs?threadId=${encodeURIComponent(threadId)}`,
-    { signal },
+    { signal, timeoutMs: 15000 },
   );
 
 export async function getScreenshot(signal?: AbortSignal): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
-  const res = await fetch("/remote/api/screenshot", {
-    method: "GET",
-    credentials: "same-origin",
-    headers,
-    signal,
-    cache: "no-store",
-  });
-  if (!res.ok) throw await parseError(res);
-  return await res.blob();
+  const merged = mergeSignal(signal, 30000);
+  try {
+    const res = await fetch("/remote/api/screenshot", {
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: merged.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw await parseError(res);
+    return await res.blob();
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (merged.timedOut()) {
+      throw new ApiError(0, "Screenshot timed out. Check your connection to this computer.");
+    }
+    throw err;
+  } finally {
+    merged.cleanup();
+  }
 }
 
 export interface RemoteSocketHandle {
@@ -331,32 +440,30 @@ export interface RemoteSocketHandle {
 export function connectRemoteSocket(handlers: {
   onEvent: (ev: RemoteWsEvent) => void;
   onState: (state: ConnState) => void;
+  onOpen?: () => void;
+  onNeedAuthProbe?: () => void;
 }): RemoteSocketHandle {
   let ws: WebSocket | null = null;
   let stopped = false;
   let attempt = 0;
+  let consecutiveCloses = 0;
   let timer: number | null = null;
+  let connectTimer: number | null = null;
+  let onlineTimer: number | null = null;
+  let hiddenAt = 0;
 
-  const clearTimer = () => {
+  const clearTimers = () => {
     if (timer !== null) {
       window.clearTimeout(timer);
       timer = null;
     }
+    if (connectTimer !== null) {
+      window.clearTimeout(connectTimer);
+      connectTimer = null;
+    }
   };
 
-  const scheduleReconnect = () => {
-    if (stopped) return;
-    clearTimer();
-    const base = Math.min(16000, 1000 * 2 ** Math.min(attempt, 4));
-    const jitter = Math.floor(Math.random() * 400);
-    attempt++;
-    handlers.onState(navigator.onLine ? "reconnecting" : "offline");
-    timer = window.setTimeout(open, base + jitter);
-  };
-
-  const open = () => {
-    if (stopped) return;
-    clearTimer();
+  const teardownSocket = () => {
     if (ws) {
       try {
         ws.onopen = null;
@@ -369,6 +476,28 @@ export function connectRemoteSocket(handlers: {
       }
       ws = null;
     }
+  };
+
+  const scheduleReconnect = () => {
+    if (stopped) return;
+    clearTimers();
+    consecutiveCloses++;
+    if (consecutiveCloses >= 2 && handlers.onNeedAuthProbe) {
+      handlers.onNeedAuthProbe();
+    }
+    const base = Math.min(16000, 1000 * 2 ** Math.min(attempt, 4));
+    const jitter = Math.floor(Math.random() * 400);
+    attempt++;
+    const unreachable = !navigator.onLine || consecutiveCloses >= 3;
+    handlers.onState(unreachable ? "offline" : "reconnecting");
+    timer = window.setTimeout(open, base + jitter);
+  };
+
+  const open = () => {
+    if (stopped) return;
+    clearTimers();
+    teardownSocket();
+
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/remote/ws`;
     try {
@@ -378,9 +507,24 @@ export function connectRemoteSocket(handlers: {
       return;
     }
 
+    // Abort stuck CONNECTING handshakes after 10s.
+    connectTimer = window.setTimeout(() => {
+      connectTimer = null;
+      if (ws && ws.readyState === WebSocket.CONNECTING) {
+        teardownSocket();
+        scheduleReconnect();
+      }
+    }, 10000);
+
     ws.onopen = () => {
+      if (connectTimer !== null) {
+        window.clearTimeout(connectTimer);
+        connectTimer = null;
+      }
       attempt = 0;
+      consecutiveCloses = 0;
       handlers.onState("live");
+      handlers.onOpen?.();
     };
 
     ws.onmessage = (msg) => {
@@ -398,6 +542,10 @@ export function connectRemoteSocket(handlers: {
     };
 
     ws.onclose = () => {
+      if (connectTimer !== null) {
+        window.clearTimeout(connectTimer);
+        connectTimer = null;
+      }
       ws = null;
       if (!stopped) scheduleReconnect();
     };
@@ -405,18 +553,35 @@ export function connectRemoteSocket(handlers: {
 
   const onOnline = () => {
     if (stopped) return;
-    attempt = 0;
-    open();
+    if (onlineTimer !== null) window.clearTimeout(onlineTimer);
+    onlineTimer = window.setTimeout(() => {
+      onlineTimer = null;
+      if (stopped) return;
+      attempt = 0;
+      open();
+    }, 250);
   };
 
   const onOffline = () => {
     if (stopped) return;
+    if (onlineTimer !== null) {
+      window.clearTimeout(onlineTimer);
+      onlineTimer = null;
+    }
+    clearTimers();
+    teardownSocket();
     handlers.onState("offline");
   };
 
   const onVisible = () => {
-    if (stopped || document.visibilityState !== "visible") return;
-    if (!ws || ws.readyState === WebSocket.CLOSED) {
+    if (stopped) return;
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      return;
+    }
+    const longHidden = hiddenAt > 0 && Date.now() - hiddenAt > 20000;
+    hiddenAt = 0;
+    if (longHidden || !ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
       attempt = 0;
       open();
     }
@@ -437,22 +602,15 @@ export function connectRemoteSocket(handlers: {
     },
     close() {
       stopped = true;
-      clearTimer();
+      clearTimers();
+      if (onlineTimer !== null) {
+        window.clearTimeout(onlineTimer);
+        onlineTimer = null;
+      }
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisible);
-      if (ws) {
-        try {
-          ws.onopen = null;
-          ws.onmessage = null;
-          ws.onerror = null;
-          ws.onclose = null;
-          ws.close();
-        } catch {
-          // ignore
-        }
-        ws = null;
-      }
+      teardownSocket();
     },
   };
 }

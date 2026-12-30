@@ -1,17 +1,32 @@
 <script lang="ts">
   // Diffs & Screenshot view for a thread, aligned with ui/src/live/DiffLines.svelte.
-  import { ApiError, getDiffs, getScreenshot, type RemoteDiffFile } from "./api.ts";
+  import { onDestroy } from "svelte";
+  import {
+    ApiError,
+    getDiffs,
+    getScreenshot,
+    type ConnState,
+    type RemoteDiffFile,
+  } from "./api.ts";
 
   let {
     threadId,
     threadTitle,
     allowScreenshots,
+    conn = "live",
     onback,
+    onlocked,
+    onunauthorized,
+    onreconnect,
   }: {
     threadId: string;
     threadTitle: string;
     allowScreenshots: boolean;
+    conn?: ConnState;
     onback: () => void;
+    onlocked?: () => void;
+    onunauthorized?: () => void;
+    onreconnect?: () => void;
   } = $props();
 
   let tab = $state<"changes" | "screenshot">("changes");
@@ -27,17 +42,35 @@
   let shotNote = $state("");
   let shotZoom = $state(false);
 
+  let disposed = false;
+  let diffsAbort: AbortController | null = null;
+  let shotAbort: AbortController | null = null;
+
   async function loadDiffs() {
+    diffsAbort?.abort();
+    const ctrl = new AbortController();
+    diffsAbort = ctrl;
     loadingDiffs = true;
     diffError = "";
     try {
-      const res = await getDiffs(threadId);
+      const res = await getDiffs(threadId, ctrl.signal);
+      if (disposed || ctrl.signal.aborted) return;
       files = res?.files ?? [];
       if (files.length === 1) expanded = { [files[0].path]: true };
     } catch (err) {
+      if (disposed || ctrl.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked?.();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
       diffError = err instanceof Error ? err.message : "Could not load diffs.";
     } finally {
-      loadingDiffs = false;
+      if (diffsAbort === ctrl) diffsAbort = null;
+      if (!disposed) loadingDiffs = false;
     }
   }
 
@@ -46,10 +79,11 @@
     loadDiffs();
   });
 
-  $effect(() => {
-    return () => {
-      if (shotUrl) URL.revokeObjectURL(shotUrl);
-    };
+  onDestroy(() => {
+    disposed = true;
+    diffsAbort?.abort();
+    shotAbort?.abort();
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
   });
 
   function toggleFile(path: string) {
@@ -57,24 +91,42 @@
   }
 
   async function fetchShot() {
+    shotAbort?.abort();
+    const ctrl = new AbortController();
+    shotAbort = ctrl;
     shotLoading = true;
     shotError = "";
     shotNote = "";
     try {
-      const blob = await getScreenshot();
+      const blob = await getScreenshot(ctrl.signal);
+      const nextUrl = URL.createObjectURL(blob);
+      if (disposed || ctrl.signal.aborted) {
+        URL.revokeObjectURL(nextUrl);
+        return;
+      }
       if (shotUrl) URL.revokeObjectURL(shotUrl);
-      shotUrl = URL.createObjectURL(blob);
+      shotUrl = nextUrl;
       shotZoom = false;
     } catch (err) {
+      if (disposed || ctrl.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked?.();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
       if (err instanceof ApiError && err.status === 403) {
-        shotNote = "Screenshots are disabled on your Mac. Enable them in Settings › Remote.";
+        shotNote = "Screenshots are disabled on this computer. Enable them in Remote in Settings.";
       } else if (err instanceof ApiError && err.status === 409) {
-        shotNote = "The weft desktop window is closed or hidden. Open it on your Mac to capture a screenshot.";
+        shotNote = "The weft desktop window is closed or hidden. Open it on this computer to capture a screenshot.";
       } else {
         shotError = err instanceof Error ? err.message : "Could not capture screenshot.";
       }
     } finally {
-      shotLoading = false;
+      if (shotAbort === ctrl) shotAbort = null;
+      if (!disposed) shotLoading = false;
     }
   }
 
@@ -116,7 +168,7 @@
     </button>
     <div class="title-wrap">
       <h1>Diffs &amp; screenshot</h1>
-      <p class="subtitle">{threadTitle || "Thread"}</p>
+      <p class="subtitle" title={threadTitle || "Thread"}>{threadTitle || "Thread"}</p>
     </div>
     {#if tab === "changes"}
       <button class="icon-btn" type="button" aria-label="Refresh diffs" onclick={loadDiffs} disabled={loadingDiffs}>
@@ -128,6 +180,16 @@
       </button>
     {/if}
   </header>
+
+  {#if conn !== "live"}
+    <div class="conn-banner" role="status">
+      <i aria-hidden="true" class="codicon codicon-warning"></i>
+      <span>{conn === "offline" ? "Offline — changes may be stale" : "Reconnecting…"}</span>
+      {#if onreconnect}
+        <button class="banner-retry" type="button" onclick={onreconnect}>Retry</button>
+      {/if}
+    </div>
+  {/if}
 
   <div class="tabs" role="tablist" aria-label="View mode">
     <button
@@ -214,7 +276,7 @@
                   {#if file.truncated}
                     <div class="trunc-note">
                       <i aria-hidden="true" class="codicon codicon-info"></i>
-                      <span>Diff truncated to fit remote size limit. View the full diff on your Mac.</span>
+                      <span>Diff truncated to fit remote size limit. View the full diff on this computer.</span>
                     </div>
                   {/if}
                   {#if file.patch}
@@ -244,7 +306,7 @@
         {#if !allowScreenshots && !shotUrl && !shotNote}
           <div class="notice">
             <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-            <span>Screenshots may be disabled on your Mac. Enable them in Settings › Remote to capture the desktop window.</span>
+            <span>Screenshots may be disabled on this computer. Enable them in Remote in Settings to capture the desktop window.</span>
           </div>
         {/if}
 
@@ -310,6 +372,28 @@
     background: var(--panel);
     border-bottom: 1px solid var(--line);
     flex: none;
+  }
+
+  .conn-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 10px 2px 14px;
+    background: var(--warn);
+    border-bottom: 1px solid var(--weld);
+    color: var(--weld);
+    font-size: 12px;
+    flex: none;
+  }
+
+  .banner-retry {
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 8px;
+    color: var(--ink-hi);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .title-wrap {

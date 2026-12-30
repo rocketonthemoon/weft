@@ -160,8 +160,36 @@ export const pairingLink = (tailscaleUrl: string, code: string): string => {
   }
 };
 
+export const copyTextFallback = async (text: string): Promise<boolean> => {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback below.
+  }
+  try {
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    el.style.pointerEvents = "none";
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand("copy");
+    el.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+};
+
 // Direct API client matching /live/remote/* contract.
-export const getRemoteStatus = () => call<RemoteStatus>("GET", "/live/remote/status");
+export const getRemoteStatus = (forceRefresh = false) =>
+  call<RemoteStatus>("GET", forceRefresh ? "/live/remote/status?refresh=1" : "/live/remote/status");
 export const setRemoteEnabled = (enabled: boolean, port?: number) =>
   call<RemoteStatus>("POST", "/live/remote/enable", port === undefined ? { enabled } : { enabled, port });
 export const updateRemotePrefs = (patch: Partial<RemotePrefs>) =>
@@ -228,6 +256,12 @@ export class RemoteStore {
 
   #seq = 0;
   #quietFails = 0;
+  #active = new Map<string, Promise<RemoteStatus>>();
+  #activeCount = $state(0);
+
+  get isBusy() {
+    return this.#activeCount > 0;
+  }
 
   readonly badge = $derived.by<RemoteBadge | null>(() => {
     const s = this.status;
@@ -244,11 +278,11 @@ export class RemoteStore {
     return null;
   });
 
-  async load(quiet = false): Promise<RemoteStatus | null> {
+  async load(quiet = false, forceRefresh = false): Promise<RemoteStatus | null> {
     const me = ++this.#seq;
     if (!quiet) this.loading = true;
     try {
-      const next = normalizeStatus(await getRemoteStatus());
+      const next = normalizeStatus(await getRemoteStatus(forceRefresh));
       if (me !== this.#seq) return this.status;
       this.status = next;
       this.error = "";
@@ -269,28 +303,45 @@ export class RemoteStore {
     }
   }
 
-  async #run(what: string, fn: () => Promise<RemoteStatus>): Promise<RemoteStatus> {
+  #run(what: string, fn: () => Promise<RemoteStatus>): Promise<RemoteStatus> {
+    const existing = this.#active.get(what);
+    if (existing) return existing;
+
+    this.#activeCount++;
     this.busy = what;
     this.error = "";
-    try {
-      const res = await fn();
-      if (isRemoteStatus(res)) {
-        const next = normalizeStatus(res);
-        this.#seq++;
-        this.status = next;
-        this.#quietFails = 0;
-        this.stale = false;
-        return next;
+
+    const task = (async () => {
+      try {
+        const res = await fn();
+        if (isRemoteStatus(res)) {
+          const next = normalizeStatus(res);
+          this.#seq++;
+          this.status = next;
+          this.#quietFails = 0;
+          this.stale = false;
+          return next;
+        }
+        const fresh = await this.load(true);
+        if (fresh) return fresh;
+        return res;
+      } catch (e) {
+        this.error = errMsg(e);
+        throw e;
+      } finally {
+        this.#active.delete(what);
+        this.#activeCount = Math.max(0, this.#activeCount - 1);
+        if (this.#activeCount === 0) {
+          this.busy = "";
+        } else {
+          const nextKey = this.#active.keys().next().value;
+          if (nextKey) this.busy = nextKey;
+        }
       }
-      const fresh = await this.load(true);
-      if (fresh) return fresh;
-      return res;
-    } catch (e) {
-      this.error = errMsg(e);
-      throw e;
-    } finally {
-      if (this.busy === what) this.busy = "";
-    }
+    })();
+
+    this.#active.set(what, task);
+    return task;
   }
 
   setEnabled = (enabled: boolean, port?: number) => this.#run("enable", () => setRemoteEnabled(enabled, port));

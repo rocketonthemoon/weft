@@ -1,11 +1,13 @@
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
-  import { onDestroy, untrack } from "svelte";
+  import { untrack } from "svelte";
   import {
     ApiError,
     answerGate,
     sendThreadMessage,
     stopThread,
+    type ConnState,
+    type PendingAttachment,
     type RemoteEntry,
     type RemoteGate,
     type RemoteImageInput,
@@ -21,15 +23,12 @@
   const MAX_EDGE_PX = 1600;
   const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
   const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
-
-  interface PendingAttachment {
-    id: string;
-    name: string;
-    mime: string;
-    data: string; // raw base64, no data: prefix
-    bytes: number;
-    previewUrl: string;
-  }
+  const EXT_MIME_MAP: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+  };
 
   let {
     thread,
@@ -38,10 +37,20 @@
     parent = null,
     children = [],
     scope,
+    conn = "live",
+    threadError = "",
+    draft = "",
+    attachments = [],
+    idempotencyKey = "",
+    onDraftChange,
+    onAttachmentsChange,
+    onRotateIdempotencyKey,
     onback,
     ondiffs,
     onrefresh,
     onlocked,
+    onunauthorized,
+    onreconnect,
     onopenThread,
     onstopChild,
   }: {
@@ -51,12 +60,22 @@
     parent?: SubagentSummary | null;
     children?: SubagentSummary[];
     scope: RemoteScope;
+    conn?: ConnState;
+    threadError?: string;
+    draft?: string;
+    attachments?: PendingAttachment[];
+    idempotencyKey?: string;
+    onDraftChange?: (text: string) => void;
+    onAttachmentsChange?: (list: PendingAttachment[]) => void;
+    onRotateIdempotencyKey?: () => void;
     onback: () => void;
     ondiffs: () => void;
     onrefresh: () => void;
     onlocked: () => void;
+    onunauthorized?: () => void;
+    onreconnect?: () => void;
     onopenThread?: (id: string) => void;
-    onstopChild?: (id: string) => void;
+    onstopChild?: (id: string) => Promise<void>;
   } = $props();
 
   let streamEl = $state<HTMLElement>();
@@ -65,12 +84,10 @@
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
-  let gateNotice = $state<Record<string, string>>({});
+  let gateNotice = $state<Record<string, { text: string; isError: boolean }>>({});
   let gateSelected = $state<Record<string, string[]>>({});
   let gateText = $state<Record<string, string>>({});
 
-  let draft = $state("");
-  let attachments = $state<PendingAttachment[]>([]);
   let attachBusy = $state(false);
   let attachError = $state("");
   let sending = $state(false);
@@ -137,6 +154,23 @@
   });
   const visibleChildren = $derived(subagentsOpen ? children : childAsking);
 
+  // Reset transient UI state (NOT lifted draft/attachments!) when switching threads.
+  let prevThreadId = "";
+  $effect(() => {
+    const id = thread.id;
+    if (prevThreadId && prevThreadId !== id) {
+      untrack(() => {
+        attachError = "";
+        sendError = "";
+        openTools = {};
+        openThoughts = {};
+        subagentsOpen = false;
+        lastCount = 0;
+      });
+    }
+    prevThreadId = id;
+  });
+
   // Auto-scroll when new entries or gates arrive and user is already near bottom.
   $effect(() => {
     const count = entries.length + gates.length;
@@ -160,32 +194,51 @@
     composerEl.style.height = `${Math.min(120, Math.max(44, composerEl.scrollHeight))}px`;
   });
 
-  let prevThreadId = "";
-  $effect(() => {
-    const id = thread.id;
-    if (prevThreadId && prevThreadId !== id) {
-      untrack(() => {
-        draft = "";
-        clearAttachments();
-        sendError = "";
-        openTools = {};
-        openThoughts = {};
-        subagentsOpen = false;
-        lastCount = 0;
-      });
-    }
-    prevThreadId = id;
-  });
-
-  // Revoke any remaining attachment preview URLs only on component unmount.
-  onDestroy(() => {
-    for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
-  });
-
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function resolveImageMime(file: File): string {
+    if (file.type) return file.type.toLowerCase();
+    const dot = file.name.lastIndexOf(".");
+    if (dot >= 0) {
+      const ext = file.name.slice(dot + 1).toLowerCase();
+      return EXT_MIME_MAP[ext] ?? "";
+    }
+    return "";
+  }
+
+  async function isAnimatedWebP(file: File): Promise<boolean> {
+    try {
+      const buf = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+      if (buf.length < 21) return false;
+      const ascii = (start: number, end: number) => String.fromCharCode(...buf.slice(start, end));
+      if (ascii(0, 4) !== "RIFF" || ascii(8, 12) !== "WEBP") return false;
+      if (ascii(12, 16) === "VP8X") {
+        // VP8X flags byte is at offset 20; bit 0x02 is animation flag.
+        return (buf[20] & 0x02) !== 0;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  function uniqueName(rawName: string, existingNames: Set<string>): string {
+    if (!existingNames.has(rawName)) {
+      existingNames.add(rawName);
+      return rawName;
+    }
+    const dot = rawName.lastIndexOf(".");
+    const stem = dot > 0 ? rawName.slice(0, dot) : rawName;
+    const ext = dot > 0 ? rawName.slice(dot) : "";
+    let n = 2;
+    while (existingNames.has(`${stem} (${n})${ext}`)) n++;
+    const next = `${stem} (${n})${ext}`;
+    existingNames.add(next);
+    return next;
   }
 
   function blobToBase64(blob: Blob): Promise<string> {
@@ -223,27 +276,49 @@
     });
   }
 
-  function hasTransparency(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+  // Downsampled alpha check (<=256x256) avoids scanning 10M pixels on large PNGs.
+  function hasTransparency(srcCanvas: HTMLCanvasElement, w: number, h: number): boolean {
+    const scale = Math.min(1, 256 / Math.max(w, h));
+    const sw = Math.max(1, Math.round(w * scale));
+    const sh = Math.max(1, Math.round(h * scale));
+    const probe = document.createElement("canvas");
+    probe.width = sw;
+    probe.height = sh;
     try {
-      const data = ctx.getImageData(0, 0, w, h).data;
+      const pctx = probe.getContext("2d");
+      if (!pctx) return false;
+      pctx.drawImage(srcCanvas, 0, 0, sw, sh);
+      const data = pctx.getImageData(0, 0, sw, sh).data;
       for (let i = 3; i < data.length; i += 4) {
         if (data[i] < 255) return true;
       }
+      return false;
     } catch {
       return false;
+    } finally {
+      probe.width = 0;
+      probe.height = 0;
     }
-    return false;
   }
 
-  async function processImageFile(file: File): Promise<PendingAttachment> {
-    if (!ALLOWED_MIMES.has(file.type)) {
+  async function processImageFile(file: File, existingNames: Set<string>): Promise<PendingAttachment> {
+    if (file.size === 0) {
+      throw new Error(`"${file.name || "File"}" is empty (0 bytes).`);
+    }
+    const mime = resolveImageMime(file);
+    if (!ALLOWED_MIMES.has(mime)) {
       throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, or WebP.`);
     }
     if (file.size > MAX_RAW_BYTES) {
       throw new Error(`"${file.name || "Image"}" is larger than 8 MB.`);
     }
+    if (mime === "image/webp" && (await isAnimatedWebP(file))) {
+      throw new Error(`Animated WebP "${file.name || "image"}" is not supported. Use a static photo.`);
+    }
 
     const srcUrl = URL.createObjectURL(file);
+    const canvas = document.createElement("canvas");
+    let jpgCanvas: HTMLCanvasElement | null = null;
     try {
       const img = await loadImageFromUrl(srcUrl);
       const natW = img.naturalWidth || img.width;
@@ -254,7 +329,6 @@
       const dstW = Math.max(1, Math.round(natW * scale));
       const dstH = Math.max(1, Math.round(natH * scale));
 
-      const canvas = document.createElement("canvas");
       canvas.width = dstW;
       canvas.height = dstH;
       const ctx = canvas.getContext("2d");
@@ -265,7 +339,7 @@
       let outBlob: Blob | null = null;
       let outMime = "image/jpeg";
 
-      if (file.type === "image/png" && hasTransparency(ctx, dstW, dstH)) {
+      if (mime === "image/png" && hasTransparency(canvas, dstW, dstH)) {
         const pngBlob = await canvasToBlob(canvas, "image/png");
         if (pngBlob.size <= PNG_ALPHA_MAX_BYTES) {
           outBlob = pngBlob;
@@ -274,8 +348,7 @@
       }
 
       if (!outBlob) {
-        // Fill transparent pixels with crisp white before JPEG encode.
-        const jpgCanvas = document.createElement("canvas");
+        jpgCanvas = document.createElement("canvas");
         jpgCanvas.width = dstW;
         jpgCanvas.height = dstH;
         const jctx = jpgCanvas.getContext("2d");
@@ -293,15 +366,22 @@
 
       const data = await blobToBase64(outBlob);
       const previewUrl = URL.createObjectURL(outBlob);
+      const baseName = file.name || (outMime === "image/png" ? "photo.png" : "photo.jpg");
       return {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        name: file.name || (outMime === "image/png" ? "photo.png" : "photo.jpg"),
+        name: uniqueName(baseName, existingNames),
         mime: outMime,
         data,
         bytes: outBlob.size,
         previewUrl,
       };
     } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+      if (jpgCanvas) {
+        jpgCanvas.width = 0;
+        jpgCanvas.height = 0;
+      }
       URL.revokeObjectURL(srcUrl);
     }
   }
@@ -327,15 +407,16 @@
     attachBusy = true;
     const added: PendingAttachment[] = [];
     const errors: string[] = [];
+    const existingNames = new Set(attachments.map((a) => a.name));
     try {
       for (const f of toProcess) {
         try {
-          added.push(await processImageFile(f));
+          added.push(await processImageFile(f, existingNames));
         } catch (err) {
           errors.push(err instanceof Error ? err.message : "Could not attach photo.");
         }
       }
-      if (added.length) attachments = [...attachments, ...added];
+      if (added.length) onAttachmentsChange?.([...attachments, ...added]);
       if (errors.length) attachError = errors[0];
     } finally {
       attachBusy = false;
@@ -345,18 +426,21 @@
   function removeAttachment(id: string) {
     const target = attachments.find((a) => a.id === id);
     if (target) URL.revokeObjectURL(target.previewUrl);
-    attachments = attachments.filter((a) => a.id !== id);
-    if (attachments.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
+    const next = attachments.filter((a) => a.id !== id);
+    onAttachmentsChange?.(next);
+    if (next.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
+    if (!next.length && !draft.trim()) onRotateIdempotencyKey?.();
   }
 
-  function clearAttachments() {
-    for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
-    attachments = [];
-    attachError = "";
+  function handleDraftInput(e: Event) {
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    onDraftChange?.(val);
+    if (!val.trim() && !attachments.length) onRotateIdempotencyKey?.();
   }
 
+  // Stable key per gate (not ephemeral nonce) so double-taps/rerenders keep lock & notice intact.
   function gateKey(gate: RemoteGate): string {
-    return gate.nonce || `${gate.threadId}:${gate.entryId ?? 0}:${gate.kind}`;
+    return `${gate.threadId}:${gate.entryId ?? 0}:${gate.kind}`;
   }
 
   function isQuestionGate(gate: RemoteGate): boolean {
@@ -415,12 +499,12 @@
     const nonce = payload.nonce || gate.nonce || gate.choices?.find((c) => c.nonce)?.nonce || "";
     if (!canApprove || submittingGate[key]) return;
     if (!nonce) {
-      gateNotice = { ...gateNotice, [key]: "This approval expired. Refreshing…" };
+      gateNotice = { ...gateNotice, [key]: { text: "This approval expired. Refreshing…", isError: true } };
       onrefresh();
       return;
     }
     submittingGate = { ...submittingGate, [key]: true };
-    gateNotice = { ...gateNotice, [key]: "" };
+    gateNotice = { ...gateNotice, [key]: { text: "", isError: false } };
     try {
       await answerGate({
         nonce,
@@ -428,20 +512,27 @@
         text: payload.text,
         selected: payload.selected,
       });
-      gateNotice = { ...gateNotice, [key]: "Answered." };
+      gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         onlocked();
         return;
       }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
       if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.status === 410)) {
-        gateNotice = { ...gateNotice, [key]: "Already answered or expired." };
+        gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
         onrefresh();
       } else {
         gateNotice = {
           ...gateNotice,
-          [key]: err instanceof Error ? err.message : "Could not send answer.",
+          [key]: {
+            text: err instanceof Error ? err.message : "Could not send answer.",
+            isError: true,
+          },
         };
       }
     } finally {
@@ -461,6 +552,10 @@
         onlocked();
         return;
       }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
       sendError = err instanceof Error ? err.message : "Could not stop thread.";
     } finally {
       stopping = false;
@@ -470,9 +565,10 @@
   async function handleStopChild(childId: string) {
     if (!canApprove || stoppingChild[childId]) return;
     stoppingChild = { ...stoppingChild, [childId]: true };
+    sendError = "";
     try {
       if (onstopChild) {
-        onstopChild(childId);
+        await onstopChild(childId);
       } else {
         await stopThread(childId);
         onrefresh();
@@ -480,6 +576,10 @@
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
         return;
       }
       sendError = err instanceof Error ? err.message : "Could not stop subagent.";
@@ -500,13 +600,25 @@
       name: a.name,
     }));
     try {
-      await sendThreadMessage(thread.id, text, images.length ? images : undefined);
-      draft = "";
-      clearAttachments();
+      await sendThreadMessage(
+        thread.id,
+        text,
+        images.length ? images : undefined,
+        idempotencyKey || undefined,
+      );
+      for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
+      onDraftChange?.("");
+      onAttachmentsChange?.([]);
+      onRotateIdempotencyKey?.();
+      attachError = "";
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
         return;
       }
       sendError = err instanceof Error ? err.message : "Could not send message.";
@@ -537,7 +649,6 @@
     return status === "working" || status === "starting" || status === "checking" || status === "asking";
   }
 
-  // Matches ui/src/live/ToolCard.svelte icon maps.
   const toolKindIcons: Record<string, string> = {
     read: "eye",
     search: "search",
@@ -581,7 +692,7 @@
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
     </button>
     <div class="head-mid">
-      <h1>{thread.title || "Untitled thread"}</h1>
+      <h1 title={thread.title || "Untitled thread"}>{thread.title || "Untitled thread"}</h1>
       <div class="status-line">
         <StatusDot status={thread.status} label={statusText} />
         <span>{statusText}</span>
@@ -594,16 +705,33 @@
         onclick={handleStop}
         disabled={stopping}
         aria-label="Stop thread"
+        title="Stop"
       >
         <i aria-hidden="true" class="codicon codicon-debug-stop"></i>
-        <span>Stop</span>
+        <span class="btn-lbl">Stop</span>
       </button>
     {/if}
-    <button class="btn diffs-btn" type="button" onclick={ondiffs} aria-label="Open diffs and screenshot">
+    <button
+      class="btn diffs-btn"
+      type="button"
+      onclick={ondiffs}
+      aria-label="Open diffs and screenshot"
+      title="Diffs"
+    >
       <i aria-hidden="true" class="codicon codicon-diff"></i>
-      <span>Diffs</span>
+      <span class="btn-lbl">Diffs</span>
     </button>
   </header>
+
+  {#if conn !== "live"}
+    <div class="conn-banner" role="status">
+      <i aria-hidden="true" class="codicon codicon-warning"></i>
+      <span>{conn === "offline" ? "Offline — showing last known state" : "Reconnecting…"}</span>
+      {#if onreconnect}
+        <button class="banner-retry" type="button" onclick={onreconnect}>Retry</button>
+      {/if}
+    </div>
+  {/if}
 
   {#if parent}
     <button
@@ -611,6 +739,7 @@
       type="button"
       onclick={() => onopenThread?.(parent.id)}
       disabled={!onopenThread}
+      title="Started by {parent.agent || 'agent'} in “{parent.title || 'Untitled thread'}”"
     >
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
       <span class="parent-text">
@@ -620,7 +749,15 @@
   {/if}
 
   <main class="stream" bind:this={streamEl}>
-    {#if !entries.length && !gates.length}
+    {#if threadError}
+      <div class="thread-err-card" role="alert">
+        <i aria-hidden="true" class="codicon codicon-error"></i>
+        <div class="thread-err-body">
+          <p>{threadError}</p>
+          <button class="btn" type="button" onclick={onback}>Back to threads</button>
+        </div>
+      </div>
+    {:else if !entries.length && !gates.length}
       <div class="empty">
         <p>No messages yet in this thread.</p>
       </div>
@@ -635,7 +772,7 @@
           {/if}
           {#if (entry.imageCount ?? 0) > 0}
             <div class="img-pills">
-              <span class="img-pill">
+              <span class="img-pill" title={entry.imageNames?.join(", ") || ""}>
                 <i aria-hidden="true" class="codicon codicon-file-media"></i>
                 <span>
                   {entry.imageCount} {entry.imageCount === 1 ? "photo" : "photos"}{#if entry.imageNames?.length}{" · " + entry.imageNames.join(", ")}{/if}
@@ -684,7 +821,11 @@
             onclick={() => toggleTool(entry.id)}
           >
             <i aria-hidden="true" class="codicon codicon-{toolIcon(t.kind, t.words, t.weft)}"></i>
-            <span class="tool-title" class:mono={t.kind === "execute" || !!t.command}>
+            <span
+              class="tool-title"
+              class:mono={t.kind === "execute" || !!t.command}
+              title={t.words || t.title || t.command || "Tool"}
+            >
               {t.words || t.title || t.command || "Tool"}
             </span>
             {#if t.status === "failed" || t.status === "rejected"}
@@ -697,7 +838,7 @@
             {/if}
           </button>
           {#if t.command && !isOpen}
-            <div class="tool-cmd mono">{t.command}</div>
+            <div class="tool-cmd mono" title={t.command}>{t.command}</div>
           {/if}
           {#if isOpen}
             <div class="tool-details">
@@ -851,10 +992,12 @@
           </form>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
           {/if}
-          {#if notice}
-            <p class="gate-notice">{notice}</p>
+          {#if notice?.text}
+            <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
+              {notice.text}
+            </p>
           {/if}
         </section>
       {:else}
@@ -917,10 +1060,12 @@
           </div>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
           {/if}
-          {#if notice}
-            <p class="gate-notice">{notice}</p>
+          {#if notice?.text}
+            <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
+              {notice.text}
+            </p>
           {/if}
         </section>
       {/if}
@@ -929,7 +1074,7 @@
     {#if isWorking}
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
-        <span class="live-text">{liveStep}</span>
+        <span class="live-text" title={liveStep}>{liveStep}</span>
       </div>
     {/if}
 
@@ -969,9 +1114,13 @@
               >
                 <StatusDot status={child.status} />
                 <div class="subagent-main">
-                  <span class="subagent-name">{child.title || child.agent || "Subagent"}</span>
+                  <span class="subagent-name" title={child.title || child.agent || "Subagent"}>
+                    {child.title || child.agent || "Subagent"}
+                  </span>
                   {#if child.focus || child.goal || child.by}
-                    <span class="subagent-sub">{child.focus || child.goal || child.by}</span>
+                    <span class="subagent-sub" title={child.focus || child.goal || child.by}>
+                      {child.focus || child.goal || child.by}
+                    </span>
                   {/if}
                 </div>
                 {#if (child.pendingGates ?? 0) > 0}
@@ -1018,19 +1167,17 @@
         {/if}
         <ul class="attach-list" aria-label="Attached photos">
           {#each attachments as item (item.id)}
-            <li class="attach-item">
-              <img src={item.previewUrl} width="48" height="48" alt={item.name} />
-              <div class="attach-meta">
-                <span class="attach-name">{item.name}</span>
-                <span class="attach-size mono">{formatBytes(item.bytes)}</span>
-              </div>
+            <li class="attach-item" title="{item.name} ({formatBytes(item.bytes)})">
+              <img src={item.previewUrl} width="56" height="56" alt={item.name} />
               <button
-                class="icon-btn attach-rm"
+                class="attach-rm"
                 type="button"
                 aria-label="Remove {item.name}"
                 onclick={() => removeAttachment(item.id)}
               >
-                <i aria-hidden="true" class="codicon codicon-close"></i>
+                <span class="rm-chip" aria-hidden="true">
+                  <i class="codicon codicon-close"></i>
+                </span>
               </button>
             </li>
           {/each}
@@ -1044,6 +1191,7 @@
         bind:this={fileInputEl}
         class="sr"
         type="file"
+        tabindex="-1"
         accept="image/png,image/jpeg,image/webp"
         multiple
         onchange={handleFilesPicked}
@@ -1063,7 +1211,8 @@
         rows="1"
         placeholder="Send a message…"
         aria-label="Message"
-        bind:value={draft}
+        value={draft}
+        oninput={handleDraftInput}
         onkeydown={handleComposerKey}
         disabled={sending}
       ></textarea>
@@ -1106,6 +1255,28 @@
     flex: none;
   }
 
+  .conn-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 10px 2px 14px;
+    background: var(--warn);
+    border-bottom: 1px solid var(--weld);
+    color: var(--weld);
+    font-size: 12px;
+    flex: none;
+  }
+
+  .banner-retry {
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 8px;
+    color: var(--ink-hi);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .head-mid {
     flex: 1;
     min-width: 0;
@@ -1139,6 +1310,22 @@
     font-size: 13px;
     gap: 5px;
     flex: none;
+  }
+
+  @media (max-width: 380px) {
+    .stop-btn,
+    .diffs-btn {
+      min-width: 44px;
+      padding: 0;
+    }
+
+    .btn-lbl {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
   .parent-bar {
@@ -1185,6 +1372,36 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  .thread-err-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-left: -12px;
+    padding: 14px;
+    background: var(--bad);
+    border: 1px solid var(--madder);
+    color: var(--ink-hi);
+  }
+
+  .thread-err-card i {
+    color: var(--madder);
+    margin-top: 2px;
+    flex: none;
+  }
+
+  .thread-err-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .thread-err-body p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
   .empty {
     margin-left: -12px;
     padding: 36px 16px;
@@ -1192,7 +1409,6 @@
     color: var(--ink-3);
   }
 
-  /* User request: flat --over block with no perimeter border, matching AgentPanel.svelte .request */
   .request {
     position: relative;
     margin: 8px -2px 2px -12px;
@@ -1237,7 +1453,6 @@
     color: var(--ink-3);
   }
 
-  /* Agent thread rail: signature 2px --orchil left thread matching AgentPanel.svelte */
   .on-thread {
     position: relative;
   }
@@ -1446,7 +1661,6 @@
     color: var(--ink-2);
   }
 
-  /* Prominent Approval Card: borderless --over with 3-line top rule matching ToolCard.svelte */
   .gate-card {
     margin: 8px -2px 4px -12px;
     background: var(--weld-bar), var(--over);
@@ -1544,6 +1758,10 @@
     font-weight: 500;
   }
 
+  .gate-notice.is-err {
+    color: var(--madder);
+  }
+
   .gate-question {
     margin: 0;
     font-size: 14px;
@@ -1625,6 +1843,16 @@
     min-width: 0;
   }
 
+  @media (max-width: 380px) {
+    .q-form {
+      flex-direction: column;
+    }
+
+    .q-form .btn {
+      width: 100%;
+    }
+  }
+
   .live-status {
     display: flex;
     align-items: center;
@@ -1661,7 +1889,6 @@
     flex: none;
   }
 
-  /* Collapsible Subagents dock */
   .subagents-dock {
     border-top: 1px solid var(--line);
     background: var(--bg);
@@ -1709,6 +1936,52 @@
     overflow-y: auto;
     border-top: 1px solid var(--line);
     -webkit-overflow-scrolling: touch;
+  }
+
+  @media (max-height: 500px) {
+    .top-bar {
+      min-height: 48px;
+      padding: 2px 8px 2px 4px;
+    }
+
+    .conn-banner {
+      padding: 0 10px 0 14px;
+    }
+
+    .banner-retry {
+      min-height: 36px;
+    }
+
+    .subagents-head {
+      min-height: 40px;
+    }
+
+    .subagents-list {
+      max-height: 52px;
+    }
+
+    .attach-strip {
+      padding: 4px 10px;
+    }
+
+    .attach-item {
+      width: 44px;
+      height: 44px;
+    }
+
+    .attach-note {
+      display: none;
+    }
+
+    .composer {
+      padding: 4px 10px max(6px, var(--safe-b)) 6px;
+    }
+
+    .stream {
+      min-height: 0;
+      padding-top: 8px;
+      padding-bottom: 10px;
+    }
   }
 
   .subagent-item {
@@ -1767,7 +2040,6 @@
     border-left: 1px solid var(--line);
   }
 
-  /* Attachment preview strip */
   .attach-err {
     display: flex;
     align-items: flex-start;
@@ -1787,7 +2059,7 @@
   }
 
   .attach-strip {
-    padding: 8px 10px 6px;
+    padding: 6px 10px 6px;
     background: var(--raised);
     border-top: 1px solid var(--line);
     flex: none;
@@ -1802,64 +2074,67 @@
     font-size: 12px;
   }
 
+  /* Compact horizontal scrolling thumbnail strip so landscape viewports keep chat space */
   .attach-list {
     margin: 0;
-    padding: 0;
+    padding: 2px 0;
     list-style: none;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    flex-direction: row;
+    gap: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .attach-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 2px 4px 4px;
-    background: var(--panel);
+    position: relative;
+    flex: none;
+    width: 56px;
+    height: 56px;
     border: 1px solid var(--line-2);
     border-radius: 2px;
+    background: var(--well);
+    overflow: hidden;
   }
 
   .attach-item img {
     display: block;
-    flex: none;
-    width: 48px;
-    height: 48px;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    border-radius: 2px;
-    background: var(--well);
-  }
-
-  .attach-meta {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .attach-name {
-    font-size: 13px;
-    color: var(--ink-hi);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .attach-size {
-    font-size: 12px;
-    color: var(--ink-3);
   }
 
   .attach-rm {
-    flex: none;
-    color: var(--ink-2);
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 6px 6px 0 0;
+  }
+
+  .rm-chip {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--ink-hi);
+    border-radius: 2px;
+    background: var(--panel);
+    color: var(--ink-hi);
+  }
+
+  .rm-chip i {
+    font-size: 12px;
   }
 
   .attach-note {
-    margin: 6px 2px 0;
+    margin: 4px 2px 0;
     font-size: 11px;
-    line-height: 15px;
+    line-height: 14px;
     color: var(--ink-3);
   }
 

@@ -1,4 +1,4 @@
-// Zero-dependency ISO/IEC 18004 QR Code encoder: byte mode, versions 1–6, ECC level M (up to 106 UTF-8 bytes).
+// Zero-dependency ISO/IEC 18004 QR Code encoder: byte mode, versions 1–10, ECC level M (up to 213 UTF-8 bytes).
 
 export interface QRCode {
   version: number;
@@ -12,25 +12,32 @@ interface VersionSpec {
   version: number;
   dataCodewords: number;
   ecPerBlock: number;
-  blocks: number;
+  /** Data codeword length of each error-correction block (supports unequal blocks in v8–v10). */
+  blockData: readonly number[];
   maxBytes: number;
   align: readonly number[];
 }
 
-// ISO/IEC 18004 Table 7 & Table 9 for error correction level M (versions 1–6).
+// ISO/IEC 18004 Table 7 & Table 9 for error correction level M (versions 1–10).
+// Note: versions 1–9 use an 8-bit byte-mode count; version 10+ uses a 16-bit byte-mode count.
 const VERSIONS: readonly VersionSpec[] = [
-  { version: 1, dataCodewords: 16, ecPerBlock: 10, blocks: 1, maxBytes: 14, align: [] },
-  { version: 2, dataCodewords: 28, ecPerBlock: 16, blocks: 1, maxBytes: 26, align: [6, 18] },
-  { version: 3, dataCodewords: 44, ecPerBlock: 26, blocks: 1, maxBytes: 42, align: [6, 22] },
-  { version: 4, dataCodewords: 64, ecPerBlock: 18, blocks: 2, maxBytes: 62, align: [6, 26] },
-  { version: 5, dataCodewords: 86, ecPerBlock: 24, blocks: 2, maxBytes: 84, align: [6, 30] },
-  { version: 6, dataCodewords: 108, ecPerBlock: 16, blocks: 4, maxBytes: 106, align: [6, 34] },
+  { version: 1, dataCodewords: 16, ecPerBlock: 10, blockData: [16], maxBytes: 14, align: [] },
+  { version: 2, dataCodewords: 28, ecPerBlock: 16, blockData: [28], maxBytes: 26, align: [6, 18] },
+  { version: 3, dataCodewords: 44, ecPerBlock: 26, blockData: [44], maxBytes: 42, align: [6, 22] },
+  { version: 4, dataCodewords: 64, ecPerBlock: 18, blockData: [32, 32], maxBytes: 62, align: [6, 26] },
+  { version: 5, dataCodewords: 86, ecPerBlock: 24, blockData: [43, 43], maxBytes: 84, align: [6, 30] },
+  { version: 6, dataCodewords: 108, ecPerBlock: 16, blockData: [27, 27, 27, 27], maxBytes: 106, align: [6, 34] },
+  { version: 7, dataCodewords: 124, ecPerBlock: 18, blockData: [31, 31, 31, 31], maxBytes: 122, align: [6, 22, 38] },
+  { version: 8, dataCodewords: 154, ecPerBlock: 22, blockData: [38, 38, 39, 39], maxBytes: 152, align: [6, 24, 42] },
+  { version: 9, dataCodewords: 182, ecPerBlock: 22, blockData: [36, 36, 36, 37, 37], maxBytes: 180, align: [6, 26, 46] },
+  { version: 10, dataCodewords: 216, ecPerBlock: 26, blockData: [43, 43, 43, 43, 44], maxBytes: 213, align: [6, 28, 50] },
 ];
 
 // ECC level M format indicator = 00 (ISO/IEC 18004 Table 12).
 const ECC_M_FORMAT = 0b00;
 const FORMAT_MASK = 0x5412;
 const FORMAT_POLY = 0x537;
+const VERSION_POLY = 0x1f25;
 
 // GF(256) with primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11d).
 const EXP = new Uint8Array(512);
@@ -82,9 +89,9 @@ function encodeData(bytes: Uint8Array, spec: VersionSpec): number[] {
     for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
   };
 
-  // Byte mode indicator (0100) + 8-bit character count (valid for versions 1–9).
+  // Byte mode indicator (0100) + character count (8 bits for v1–v9, 16 bits for v10+).
   push(0b0100, 4);
-  push(bytes.length, 8);
+  push(bytes.length, spec.version >= 10 ? 16 : 8);
   for (const b of bytes) push(b, 8);
 
   const maxBits = spec.dataCodewords * 8;
@@ -107,22 +114,26 @@ function encodeData(bytes: Uint8Array, spec: VersionSpec): number[] {
     padToggle ^= 1;
   }
 
-  // Split into equal blocks, compute EC, interleave.
-  const blockLen = spec.dataCodewords / spec.blocks;
+  // Split into ISO-defined blocks (supports unequal sizes), compute EC, interleave.
   const dataBlocks: Uint8Array[] = [];
   const ecBlocks: Uint8Array[] = [];
-  for (let b = 0; b < spec.blocks; b++) {
-    const slice = Uint8Array.from(data.slice(b * blockLen, (b + 1) * blockLen));
+  let offset = 0;
+  for (const len of spec.blockData) {
+    const slice = Uint8Array.from(data.slice(offset, offset + len));
+    offset += len;
     dataBlocks.push(slice);
     ecBlocks.push(rsRemainder(slice, spec.ecPerBlock));
   }
 
+  const maxBlockLen = Math.max(...spec.blockData);
   const interleaved: number[] = [];
-  for (let i = 0; i < blockLen; i++) {
-    for (let b = 0; b < spec.blocks; b++) interleaved.push(dataBlocks[b][i]);
+  for (let i = 0; i < maxBlockLen; i++) {
+    for (const blk of dataBlocks) {
+      if (i < blk.length) interleaved.push(blk[i]);
+    }
   }
   for (let i = 0; i < spec.ecPerBlock; i++) {
-    for (let b = 0; b < spec.blocks; b++) interleaved.push(ecBlocks[b][i]);
+    for (const blk of ecBlocks) interleaved.push(blk[i]);
   }
   return interleaved;
 }
@@ -136,6 +147,14 @@ function makeMatrix(size: number) {
     if (lock) reserved[r][c] = true;
   };
   return { modules, reserved, set };
+}
+
+export function versionBitsForVersion(version: number): number {
+  let rem = version << 12;
+  for (let i = 17; i >= 12; i--) {
+    if ((rem >>> i) & 1) rem ^= VERSION_POLY << (i - 12);
+  }
+  return (version << 12) | rem;
 }
 
 function drawFunctionPatterns(spec: VersionSpec, size: number) {
@@ -162,10 +181,11 @@ function drawFunctionPatterns(spec: VersionSpec, size: number) {
     if (!reserved[i][6]) set(i, 6, dark);
   }
 
-  // Alignment patterns (skip corners overlapping finder patterns).
+  // Alignment patterns (skip only the three corners overlapping finder patterns).
   for (const ar of spec.align) {
     for (const ac of spec.align) {
-      if (reserved[ar][ac]) continue;
+      const overlapsFinder = (ar < 9 && ac < 9) || (ar < 9 && ac >= size - 8) || (ar >= size - 8 && ac < 9);
+      if (overlapsFinder) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
@@ -186,6 +206,18 @@ function drawFunctionPatterns(spec: VersionSpec, size: number) {
   for (let i = 0; i < 8; i++) {
     set(8, size - 1 - i, false);
     if (i < 7) set(size - 1 - i, 8, false);
+  }
+
+  // Version info blocks (18-bit BCH(18,6)) for versions 7–10.
+  if (spec.version >= 7) {
+    const bits = versionBitsForVersion(spec.version);
+    for (let i = 0; i < 18; i++) {
+      const dark = ((bits >>> i) & 1) === 1;
+      const a = size - 11 + (i % 3);
+      const b = Math.floor(i / 3);
+      set(b, a, dark); // top-right (6×3)
+      set(a, b, dark); // bottom-left (3×6)
+    }
   }
 
   return { modules, reserved, set };
@@ -351,7 +383,13 @@ function buildSvgPath(modules: boolean[][], size: number): string {
   return parts.join("");
 }
 
-/** Encode a UTF-8 string into an ISO/IEC 18004 QR matrix (byte mode, v1–v6, ECC M). */
+/** Return an exact integer pixel-per-module rendered size (including 4-module quiet zone on all sides). */
+export function qrPixelSize(moduleCount: number, targetPx: number): number {
+  const total = moduleCount + 8;
+  return Math.max(2, Math.floor(targetPx / total)) * total;
+}
+
+/** Encode a UTF-8 string into an ISO/IEC 18004 QR matrix (byte mode, v1–v10, ECC M). */
 export function encodeQR(text: string): QRCode {
   if (!text) throw new Error("Cannot encode an empty QR value.");
   const bytes = new TextEncoder().encode(text);

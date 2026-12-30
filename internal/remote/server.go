@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -28,8 +29,26 @@ const (
 	keyAllowScreenshots = "allow_screenshots"
 	keyMaxDiffLines     = "max_diff_lines"
 
-	maxRemoteBody = 256 << 10
+	maxRemoteBody       = 256 << 10
+	maxPendingPairs     = 16
+	maxConcurrentImages = 2
+	idempotencyTTL      = 10 * time.Minute
+	touchThrottleMS     = 30_000
+	pairIPRateWindow    = time.Minute
+	pairIPRateMax       = 15
+	wsPingInterval      = 25 * time.Second
+	wsPingTimeout       = 10 * time.Second
 )
+
+type idempotencyEntry struct {
+	expiresAt int64
+	response  any
+}
+
+type ipRateWindow struct {
+	resetAt int64
+	count   int
+}
 
 type wsClient struct {
 	deviceID string
@@ -59,18 +78,42 @@ type Manager struct {
 	now   func() time.Time
 	audit *auditLog
 
-	mu        sync.Mutex
-	enabled   bool
-	locked    bool
-	prefs     Prefs
-	lastErr   string
-	ln        net.Listener
-	srv       *http.Server
-	boundAddr string
-	pairing   *PairingSession
-	pending   map[string]*pendingRequest
-	clients   map[*wsClient]struct{}
-	closed    bool
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+
+	lifecycleMu sync.Mutex // serializes SetEnabled/SetPrefs/ListenOn
+	tsMu        sync.Mutex // serializes SetTailscaleServe
+	imageSem    chan struct{}
+
+	mu          sync.Mutex
+	enabled     bool
+	locked      bool
+	prefs       Prefs
+	lastErr     string
+	ln          net.Listener
+	srv         *http.Server
+	boundAddr   string
+	pairing     *PairingSession
+	pending     map[string]*pendingRequest
+	clients     map[*wsClient]struct{}
+	revokeGen   map[string]uint64
+	idempotency map[string]idempotencyEntry
+	pairIPRate  map[string]ipRateWindow
+	lastTouch   map[string]int64
+	tsCache     *TailscaleStatus
+	tsCacheAt   time.Time
+	tsCachePort int
+	closed      bool
+}
+
+func (m *Manager) baseCtxOr(fallback context.Context) context.Context {
+	if m.baseCtx != nil {
+		return m.baseCtx
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return context.Background()
 }
 
 // New creates a Manager, restores persisted settings (including lock state), and starts listening if enabled.
@@ -79,15 +122,24 @@ func New(cfg Config) (*Manager, error) {
 	if now == nil {
 		now = time.Now
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:     cfg,
-		now:     now,
-		audit:   newAuditLog(cfg.StateDir, cfg.Store, now),
-		prefs:   Prefs{RedactSecrets: true, AllowScreenshots: false, MaxDiffLines: DefaultMaxDiffLines, Port: DefaultPort},
-		pending: map[string]*pendingRequest{},
-		clients: map[*wsClient]struct{}{},
+		cfg:         cfg,
+		now:         now,
+		audit:       newAuditLog(cfg.StateDir, cfg.Store, now),
+		baseCtx:     baseCtx,
+		baseCancel:  baseCancel,
+		imageSem:    make(chan struct{}, maxConcurrentImages),
+		prefs:       Prefs{RedactSecrets: true, AllowScreenshots: false, MaxDiffLines: DefaultMaxDiffLines, Port: DefaultPort},
+		pending:     map[string]*pendingRequest{},
+		clients:     map[*wsClient]struct{}{},
+		revokeGen:   map[string]uint64{},
+		idempotency: map[string]idempotencyEntry{},
+		pairIPRate:  map[string]ipRateWindow{},
+		lastTouch:   map[string]int64{},
 	}
 	if err := m.loadSettings(context.Background()); err != nil {
+		baseCancel()
 		return nil, err
 	}
 	if m.enabled {
@@ -200,6 +252,22 @@ func (m *Manager) Handler() http.Handler {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
+		// Apply per-route read/write deadlines (clear before websocket.Accept in handleWS).
+		if r.URL.Path != "/remote/ws" {
+			rc := http.NewResponseController(w)
+			now := time.Now()
+			switch {
+			case r.Method == http.MethodPost && (r.URL.Path == "/remote/api/thread/send" || r.URL.Path == "/remote/api/thread/new"):
+				_ = rc.SetReadDeadline(now.Add(120 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(30 * time.Second))
+			case r.URL.Path == "/remote/api/screenshot":
+				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
+			default:
+				_ = rc.SetReadDeadline(now.Add(30 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(30 * time.Second))
+			}
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -231,7 +299,19 @@ func (m *Manager) mountPWA(mux *http.ServeMux) {
 	mux.HandleFunc("GET /icon-512-maskable.png", serveExact("icon-512-maskable.png", "image/png"))
 	mux.HandleFunc("GET /sw.js", serveExact("sw.js", "application/javascript; charset=utf-8"))
 	if assets, err := fs.Sub(m.cfg.UI, "assets"); err == nil {
-		mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+		assetServer := http.StripPrefix("/assets/", http.FileServerFS(assets))
+		mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
+			rel := strings.TrimPrefix(r.URL.Path, "/assets/")
+			if rel == "" || strings.HasSuffix(rel, "/") || strings.Contains(rel, "..") {
+				http.NotFound(w, r)
+				return
+			}
+			if info, err := fs.Stat(assets, rel); err != nil || info.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			assetServer.ServeHTTP(w, r)
+		})
 	}
 }
 
@@ -302,20 +382,28 @@ func (m *Manager) stopListener() {
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		if err := srv.Shutdown(ctx); err != nil {
+			_ = srv.Close()
+		}
 	}
 }
 
-// Close shuts down the isolated remote listener and all active WebSocket clients.
+// Close shuts down the isolated remote listener, cancels in-flight Tailscale commands, and closes all active WS clients.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	cancel := m.baseCancel
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	m.stopListener()
 }
 
 // ListenOn validates addr strictly as loopback-only and starts the server bound to it.
 func (m *Manager) ListenOn(addr string) error {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
 	host, port, err := ValidateLoopbackAddr(addr)
 	if err != nil {
 		return err
@@ -341,7 +429,16 @@ func (m *Manager) ListenOn(addr string) error {
 	m.lastErr = ""
 	m.mu.Unlock()
 	go func() {
-		_ = srv.Serve(ln)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			m.mu.Lock()
+			if m.srv == srv {
+				m.lastErr = err.Error()
+				m.srv = nil
+				m.ln = nil
+				m.boundAddr = ""
+			}
+			m.mu.Unlock()
+		}
 	}()
 	return nil
 }
@@ -416,7 +513,7 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	case listening:
 		runState = "listening"
 	}
-	ts := tailscaleStatusWithRunner(ctx, m.tsRunner(), prefs.Port, m.readOwnedRoute(ctx))
+	ts := m.getTailscaleStatusCached(ctx, prefs.Port, false)
 	return DesktopStatus{
 		Enabled:   enabled,
 		State:     runState,
@@ -437,6 +534,8 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 
 // SetEnabled enables or disables the remote listener (and optionally updates the loopback port).
 func (m *Manager) SetEnabled(ctx context.Context, enabled bool, port int) (DesktopStatus, error) {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
 	if port != 0 {
 		if port < MinPort || port > MaxPort {
 			return DesktopStatus{}, errBadPort
@@ -447,7 +546,11 @@ func (m *Manager) SetEnabled(ctx context.Context, enabled bool, port int) (Deskt
 	if port != 0 {
 		m.prefs.Port = port
 	}
+	curPort := m.prefs.Port
 	m.enabled = enabled
+	if !enabled {
+		m.lastErr = ""
+	}
 	m.mu.Unlock()
 
 	if err := m.saveBool(ctx, keyEnabled, enabled); err != nil {
@@ -466,22 +569,27 @@ func (m *Manager) SetEnabled(ctx context.Context, enabled bool, port int) (Deskt
 			m.mu.Lock()
 			m.lastErr = err.Error()
 			m.mu.Unlock()
-			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "error", err.Error())
+			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", curPort), "error", err.Error())
 		} else {
-			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "ok", "")
+			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", curPort), "ok", "")
 		}
 	} else {
 		m.stopListener()
 		m.cancelPairingInternal()
-		m.audit.Record(ctx, "desktop", "disable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "ok", "")
+		m.audit.Record(ctx, "desktop", "disable", fmt.Sprintf("127.0.0.1:%d", curPort), "ok", "")
 	}
 	return m.DesktopStatus(ctx)
 }
 
 // SetPrefs updates privacy and listener preferences.
 func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots *bool, maxDiffLines, port *int) (DesktopStatus, error) {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
 	if port != nil && (*port < MinPort || *port > MaxPort) {
 		return DesktopStatus{}, errBadPort
+	}
+	if maxDiffLines != nil && (*maxDiffLines < MinMaxDiffLines || *maxDiffLines > MaxMaxDiffLines) {
+		return DesktopStatus{}, fmt.Errorf("maxDiffLines must be between %d and %d", MinMaxDiffLines, MaxMaxDiffLines)
 	}
 	m.mu.Lock()
 	oldPort := m.prefs.Port
@@ -493,7 +601,7 @@ func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots 
 		m.prefs.AllowScreenshots = *allowScreenshots
 	}
 	if maxDiffLines != nil {
-		m.prefs.MaxDiffLines = ClampDiffLines(*maxDiffLines)
+		m.prefs.MaxDiffLines = *maxDiffLines
 	}
 	if port != nil {
 		m.prefs.Port = *port
@@ -512,6 +620,7 @@ func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots 
 	}
 	if port != nil {
 		_ = m.saveInt(ctx, keyPort, prefs.Port)
+		m.invalidateTailscaleCache()
 		if wasEnabled && *port != oldPort {
 			m.stopListener()
 			if err := m.startListener(); err != nil {
@@ -635,8 +744,13 @@ func (m *Manager) DecidePairing(ctx context.Context, pendingID string, trust boo
 		cur.state = "approved"
 		cur.token = rawToken
 		cur.device = me
-		// Burn pairing code after explicit approval so one code never silently pairs extra devices.
+		// Burn pairing code AND expire all other pending submissions (one code = one device!).
 		m.pairing = nil
+		for otherID, other := range m.pending {
+			if otherID != pendingID && other.state == "pending" {
+				other.state = "expired"
+			}
+		}
 	}
 	m.mu.Unlock()
 
@@ -659,6 +773,10 @@ func (m *Manager) SetDeviceScope(ctx context.Context, id, scope string) (Desktop
 	if m.cfg.Store == nil {
 		return DesktopStatus{}, errors.New("store unavailable")
 	}
+	prevScope := ""
+	if prev, ok, err := m.cfg.Store.RemoteDeviceByID(ctx, id); err == nil && ok {
+		prevScope = prev.Scope
+	}
 	ok, err := m.cfg.Store.SetRemoteDeviceScope(ctx, id, scope)
 	if err != nil {
 		return DesktopStatus{}, err
@@ -666,6 +784,11 @@ func (m *Manager) SetDeviceScope(ctx context.Context, id, scope string) (Desktop
 	if !ok {
 		return DesktopStatus{}, errors.New("device not found")
 	}
+	// If scope was downgraded, expire unused nonces and push state refresh over WS.
+	if prevScope != "" && !ScopeAllows(scope, prevScope) {
+		_ = m.cfg.Store.ExpireRemoteNoncesForDevice(ctx, id, m.now().UnixMilli())
+	}
+	m.notifyDevice(id, WSMessage{Type: "state", Data: map[string]string{"reason": "scope", "scope": scope}})
 	m.audit.Record(ctx, "desktop", "device/scope", FormatMaskedID(id), "ok", scope)
 	return m.DesktopStatus(ctx)
 }
@@ -683,6 +806,9 @@ func (m *Manager) RevokeDevice(ctx context.Context, id string) (DesktopStatus, e
 	if !ok {
 		return DesktopStatus{}, errors.New("device not found")
 	}
+	m.mu.Lock()
+	m.revokeGen[id]++
+	m.mu.Unlock()
 	_ = m.cfg.Store.ExpireRemoteNoncesForDevice(ctx, id, nowMS)
 	m.disconnectDevice(id, WSMessage{Type: "revoked", Data: map[string]string{"id": id}})
 	m.audit.Record(ctx, "desktop", "device/revoke", FormatMaskedID(id), "ok", "")
@@ -763,6 +889,38 @@ func (m *Manager) ExpireThread(threadID string) {
 	}
 }
 
+func (m *Manager) notifyDevice(deviceID string, msg WSMessage) {
+	b, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for c := range m.clients {
+		if c.deviceID == deviceID {
+			select {
+			case c.out <- b:
+			default:
+			}
+		}
+	}
+}
+
+func waitClientsDone(drop []*wsClient, maxWait time.Duration) {
+	if len(drop) == 0 {
+		return
+	}
+	timer := time.NewTimer(maxWait)
+	defer timer.Stop()
+	for _, c := range drop {
+		select {
+		case <-c.done:
+		case <-timer.C:
+			return
+		}
+	}
+}
+
 func (m *Manager) disconnectDevice(deviceID string, msg WSMessage) {
 	b, _ := json.Marshal(msg)
 	m.mu.Lock()
@@ -776,12 +934,7 @@ func (m *Manager) disconnectDevice(deviceID string, msg WSMessage) {
 	for _, c := range drop {
 		c.closeWith(b)
 	}
-	for _, c := range drop {
-		select {
-		case <-c.done:
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
+	waitClientsDone(drop, 250*time.Millisecond)
 }
 
 func (m *Manager) broadcastAndClose(msg WSMessage) {
@@ -796,12 +949,7 @@ func (m *Manager) broadcastAndClose(msg WSMessage) {
 	for _, c := range drop {
 		c.closeWith(b)
 	}
-	for _, c := range drop {
-		select {
-		case <-c.done:
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
+	waitClientsDone(drop, 250*time.Millisecond)
 }
 
 func (m *Manager) pruneExpiredLocked() {
@@ -859,11 +1007,84 @@ func decodeRemoteJSON(r *http.Request, v any) error {
 	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(ct) != "application/json" {
 		return errors.New("send JSON")
 	}
-	return json.NewDecoder(r.Body).Decode(v)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	// Reject trailing garbage or second JSON document.
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("trailing data in JSON body")
+	}
+	return nil
+}
+
+func (m *Manager) allowPairIPAttempt(remoteAddr string) bool {
+	ip := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		ip = h
+	}
+	nowMS := m.now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.pairIPRate[ip]
+	if w.resetAt <= nowMS {
+		w = ipRateWindow{resetAt: nowMS + pairIPRateWindow.Milliseconds(), count: 0}
+	}
+	if w.count >= pairIPRateMax {
+		m.pairIPRate[ip] = w
+		return false
+	}
+	w.count++
+	m.pairIPRate[ip] = w
+	return true
+}
+
+func (m *Manager) lookupIdempotency(deviceID, key string) (any, bool) {
+	if key == "" {
+		return nil, false
+	}
+	full := deviceID + "\x00" + key
+	nowMS := m.now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.idempotency[full]
+	if !ok || ent.expiresAt <= nowMS {
+		if ok {
+			delete(m.idempotency, full)
+		}
+		return nil, false
+	}
+	return ent.response, true
+}
+
+func (m *Manager) storeIdempotency(deviceID, key string, resp any) {
+	if key == "" {
+		return
+	}
+	full := deviceID + "\x00" + key
+	nowMS := m.now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.idempotency) > 256 {
+		for k, v := range m.idempotency {
+			if v.expiresAt <= nowMS {
+				delete(m.idempotency, k)
+			}
+		}
+	}
+	m.idempotency[full] = idempotencyEntry{expiresAt: nowMS + idempotencyTTL.Milliseconds(), response: resp}
+}
+
+func (m *Manager) deviceRevokeGen(deviceID string) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.revokeGen[deviceID]
 }
 
 func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope string, allowLocked bool, requireCSRF bool) (store.RemoteDevice, bool) {
-	if requireCSRF && !checkCSRF(r) {
+	if requireCSRF && !checkCSRF(r, m.trustedTailscaleHost()) {
 		writeErr(w, http.StatusForbidden, "Missing or invalid CSRF header or origin.")
 		return store.RemoteDevice{}, false
 	}
@@ -887,9 +1108,14 @@ func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope s
 	}
 	m.mu.Lock()
 	locked := m.locked
+	nowMS := m.now().UnixMilli()
+	shouldTouch := nowMS-m.lastTouch[dev.ID] >= touchThrottleMS
+	if shouldTouch {
+		m.lastTouch[dev.ID] = nowMS
+	}
 	m.mu.Unlock()
 	if locked && !allowLocked {
-		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from Weft on your Mac.")
+		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from weft on this computer.")
 		return store.RemoteDevice{}, false
 	}
 	if needScope != "" && !ScopeAllows(dev.Scope, needScope) {
@@ -897,7 +1123,9 @@ func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope s
 		writeErr(w, http.StatusForbidden, "Device scope does not allow this action.")
 		return store.RemoteDevice{}, false
 	}
-	_ = m.cfg.Store.TouchRemoteDevice(r.Context(), dev.ID, m.now().UnixMilli())
+	if shouldTouch {
+		_ = m.cfg.Store.TouchRemoteDevice(r.Context(), dev.ID, nowMS)
+	}
 	return dev, true
 }
 
@@ -911,7 +1139,7 @@ func (m *Manager) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
-	if !checkCSRF(r) {
+	if !checkCSRF(r, m.trustedTailscaleHost()) {
 		writeErr(w, http.StatusForbidden, "Missing or invalid CSRF header or origin.")
 		return
 	}
@@ -935,10 +1163,34 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	if m.pairing == nil {
 		m.mu.Unlock()
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
-		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings → Remote on your Mac.")
+		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on this computer.")
 		return
 	}
-	match := validFormat && subtle.ConstantTimeCompare([]byte(code), []byte(m.pairing.Code)) == 1
+	m.mu.Unlock()
+
+	// Syntactically invalid input (e.g. typo/emoji/I/O) is rate-limited per IP and does NOT burn the global 5-fail code.
+	if !validFormat {
+		if !m.allowPairIPAttempt(r.RemoteAddr) {
+			writeErr(w, http.StatusTooManyRequests, "Too many pairing attempts. Wait a minute and try again.")
+			return
+		}
+		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "invalid code format")
+		writeErr(w, http.StatusBadRequest, "Enter an 8-character pairing code.")
+		return
+	}
+
+	m.mu.Lock()
+	if m.locked {
+		m.mu.Unlock()
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if m.pairing == nil {
+		m.mu.Unlock()
+		writeErr(w, http.StatusForbidden, "Pairing is not open.")
+		return
+	}
+	match := subtle.ConstantTimeCompare([]byte(code), []byte(m.pairing.Code)) == 1
 	if !match {
 		m.pairing.FailedAttempts++
 		fails := m.pairing.FailedAttempts
@@ -949,11 +1201,22 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		if burned {
 			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "locked", "too many failed attempts; code burned")
-			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on your Mac.")
+			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on this computer.")
 			return
 		}
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", fmt.Sprintf("invalid code (%d/%d)", fails, MaxPairingFails))
 		writeErr(w, http.StatusForbidden, "Invalid pairing code.")
+		return
+	}
+	activePending := 0
+	for _, p := range m.pending {
+		if p.state == "pending" {
+			activePending++
+		}
+	}
+	if activePending >= maxPendingPairs {
+		m.mu.Unlock()
+		writeErr(w, http.StatusTooManyRequests, "Too many pending pairing requests. Approve or cancel one on this computer.")
 		return
 	}
 	pollToken, pollHash, err := GenerateToken()
@@ -964,17 +1227,11 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	nowMS := m.now().UnixMilli()
 	exp := m.pairing.ExpiresAt
-	label := strings.TrimSpace(in.Label)
+	label := cleanRuneLimit(in.Label, 64)
 	if label == "" {
 		label = "Remote device"
 	}
-	if len(label) > 64 {
-		label = label[:64]
-	}
-	ua := r.UserAgent()
-	if len(ua) > 160 {
-		ua = ua[:160]
-	}
+	ua := cleanRuneLimit(r.UserAgent(), 160)
 	pendingID := rand.Text()
 	m.pending[pendingID] = &pendingRequest{
 		id:        pendingID,
@@ -1059,6 +1316,9 @@ func (m *Manager) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	nowMS := m.now().UnixMilli()
 	_, _ = m.cfg.Store.RevokeRemoteDevice(r.Context(), dev.ID, nowMS)
+	m.mu.Lock()
+	m.revokeGen[dev.ID]++
+	m.mu.Unlock()
 	_ = m.cfg.Store.ExpireRemoteNoncesForDevice(r.Context(), dev.ID, nowMS)
 	m.disconnectDevice(dev.ID, WSMessage{Type: "revoked", Data: map[string]string{"id": dev.ID}})
 	clearSessionCookie(w, r)
@@ -1325,10 +1585,12 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	startGen := m.deviceRevokeGen(dev.ID)
 	var in struct {
-		AgentID string             `json:"agentId"`
-		Text    string             `json:"text"`
-		Images  []RemoteImageInput `json:"images"`
+		AgentID     string             `json:"agentId"`
+		Text        string             `json:"text"`
+		Images      []RemoteImageInput `json:"images"`
+		ClientMsgID string             `json:"clientMsgId"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -1339,14 +1601,50 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
 		return
 	}
+	if len(in.Text) > MaxPromptTextBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
+		return
+	}
 	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
 		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
 		return
 	}
-	imgs, err := ValidateAndStripImages(in.Images)
-	if err != nil {
-		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "denied", err.Error())
-		writeErr(w, http.StatusBadRequest, err.Error())
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idemKey == "" {
+		idemKey = strings.TrimSpace(in.ClientMsgID)
+	}
+	if cached, hit := m.lookupIdempotency(dev.ID, idemKey); hit {
+		writeJSON(w, http.StatusOK, cached)
+		return
+	}
+	var imgs ValidatedImagesResult
+	if len(in.Images) > 0 {
+		select {
+		case m.imageSem <- struct{}{}:
+			defer func() { <-m.imageSem }()
+		default:
+			writeErr(w, http.StatusTooManyRequests, "Another photo upload is in progress. Try again shortly.")
+			return
+		}
+		var err error
+		imgs, err = ValidateAndStripImages(in.Images)
+		if err != nil {
+			m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "denied", err.Error())
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	// Re-verify lock + revocation right before executing side effect (prevents revoke-during-upload TOCTOU).
+	m.mu.Lock()
+	locked := m.locked
+	curGen := m.revokeGen[dev.ID]
+	m.mu.Unlock()
+	if locked {
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if curGen != startGen {
+		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
 	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images)
@@ -1360,7 +1658,9 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("images=%d bytes=%d", len(imgs.Images), imgs.TotalBytes)
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/new", th.ID, "ok", detail)
-	writeJSON(w, http.StatusOK, map[string]any{"thread": th})
+	resp := map[string]any{"thread": th}
+	m.storeIdempotency(dev.ID, idemKey, resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
@@ -1368,10 +1668,12 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	startGen := m.deviceRevokeGen(dev.ID)
 	var in struct {
-		ID     string             `json:"id"`
-		Text   string             `json:"text"`
-		Images []RemoteImageInput `json:"images"`
+		ID          string             `json:"id"`
+		Text        string             `json:"text"`
+		Images      []RemoteImageInput `json:"images"`
+		ClientMsgID string             `json:"clientMsgId"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -1386,14 +1688,49 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Missing thread id.")
 		return
 	}
+	if len(in.Text) > MaxPromptTextBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
+		return
+	}
 	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
 		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
 		return
 	}
-	imgs, err := ValidateAndStripImages(in.Images)
-	if err != nil {
-		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "denied", err.Error())
-		writeErr(w, http.StatusBadRequest, err.Error())
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idemKey == "" {
+		idemKey = strings.TrimSpace(in.ClientMsgID)
+	}
+	if cached, hit := m.lookupIdempotency(dev.ID, idemKey); hit {
+		writeJSON(w, http.StatusOK, cached)
+		return
+	}
+	var imgs ValidatedImagesResult
+	if len(in.Images) > 0 {
+		select {
+		case m.imageSem <- struct{}{}:
+			defer func() { <-m.imageSem }()
+		default:
+			writeErr(w, http.StatusTooManyRequests, "Another photo upload is in progress. Try again shortly.")
+			return
+		}
+		var err error
+		imgs, err = ValidateAndStripImages(in.Images)
+		if err != nil {
+			m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "denied", err.Error())
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	m.mu.Lock()
+	locked := m.locked
+	curGen := m.revokeGen[dev.ID]
+	m.mu.Unlock()
+	if locked {
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if curGen != startGen {
+		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
 	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images); err != nil {
@@ -1406,7 +1743,9 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("images=%d bytes=%d", len(imgs.Images), imgs.TotalBytes)
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "ok", detail)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	resp := map[string]bool{"ok": true}
+	m.storeIdempotency(dev.ID, idemKey, resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (m *Manager) handleDiffs(w http.ResponseWriter, r *http.Request) {
@@ -1472,7 +1811,7 @@ func (m *Manager) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
-	if !checkSameOrigin(r) {
+	if !checkSameOrigin(r, m.trustedTailscaleHost()) {
 		writeErr(w, http.StatusForbidden, "Origin not allowed.")
 		return
 	}
@@ -1480,7 +1819,13 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	opts := &websocket.AcceptOptions{InsecureSkipVerify: true} // we already enforced checkSameOrigin above (handles Tailscale Serve forwarded hosts)
+	startGen := m.deviceRevokeGen(dev.ID)
+	// Clear any HTTP deadlines before hijacking connection for WebSocket.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	opts := &websocket.AcceptOptions{InsecureSkipVerify: true} // checkSameOrigin strictly enforced above
 	c, err := websocket.Accept(w, r, opts)
 	if err != nil {
 		return
@@ -1508,6 +1853,15 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 		_ = c.Close(websocket.StatusPolicyViolation, "remote locked")
 		return
 	}
+	if m.revokeGen[dev.ID] != startGen {
+		m.mu.Unlock()
+		b, _ := json.Marshal(WSMessage{Type: "revoked", Data: map[string]string{"id": dev.ID}})
+		wctx, wcancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = c.Write(wctx, websocket.MessageText, b)
+		wcancel()
+		_ = c.Close(websocket.StatusPolicyViolation, "device revoked")
+		return
+	}
 	m.clients[cl] = struct{}{}
 	m.mu.Unlock()
 	defer func() {
@@ -1521,6 +1875,27 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 		for {
 			if _, _, err := c.Read(ctx); err != nil {
 				return
+			}
+		}
+	}()
+	// Server heartbeat detects half-open mobile NAT drops and prevents leaked goroutines.
+	go func() {
+		ticker := time.NewTicker(wsPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-cl.shutdown:
+				return
+			case <-ticker.C:
+				pctx, pcancel := context.WithTimeout(ctx, wsPingTimeout)
+				err := c.Ping(pctx)
+				pcancel()
+				if err != nil {
+					cancel()
+					return
+				}
 			}
 		}
 	}()

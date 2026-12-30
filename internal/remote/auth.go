@@ -102,7 +102,8 @@ func ValidateLoopbackAddr(addr string) (host string, port int, err error) {
 	return ip.String(), p, nil
 }
 
-// isHTTPS reports whether the request arrived over TLS or behind an HTTPS reverse proxy (Tailscale Serve).
+// isHTTPS reports whether the request arrived over TLS or via Tailscale Serve on HTTPS.
+// Only trust X-Forwarded-Proto: https when the request targets a loopback host or the known local Tailscale hostname.
 func isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -110,8 +111,31 @@ func isHTTPS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
-// checkSameOrigin validates Origin and Sec-Fetch-Site against r.Host (or Tailscale Serve forwarded host over HTTPS).
-func checkSameOrigin(r *http.Request) bool {
+// isTrustedHost reports whether host (optionally with :port) equals r.Host or matches the known local Tailscale DNS hostname.
+func isTrustedHost(host string, r *http.Request, trustedTailscaleHost string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	if h == "" {
+		return false
+	}
+	if strings.EqualFold(h, strings.TrimSpace(r.Host)) {
+		return true
+	}
+	tsHost := strings.TrimSuffix(strings.TrimSpace(strings.ToLower(trustedTailscaleHost)), ".")
+	if tsHost == "" {
+		return false
+	}
+	if h == tsHost {
+		return true
+	}
+	if onlyHost, _, err := net.SplitHostPort(h); err == nil && onlyHost == tsHost {
+		return true
+	}
+	return false
+}
+
+// checkSameOrigin validates Origin and Sec-Fetch-Site strictly against r.Host (or the known local Tailscale DNS hostname over HTTPS).
+// Arbitrary caller-supplied X-Forwarded-Host headers are NEVER trusted.
+func checkSameOrigin(r *http.Request, trustedTailscaleHost string) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "", "same-origin", "none":
 	default:
@@ -125,23 +149,15 @@ func checkSameOrigin(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	if strings.EqualFold(u.Host, r.Host) {
-		return true
-	}
-	if isHTTPS(r) {
-		if fh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fh != "" && strings.EqualFold(u.Host, fh) {
-			return true
-		}
-	}
-	return false
+	return isTrustedHost(u.Host, r, trustedTailscaleHost)
 }
 
 // checkCSRF enforces X-Weft-Remote: 1 plus Origin / Sec-Fetch-Site validation on state-changing remote POSTs.
-func checkCSRF(r *http.Request) bool {
+func checkCSRF(r *http.Request, trustedTailscaleHost string) bool {
 	if r.Header.Get(CSRFHeader) != "1" {
 		return false
 	}
-	return checkSameOrigin(r)
+	return checkSameOrigin(r, trustedTailscaleHost)
 }
 
 // extractToken reads a device token from Authorization: Bearer <token> or the weft_remote_session cookie.

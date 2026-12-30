@@ -828,8 +828,9 @@ func TestTailscaleServeOwnershipConflictAndSafety(t *testing.T) {
 		t.Fatalf("unexpected enabled tailscale status: %+v", stOn.Tailscale)
 	}
 
-	// 3. Detect Funnel warning if AllowFunnel is enabled externally.
+	// 3. Detect Funnel warning if AllowFunnel is enabled externally (after cache expires).
 	runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4747"}}}},"AllowFunnel":{"mac.tail123.ts.net:443":true}}`
+	mgr.invalidateTailscaleCache()
 	stFunnel, _ := mgr.DesktopStatus(t.Context())
 	if !stFunnel.Tailscale.FunnelEnabled {
 		t.Fatalf("expected FunnelEnabled warning: %+v", stFunnel.Tailscale)
@@ -1068,5 +1069,204 @@ func TestSubagentStripAndNoRemoteSpawn(t *testing.T) {
 	// Confirm NO remote subagent spawn endpoint exists.
 	if rr := doReq(h, http.MethodPost, "/remote/api/subagents/new", tok, map[string]string{}, nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("unexpected subagent spawn route status: %d", rr.Code)
+	}
+}
+
+func TestHardeningSecurityAndEdgeCases(t *testing.T) {
+	mgr, _, host, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "phone")
+
+	// 1. Spoofed X-Forwarded-Host must NOT bypass CSRF / Origin check.
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/stop", tok, map[string]string{"id": "t1"}, map[string]string{
+		"Origin":            "https://evil.example",
+		"X-Forwarded-Proto": "https",
+		"X-Forwarded-Host":  "evil.example",
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("spoofed X-Forwarded-Host accepted: %d", rr.Code)
+	}
+
+	// 2. Directory listing on /assets/ returns 404.
+	if rr := doReq(h, http.MethodGet, "/assets/", "", nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("GET /assets/ = %d, want 404", rr.Code)
+	}
+
+	// 3. DisallowUnknownFields and trailing JSON garbage rejected.
+	rawUnknown := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1","extra":1}`))
+	rawUnknown.Header.Set("Content-Type", "application/json")
+	rawUnknown.Header.Set(CSRFHeader, "1")
+	rawUnknown.Header.Set("Authorization", "Bearer "+tok)
+	recU := httptest.NewRecorder()
+	h.ServeHTTP(recU, rawUnknown)
+	if recU.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field accepted: %d", recU.Code)
+	}
+	rawTrail := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1"}{"id":"t2"}`))
+	rawTrail.Header.Set("Content-Type", "application/json")
+	rawTrail.Header.Set(CSRFHeader, "1")
+	rawTrail.Header.Set("Authorization", "Bearer "+tok)
+	recT := httptest.NewRecorder()
+	h.ServeHTTP(recT, rawTrail)
+	if recT.Code != http.StatusBadRequest {
+		t.Fatalf("trailing JSON accepted: %d", recT.Code)
+	}
+
+	// 4. Sibling pending requests expire when first device is approved (1 code = 1 device).
+	ps, err := mgr.StartPairing(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Invalid format does NOT burn global 5-fail counter.
+	for range 6 {
+		bad := doReq(h, http.MethodPost, "/remote/api/pair", "", map[string]string{"code": "IO!@#", "label": "typo"}, nil)
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("invalid format status = %d, want 400", bad.Code)
+		}
+	}
+	r1 := doReq(h, http.MethodPost, "/remote/api/pair", "", map[string]string{"code": ps.Pairing.Code, "label": "tab1"}, nil)
+	r2 := doReq(h, http.MethodPost, "/remote/api/pair", "", map[string]string{"code": ps.Pairing.Code, "label": "tab2"}, nil)
+	if r1.Code != http.StatusAccepted || r2.Code != http.StatusAccepted {
+		t.Fatalf("pair submits = %d, %d", r1.Code, r2.Code)
+	}
+	var p1, p2 PairResponse
+	_ = json.Unmarshal(r1.Body.Bytes(), &p1)
+	_ = json.Unmarshal(r2.Body.Bytes(), &p2)
+	if _, err := mgr.DecidePairing(t.Context(), p1.PendingID, true, "tab1", ScopeRead); err != nil {
+		t.Fatal(err)
+	}
+	s2 := doReq(h, http.MethodGet, "/remote/api/pair/status?id="+p2.PendingID, p2.PollToken, nil, nil)
+	var st2 PairStatusResponse
+	_ = json.Unmarshal(s2.Body.Bytes(), &st2)
+	if st2.State != "expired" {
+		t.Fatalf("sibling pending state = %q, want expired", st2.State)
+	}
+
+	// 5. Idempotency-Key deduplicates duplicate thread/send retries.
+	host.mu.Lock()
+	host.sentPrompts = nil
+	host.mu.Unlock()
+	for range 2 {
+		r := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "retry me"}, map[string]string{
+			"Idempotency-Key": "msg-abc-123",
+		})
+		if r.Code != http.StatusOK {
+			t.Fatalf("idempotent send = %d %s", r.Code, r.Body.String())
+		}
+	}
+	host.mu.Lock()
+	count := len(host.sentPrompts)
+	host.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("idempotent send executed %d times, want 1", count)
+	}
+
+	// 6. Explicit invalid maxDiffLines returns error instead of silently clamping.
+	badDiff := 9999
+	if _, err := mgr.SetPrefs(t.Context(), nil, nil, &badDiff, nil); err == nil {
+		t.Fatal("expected error for out-of-range maxDiffLines")
+	}
+
+	// 7. Reject truncated PNG/JPEG and animated WebP.
+	truncPNG := makePNGWithText(t, 4, 4, "x")
+	truncPNG = truncPNG[:len(truncPNG)-12] // drop IEND
+	var animVP8X [10]byte
+	animVP8X[0] = 0x02 // animation bit
+	animVP8X[4], animVP8X[7] = 1, 1
+	var animBody bytes.Buffer
+	animBody.WriteString("WEBP")
+	animBody.WriteString("VP8X")
+	_ = binary.Write(&animBody, binary.LittleEndian, uint32(len(animVP8X)))
+	animBody.Write(animVP8X[:])
+	var animWebP bytes.Buffer
+	animWebP.WriteString("RIFF")
+	_ = binary.Write(&animWebP, binary.LittleEndian, uint32(animBody.Len()))
+	animWebP.Write(animBody.Bytes())
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"trunc-png", truncPNG},
+		{"anim-webp", animWebP.Bytes()},
+	} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{
+			"id":     "t1",
+			"images": []map[string]string{{"data": base64.StdEncoding.EncodeToString(tc.data), "name": tc.name}},
+		}, nil)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("%s accepted: %d %s", tc.name, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+func TestTailscaleFunnelRefusalPortConflictAndSiblings(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(dir, "weft.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	runner := &fakeTSRunner{
+		installed:  true,
+		statusJSON: `{"BackendState":"Running","CertDomains":["mac.tail123.ts.net"],"Self":{"DNSName":"mac.tail123.ts.net.","HostName":"mac"}}`,
+	}
+	mgr, err := New(Config{Store: st, StateDir: dir, Host: &fakeHost{}, Tailscale: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	// Refuse enabling Serve when Funnel is active on requested port.
+	runner.serveJSON = `{"AllowFunnel":{"mac.tail123.ts.net:443":true}}`
+	if _, err := mgr.SetTailscaleServe(t.Context(), true, 443); err == nil {
+		t.Fatal("expected refusal when Funnel is active on port 443")
+	}
+
+	// Port-specific conflict on :8443 even when :443 is clear.
+	runner.serveJSON = `{"Web":{"mac.tail123.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9000"}}}}}`
+	if _, err := mgr.SetTailscaleServe(t.Context(), true, 8443); err == nil {
+		t.Fatal("expected conflict error when :8443 / serves another app")
+	}
+
+	// When disabling with sibling subpath handler (/other), use --set-path=/ off (never wipe port).
+	runner.serveJSON = `{}`
+	runner.onServeArgs = func(args []string) {
+		if slices.Contains(args, "off") {
+			runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/other":{"Proxy":"http://127.0.0.1:7777"}}}}}`
+		} else {
+			runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4747"},"/other":{"Proxy":"http://127.0.0.1:7777"}}}}}`
+		}
+	}
+	if _, err := mgr.SetTailscaleServe(t.Context(), true, 443); err != nil {
+		t.Fatal(err)
+	}
+	callsBefore := len(runner.calls)
+	if _, err := mgr.SetTailscaleServe(t.Context(), false, 443); err != nil {
+		t.Fatal(err)
+	}
+	foundSetPathOff := false
+	for _, args := range runner.calls[callsBefore:] {
+		if strings.Join(args, " ") == "serve --https=443 --set-path=/ off" {
+			foundSetPathOff = true
+		}
+	}
+	if !foundSetPathOff {
+		t.Fatalf("expected --set-path=/ off to preserve sibling handler, got: %v", runner.calls[callsBefore:])
+	}
+
+	// Verify osTailscaleRunner keeps stderr separate from stdout JSON.
+	if runtime.GOOS != "windows" {
+		script := filepath.Join(dir, "fake-ts.sh")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\necho 'warn: noisy stderr' >&2\necho '{\"ok\":true}'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (osTailscaleRunner{}).Run(t.Context(), script)
+		if err != nil {
+			t.Fatalf("osTailscaleRunner failed: %v", err)
+		}
+		if strings.TrimSpace(string(out)) != `{"ok":true}` {
+			t.Fatalf("stderr leaked into stdout: %q", string(out))
+		}
 	}
 }
