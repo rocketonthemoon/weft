@@ -157,6 +157,27 @@ export interface RemoteStateResponse {
   appRunning: boolean;
 }
 
+export interface RemoteDiffLine {
+  op: string;
+  text: string;
+}
+
+export interface RemoteDiffHunk {
+  oldLine?: number;
+  newLine?: number;
+  lines?: RemoteDiffLine[];
+  yours?: boolean;
+}
+
+export interface RemoteToolDiff {
+  path: string;
+  plus?: number;
+  minus?: number;
+  added?: number;
+  removed?: number;
+  hunks?: RemoteDiffHunk[];
+}
+
 export interface RemoteToolInfo {
   id?: string;
   kind?: string;
@@ -172,7 +193,7 @@ export interface RemoteToolInfo {
   files?: { path: string; line?: number }[];
   question?: RemoteQuestion;
   choices?: RemoteChoice[];
-  diffs?: { path: string; plus?: number; minus?: number; added?: number; removed?: number }[];
+  diffs?: RemoteToolDiff[];
 }
 
 export interface RemoteEntry {

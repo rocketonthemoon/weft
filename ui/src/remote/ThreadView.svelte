@@ -53,6 +53,8 @@
     onRotateIdempotencyKey,
     onback,
     ondiffs,
+    onopenDrawer,
+    onopenProjects,
     onrefresh,
     onlocked,
     onunauthorized,
@@ -77,7 +79,9 @@
     onFilesChange?: (list: string[]) => void;
     onRotateIdempotencyKey?: () => void;
     onback: () => void;
-    ondiffs: () => void;
+    ondiffs: (filePath?: string) => void;
+    onopenDrawer?: () => void;
+    onopenProjects?: () => void;
     onrefresh: () => void;
     onlocked: () => void;
     onunauthorized?: () => void;
@@ -89,6 +93,8 @@
   let streamEl = $state<HTMLElement>();
   let composerEl = $state<HTMLTextAreaElement>();
   let fileInputEl = $state<HTMLInputElement>();
+  let cameraInputEl = $state<HTMLInputElement>();
+  let showPlusMenu = $state(false);
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -183,6 +189,7 @@
         sendError = "";
         openTools = {};
         openThoughts = {};
+        showPlusMenu = false;
         subagentsOpen = false;
         lastCount = 0;
       });
@@ -817,6 +824,43 @@
     openTools = { ...openTools, [id]: !openTools[id] };
   }
 
+  interface InlineDiffLine {
+    kind: "add" | "del" | "ctx";
+    op: string;
+    text: string;
+  }
+
+  function inlineDiffPreview(
+    hunks?: { lines?: { op: string; text: string }[] }[],
+  ): { lines: InlineDiffLine[]; total: number; hidden: number } {
+    const all: InlineDiffLine[] = [];
+    for (const hk of hunks ?? []) {
+      for (const ln of hk.lines ?? []) {
+        const kind = ln.op === "+" ? "add" : ln.op === "-" ? "del" : "ctx";
+        const op = kind === "add" ? "+" : kind === "del" ? "−" : " ";
+        all.push({ kind, op, text: ln.text || " " });
+      }
+    }
+    const maxPreview = 10;
+    const lines = all.slice(0, maxPreview);
+    return { lines, total: all.length, hidden: Math.max(0, all.length - lines.length) };
+  }
+
+  function togglePlusMenu() {
+    showPlusMenu = !showPlusMenu;
+  }
+
+  function closePlusMenu() {
+    showPlusMenu = false;
+  }
+
+  function handleWindowKey(e: KeyboardEvent) {
+    if (showPlusMenu && e.key === "Escape") {
+      e.preventDefault();
+      showPlusMenu = false;
+    }
+  }
+
   function toggleThought(id: number) {
     openThoughts = { ...openThoughts, [id]: !openThoughts[id] };
   }
@@ -862,11 +906,19 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKey} />
+
 <div class="thread-view">
   <header class="top-bar">
-    <button class="icon-btn" type="button" aria-label="Back to threads" onclick={onback}>
-      <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
-    </button>
+    {#if onopenDrawer}
+      <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
+        <i aria-hidden="true" class="codicon codicon-layout-sidebar-left-off"></i>
+      </button>
+    {:else}
+      <button class="icon-btn" type="button" aria-label="Back to threads" onclick={onback}>
+        <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+      </button>
+    {/if}
     <div class="head-mid">
       <h1 title={thread.title || "Untitled thread"}>{thread.title || "Untitled thread"}</h1>
       <div class="status-line">
@@ -888,14 +940,13 @@
       </button>
     {/if}
     <button
-      class="btn diffs-btn"
+      class="icon-btn"
       type="button"
-      onclick={ondiffs}
+      onclick={() => ondiffs()}
       aria-label="Open diffs and screenshot"
-      title="Diffs"
+      title="Diffs & screenshot"
     >
       <i aria-hidden="true" class="codicon codicon-diff"></i>
-      <span class="btn-lbl">Diffs</span>
     </button>
   </header>
 
@@ -1015,6 +1066,44 @@
           </button>
           {#if t.command && !isOpen}
             <div class="tool-cmd mono" title={t.command}>{t.command}</div>
+          {/if}
+          {#if t.diffs?.length}
+            <div class="inline-diffs">
+              {#each t.diffs as d (d.path)}
+                {@const plus = d.plus ?? d.added ?? 0}
+                {@const minus = d.minus ?? d.removed ?? 0}
+                {@const preview = inlineDiffPreview(d.hunks)}
+                <button
+                  class="idiff-card"
+                  type="button"
+                  title="Open diff for {d.path}"
+                  onclick={() => ondiffs(d.path)}
+                >
+                  <div class="idiff-head">
+                    <i aria-hidden="true" class="codicon codicon-diff"></i>
+                    <span class="idiff-path mono"><bdi>{d.path}</bdi></span>
+                    <span class="idiff-counts mono">
+                      {#if plus > 0}<span class="idiff-add">+{plus}</span>{/if}
+                      {#if minus > 0}<span class="idiff-del">−{minus}</span>{/if}
+                    </span>
+                    <i aria-hidden="true" class="codicon codicon-chevron-right idiff-chev"></i>
+                  </div>
+                  {#if preview.lines.length > 0}
+                    <div class="idiff-lines mono" aria-hidden="true">
+                      {#each preview.lines as ln, li (li)}
+                        <div class="idiff-line {ln.kind}">
+                          <span class="idiff-op">{ln.op}</span>
+                          <span class="idiff-txt">{ln.text}</span>
+                        </div>
+                      {/each}
+                      {#if preview.hidden > 0}
+                        <div class="idiff-more">+{preview.hidden} more lines — tap to open diff</div>
+                      {/if}
+                    </div>
+                  {/if}
+                </button>
+              {/each}
+            </div>
           {/if}
           {#if isOpen}
             <div class="tool-details">
@@ -1383,6 +1472,15 @@
 
     <form class="composer" onsubmit={handleSend}>
       <input
+        bind:this={cameraInputEl}
+        class="sr"
+        type="file"
+        tabindex="-1"
+        accept="image/png,image/jpeg,image/webp"
+        capture="environment"
+        onchange={handleFilesPicked}
+      />
+      <input
         bind:this={fileInputEl}
         class="sr"
         type="file"
@@ -1391,16 +1489,119 @@
         multiple
         onchange={handleFilesPicked}
       />
-      <button
-        class="icon-btn attach-btn"
-        type="button"
-        aria-label="Add a file, project file, or photo"
-        title="Add a file, project file, or photo"
-        disabled={sending || attachBusy || uploadBusy}
-        onclick={openFilePicker}
-      >
-        <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : 'add'}"></i>
-      </button>
+      <input
+        bind:this={uploadInputEl}
+        class="sr"
+        type="file"
+        tabindex="-1"
+        multiple
+        onchange={handleExternalFilesPicked}
+      />
+      <div class="plus-wrap">
+        {#if showPlusMenu}
+          <button
+            class="plus-backdrop"
+            type="button"
+            tabindex="-1"
+            aria-label="Close add menu"
+            onclick={closePlusMenu}
+          ></button>
+          <div class="plus-menu" role="menu" aria-label="Add to message">
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              disabled={attachBusy || attachments.length >= MAX_IMAGES}
+              onclick={() => {
+                closePlusMenu();
+                cameraInputEl?.click();
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-device-camera"></i>
+              <span>Camera</span>
+            </button>
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              disabled={attachBusy || attachments.length >= MAX_IMAGES}
+              onclick={() => {
+                closePlusMenu();
+                fileInputEl?.click();
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-file-media"></i>
+              <span>Photos</span>
+            </button>
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              disabled={uploadBusy || files.length >= MAX_FILES}
+              onclick={() => {
+                closePlusMenu();
+                uploadInputEl?.click();
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-cloud-upload"></i>
+              <span>Files</span>
+            </button>
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                closePlusMenu();
+                openFilePicker();
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-file-code"></i>
+              <span>Project file</span>
+              <span class="plus-hint mono">@</span>
+            </button>
+            <div class="plus-sep" role="separator"></div>
+            {#if onopenProjects}
+              <button
+                class="plus-item"
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  closePlusMenu();
+                  onopenProjects();
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-folder"></i>
+                <span>Project</span>
+              </button>
+            {/if}
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                closePlusMenu();
+                ondiffs();
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-diff"></i>
+              <span>Diffs &amp; screenshot</span>
+            </button>
+          </div>
+        {/if}
+        <button
+          class="icon-btn attach-btn"
+          class:open={showPlusMenu}
+          type="button"
+          aria-label="Add to message"
+          aria-haspopup="menu"
+          aria-expanded={showPlusMenu}
+          title="Add"
+          disabled={sending || attachBusy || uploadBusy}
+          onclick={togglePlusMenu}
+        >
+          <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : showPlusMenu ? 'close' : 'add'}"></i>
+        </button>
+      </div>
       <textarea
         bind:this={composerEl}
         class="composer-input"
@@ -1430,39 +1631,8 @@
 </div>
 
 {#if showFilePicker}
-  <MobileSheet label="Add to message" onclose={closeFilePicker}>
+  <MobileSheet label="Project files" onclose={closeFilePicker}>
     <div class="file-picker">
-      <input
-        bind:this={uploadInputEl}
-        class="sr"
-        type="file"
-        tabindex="-1"
-        multiple
-        onchange={handleExternalFilesPicked}
-      />
-      <div class="attach-sheet-acts">
-        <button
-          class="btn upload-btn"
-          type="button"
-          disabled={attachBusy || attachments.length >= MAX_IMAGES}
-          onclick={() => {
-            closeFilePicker();
-            fileInputEl?.click();
-          }}
-        >
-          <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-          <span>Photo or camera</span>
-        </button>
-        <button
-          class="btn upload-btn"
-          type="button"
-          disabled={uploadBusy || files.length >= MAX_FILES}
-          onclick={() => uploadInputEl?.click()}
-        >
-          <i aria-hidden="true" class="codicon codicon-{uploadBusy ? 'loading codicon-modifier-spin' : 'cloud-upload'}"></i>
-          <span>{uploadBusy ? "Uploading…" : "File from device"}</span>
-        </button>
-      </div>
       <input
         class="file-search"
         data-first
@@ -1560,20 +1730,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-
-  .attach-sheet-acts {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-
-  .upload-btn {
-    min-height: 44px;
-    justify-content: center;
-    width: 100%;
-    padding: 0 8px;
-    font-size: 13px;
   }
 
   .file-search {
@@ -1748,8 +1904,7 @@
     color: var(--ink-3);
   }
 
-  .stop-btn,
-  .diffs-btn {
+  .stop-btn {
     min-height: 44px;
     padding: 0 10px;
     font-size: 13px;
@@ -1758,8 +1913,7 @@
   }
 
   @media (max-width: 380px) {
-    .stop-btn,
-    .diffs-btn {
+    .stop-btn {
       min-width: 44px;
       padding: 0;
     }
@@ -2606,6 +2760,210 @@
     border: 1px solid var(--line-2);
     background: var(--bg);
     color: var(--ink-hi);
+  }
+
+  .attach-btn.open {
+    border-color: var(--ink-hi);
+    background: var(--over);
+  }
+
+  .plus-wrap {
+    position: relative;
+    flex: none;
+  }
+
+  .plus-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: transparent;
+    cursor: default;
+  }
+
+  .plus-menu {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 8px);
+    z-index: 31;
+    min-width: 224px;
+    padding: 4px 0;
+    background: var(--over);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .plus-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    text-align: left;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ink-hi);
+  }
+
+  .plus-item:hover:enabled,
+  .plus-item:active:enabled {
+    background: var(--hover-2);
+  }
+
+  .plus-item:disabled {
+    color: var(--off);
+  }
+
+  .plus-item i {
+    flex: none;
+    font-size: 16px;
+    color: var(--ink-2);
+  }
+
+  .plus-hint {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .plus-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--line-2);
+  }
+
+  .inline-diffs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 2px 0 6px 22px;
+  }
+
+  .idiff-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 0;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--panel);
+    text-align: left;
+    white-space: normal;
+    overflow: hidden;
+  }
+
+  .idiff-card:hover,
+  .idiff-card:active {
+    border-color: var(--ink-hi);
+  }
+
+  .idiff-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 10px;
+    background: var(--raised);
+  }
+
+  .idiff-head > i:first-child {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
+  }
+
+  .idiff-path {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .idiff-counts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .idiff-add {
+    color: var(--lichen);
+  }
+
+  .idiff-del {
+    color: var(--madder);
+  }
+
+  .idiff-chev {
+    flex: none;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  .idiff-lines {
+    border-top: 1px solid var(--line);
+    padding: 3px 0;
+    font-size: 11px;
+    line-height: 17px;
+    overflow: hidden;
+  }
+
+  .idiff-line {
+    display: flex;
+    white-space: pre;
+    overflow: hidden;
+    color: var(--ink-2);
+  }
+
+  .idiff-line.add {
+    background: color-mix(in srgb, var(--added) 55%, var(--bg));
+    color: var(--ink-hi);
+  }
+
+  .idiff-line.del {
+    background: color-mix(in srgb, var(--taken) 55%, var(--bg));
+    color: var(--ink-hi);
+  }
+
+  .idiff-op {
+    flex: none;
+    width: 22px;
+    text-align: center;
+    font-weight: 700;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .idiff-line.add .idiff-op {
+    color: var(--lichen);
+  }
+
+  .idiff-line.del .idiff-op {
+    color: var(--madder);
+  }
+
+  .idiff-txt {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-right: 8px;
+  }
+
+  .idiff-more {
+    padding: 3px 10px 2px;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    font-size: 11px;
+    color: var(--ink-3);
   }
 
   .composer-input {

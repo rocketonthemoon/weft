@@ -319,6 +319,49 @@ func toAgentImages(in []remote.ImageAttachment) []agent.Image {
 	return out
 }
 
+// redactToolDiffs returns a sanitized, line-capped copy of inline tool diffs for the chat stream.
+func redactToolDiffs(diffs []agent.Diff, redact bool) []agent.Diff {
+	const maxInlineLines = 24
+	out := make([]agent.Diff, 0, len(diffs))
+	for _, d := range diffs {
+		cp := agent.Diff{Path: d.Path, Plus: d.Plus, Minus: d.Minus}
+		if redact && remote.IsRiskyPath(d.Path) {
+			cp.Hunks = []agent.Hunk{{
+				OldLine: 1,
+				NewLine: 1,
+				Lines:   []agent.Line{{Op: " ", Text: "[redacted: sensitive file path]"}},
+			}}
+			out = append(out, cp)
+			continue
+		}
+		used := 0
+		for _, hk := range d.Hunks {
+			if used >= maxInlineLines {
+				break
+			}
+			lines := make([]agent.Line, 0, len(hk.Lines))
+			for _, ln := range hk.Lines {
+				if used >= maxInlineLines {
+					break
+				}
+				txt, _ := remote.RedactText(ln.Text, redact)
+				lines = append(lines, agent.Line{Op: ln.Op, Text: txt})
+				used++
+			}
+			if len(lines) > 0 {
+				cp.Hunks = append(cp.Hunks, agent.Hunk{
+					OldLine: hk.OldLine,
+					NewLine: hk.NewLine,
+					Lines:   lines,
+					Yours:   hk.Yours,
+				})
+			}
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
 func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (remote.GateView, bool) {
 	if e.Tool == nil || len(e.Tool.Choices) == 0 {
 		return remote.GateView{}, false
@@ -547,6 +590,9 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			}
 			cp.Choices = safeChoices
 			cp.Always = ""
+			if len(cp.Diffs) > 0 {
+				cp.Diffs = redactToolDiffs(cp.Diffs, redact)
+			}
 			if b, merr := json.Marshal(cp); merr == nil {
 				ev.Tool = b
 			}

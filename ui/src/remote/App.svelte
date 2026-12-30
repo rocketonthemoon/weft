@@ -84,6 +84,9 @@
   let threadDrafts = $state<Record<string, ThreadDraftState>>({});
 
   let showProjects = $state(false);
+  let showDrawer = $state(false);
+  let drawerSearch = $state("");
+  let diffTargetFile = $state("");
   let pendingSwitch = $state<RemoteProject | null>(null);
   let showFolderBrowse = $state(false);
   let folderState = $state<RemoteFolderList | null>(null);
@@ -120,6 +123,32 @@
   const firstPendingGate = $derived(remoteState.pendingGates[0] ?? null);
   const canPrompt = $derived(me?.scope === "prompt");
   const canSwitchProject = $derived(me?.scope === "approve" || me?.scope === "prompt");
+  const drawerThreads = $derived.by(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    if (!q) return remoteState.threads;
+    return remoteState.threads.filter(
+      (t) =>
+        (t.title || "").toLowerCase().includes(q) ||
+        (t.focus || "").toLowerCase().includes(q) ||
+        (t.agent || "").toLowerCase().includes(q),
+    );
+  });
+
+  function openNewThreadSheet() {
+    showDrawer = false;
+    newThreadError = "";
+    if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
+      newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+    }
+    showNewThread = true;
+  }
+
+  function handleGlobalKey(e: KeyboardEvent) {
+    if (showDrawer && e.key === "Escape") {
+      e.preventDefault();
+      showDrawer = false;
+    }
+  }
 
   function ensureDraftKey(tid: string): string {
     const existing = threadDrafts[tid];
@@ -231,6 +260,9 @@
     threadError = "";
     homeError = "";
     showProjects = false;
+    showDrawer = false;
+    drawerSearch = "";
+    diffTargetFile = "";
     pendingSwitch = null;
     showLockConfirm = false;
     showLogoutConfirm = false;
@@ -633,6 +665,8 @@
   }
 
   async function openThread(id: string) {
+    showDrawer = false;
+    diffTargetFile = "";
     ensureDraftKey(id);
     activeThreadId = id;
     threadEntries = [];
@@ -695,13 +729,17 @@
       remoteState = {
         project: next.project ?? proj,
         projects: next.projects ?? remoteState.projects,
+        agents: next.agents ?? remoteState.agents,
         threads: next.threads ?? [],
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
       };
       pendingSwitch = null;
       showProjects = false;
+      showDrawer = false;
       activeThreadId = "";
+      diffTargetFile = "";
+      screen = "home";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
@@ -757,8 +795,10 @@
       newFolderName = "";
       showFolderBrowse = false;
       showProjects = false;
+      showDrawer = false;
       pendingSwitch = null;
       activeThreadId = "";
+      diffTargetFile = "";
       screen = "home";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -812,6 +852,8 @@
     remoteState.pendingGates.filter((g) => g.threadId === tid).length;
 </script>
 
+<svelte:window onkeydown={handleGlobalKey} />
+
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -834,9 +876,13 @@
   <DiffView
     threadId={activeThreadId}
     threadTitle={activeThread?.title ?? ""}
+    initialFile={diffTargetFile}
     allowScreenshots={!!me?.allowScreenshots}
     {conn}
-    onback={() => (screen = "thread")}
+    onback={() => {
+      diffTargetFile = "";
+      screen = "thread";
+    }}
     onlocked={() => wipeSessionState("locked")}
     onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
     onreconnect={() => socket?.reconnectNow()}
@@ -864,7 +910,18 @@
       screen = "home";
       void refreshState();
     }}
-    ondiffs={() => (screen = "diffs")}
+    ondiffs={(filePath) => {
+      diffTargetFile = filePath ?? "";
+      screen = "diffs";
+    }}
+    onopenDrawer={() => {
+      drawerSearch = "";
+      showDrawer = true;
+    }}
+    onopenProjects={() => {
+      pendingSwitch = null;
+      showProjects = true;
+    }}
     onrefresh={() => {
       void loadThread(activeThreadId, true);
       void refreshState();
@@ -878,6 +935,18 @@
 {:else}
   <div class="home-shell">
     <header class="home-bar">
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Open menu"
+        title="Menu"
+        onclick={() => {
+          drawerSearch = "";
+          showDrawer = true;
+        }}
+      >
+        <i aria-hidden="true" class="codicon codicon-layout-sidebar-left-off"></i>
+      </button>
       <button
         class="proj-btn"
         type="button"
@@ -950,13 +1019,7 @@
           <button
             class="btn btn-primary new-btn"
             type="button"
-            onclick={() => {
-              newThreadError = "";
-              if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
-                newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
-              }
-              showNewThread = true;
-            }}
+            onclick={openNewThreadSheet}
           >
             <i aria-hidden="true" class="codicon codicon-add"></i>
             <span>New thread</span>
@@ -1021,8 +1084,152 @@
       </button>
     </footer>
   </div>
+{/if}
 
-  {#if showProjects}
+{#if showDrawer && (screen === "home" || screen === "thread" || screen === "diffs")}
+  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation">
+    <button
+      class="drawer-backdrop"
+      type="button"
+      tabindex="-1"
+      aria-label="Close menu"
+      onclick={() => (showDrawer = false)}
+    ></button>
+    <aside class="drawer">
+      <div class="drawer-head">
+        <span class="drawer-brand">weft</span>
+        <span class="conn-chip {conn}" title="Connection: {connLabel}">
+          <span class="dot" aria-hidden="true"></span>
+          <span>{connLabel}</span>
+        </span>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="Close menu"
+          onclick={() => (showDrawer = false)}
+        >
+          <i aria-hidden="true" class="codicon codicon-close"></i>
+        </button>
+      </div>
+
+      <div class="drawer-scroll">
+        <section class="drawer-sec" aria-label="Projects">
+          <div class="drawer-label">Projects</div>
+          <ul class="drawer-list">
+            {#each remoteState.projects.slice(0, 4) as proj (proj.folder)}
+              {@const current = remoteState.project?.folder === proj.folder}
+              <li>
+                <button
+                  class="drawer-item"
+                  class:current
+                  type="button"
+                  disabled={!canSwitchProject && !current}
+                  onclick={() => {
+                    showDrawer = false;
+                    requestProjectSwitch(proj);
+                  }}
+                >
+                  <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
+                  <span class="drawer-item-name">{proj.name}</span>
+                  {#if proj.asking}
+                    <StatusDot status="asking" label="Asking" />
+                  {:else if current}
+                    <i aria-hidden="true" class="codicon codicon-check drawer-mark"></i>
+                  {/if}
+                </button>
+              </li>
+            {/each}
+            {#if canSwitchProject}
+              <li>
+                <button
+                  class="drawer-item muted"
+                  type="button"
+                  onclick={() => {
+                    showDrawer = false;
+                    pendingSwitch = null;
+                    showProjects = true;
+                  }}
+                >
+                  <i aria-hidden="true" class="codicon codicon-new-folder"></i>
+                  <span class="drawer-item-name">{canPrompt ? "Open or create project…" : "All projects…"}</span>
+                </button>
+              </li>
+            {/if}
+          </ul>
+        </section>
+
+        <section class="drawer-sec" aria-label="Recent threads">
+          <div class="drawer-label">Recents</div>
+          {#if !drawerThreads.length}
+            <p class="drawer-empty">{drawerSearch.trim() ? "No matching threads." : "No threads yet."}</p>
+          {:else}
+            <ul class="drawer-list">
+              {#each drawerThreads as t (t.id)}
+                {@const isActive = screen === "thread" && t.id === activeThreadId}
+                {@const pending =
+                  pendingCountFor(t.id) > 0 ||
+                  (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) ||
+                  t.status === "asking"}
+                <li>
+                  <button
+                    class="drawer-item"
+                    class:current={isActive}
+                    type="button"
+                    onclick={() => void openThread(t.id)}
+                  >
+                    <span class="drawer-item-name">{t.title || "Untitled thread"}</span>
+                    {#if pending}
+                      <i aria-hidden="true" class="codicon codicon-warning drawer-ask"></i>
+                    {:else if t.status === "working" || t.status === "starting" || t.status === "checking"}
+                      <StatusDot status={t.status} label="Working" />
+                    {:else}
+                      <span class="age mono">{formatAge(t.updated)}</span>
+                    {/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      </div>
+
+      <div class="drawer-foot">
+        <button
+          class="icon-btn lock-btn"
+          type="button"
+          aria-label="Lock remote access"
+          title="Lock"
+          onclick={() => {
+            showDrawer = false;
+            showLockConfirm = true;
+          }}
+        >
+          <i aria-hidden="true" class="codicon codicon-lock"></i>
+        </button>
+        <input
+          class="drawer-search"
+          type="search"
+          placeholder="Search threads…"
+          aria-label="Search threads"
+          bind:value={drawerSearch}
+        />
+        {#if canPrompt}
+          <button
+            class="btn btn-primary drawer-new"
+            type="button"
+            aria-label="New thread"
+            title="New thread"
+            onclick={openNewThreadSheet}
+          >
+            <i aria-hidden="true" class="codicon codicon-edit"></i>
+          </button>
+        {/if}
+      </div>
+    </aside>
+  </div>
+{/if}
+
+{#if showProjects && (screen === "home" || screen === "thread" || screen === "diffs")}
     <MobileSheet
       label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
@@ -1253,7 +1460,6 @@
       </form>
     </MobileSheet>
   {/if}
-{/if}
 
 <style>
   .boot-screen {
@@ -1821,5 +2027,169 @@
     border-color: var(--focus);
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+
+  .drawer-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+  }
+
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 55%);
+    cursor: default;
+  }
+
+  .drawer {
+    position: relative;
+    z-index: 1;
+    width: min(304px, 84vw);
+    height: 100dvh;
+    background: var(--panel);
+    border-right: 1px solid var(--line-2);
+    display: flex;
+    flex-direction: column;
+    padding-top: var(--safe-t);
+    padding-left: var(--safe-l);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 4px 4px 4px 16px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+
+  .drawer-brand {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink-hi);
+    margin-right: auto;
+  }
+
+  .drawer-scroll {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 0 12px;
+  }
+
+  .drawer-sec {
+    padding-bottom: 12px;
+  }
+
+  .drawer-label {
+    padding: 8px 16px 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .drawer-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .drawer-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 16px;
+    text-align: left;
+    color: var(--ink);
+    font-size: 14px;
+  }
+
+  .drawer-item:hover:enabled,
+  .drawer-item:active:enabled {
+    background: var(--hover);
+  }
+
+  .drawer-item.current {
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .drawer-item.muted {
+    color: var(--ink-3);
+  }
+
+  .drawer-item > i:first-child {
+    flex: none;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .drawer-item-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .drawer-mark {
+    flex: none;
+    font-size: 14px;
+    color: var(--lichen);
+  }
+
+  .drawer-ask {
+    flex: none;
+    font-size: 14px;
+    color: var(--weld);
+  }
+
+  .drawer-empty {
+    margin: 0;
+    padding: 10px 16px;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  .drawer-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px max(10px, var(--safe-b)) 6px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    flex: none;
+  }
+
+  .drawer-search {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--edge-2);
+    border-radius: 2px;
+    background: var(--field);
+    color: var(--ink-hi);
+    font-size: 16px;
+  }
+
+  .drawer-search:focus-visible {
+    border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .drawer-new {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    flex: none;
   }
 </style>
