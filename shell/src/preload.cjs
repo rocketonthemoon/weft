@@ -912,6 +912,7 @@ function reader() {
   };
   let before = null;
   let swapStyleTs = 0;
+  const pendingSwap = new WeakMap();
 
   return {
     // A part of the page at a time. most: how many letters. mode: "full" | "compact" | "interactive".
@@ -1534,19 +1535,35 @@ function reader() {
           if (link.disabled || link.dataset.weftSwap === "1") continue;
           const u = URL.parse(link.href);
           if (!u || u.origin !== origin || !matchTarget(u)) continue;
+          const prev = pendingSwap.get(link);
+          if (prev) prev.cancel();
           u.searchParams.set("weft", String(ts));
           const clone = link.cloneNode(false);
           clone.href = u.toString();
           clone.dataset.weftSwap = "1";
           let done = false;
+          const cleanup = () => {
+            if (pendingSwap.get(link) === entry) pendingSwap.delete(link);
+            clearTimeout(timer);
+            clone.removeEventListener("load", finish);
+            clone.removeEventListener("error", finish);
+          };
           const finish = () => {
             if (done) return;
             done = true;
-            clearTimeout(timer);
+            cleanup();
             link.remove();
             delete clone.dataset.weftSwap;
           };
+          const cancel = () => {
+            if (done) return;
+            done = true;
+            cleanup();
+            clone.remove();
+          };
           const timer = setTimeout(finish, 3000);
+          const entry = { cancel };
+          pendingSwap.set(link, entry);
           clone.addEventListener("load", finish, { once: true });
           clone.addEventListener("error", finish, { once: true });
           link.after(clone);

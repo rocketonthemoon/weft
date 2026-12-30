@@ -2920,7 +2920,9 @@
   const both = (a: model.Artboard) => `${a.title ? `${a.path}\n${a.title}` : a.path}\nLeft/Right arrows for page actions`;
   const elsewhere = (a: model.Artboard) => {
     const f = canvas.frames.find((x) => x.artboard === a.id);
-    if (!f || f.path === a.path) return "";
+    if (!f) return "";
+    const cur = model.pageKey(f.address, canvas.routes, a.path.includes("?") ? "exact" : "path");
+    if (cur === a.path) return "";
     const u = URL.parse(f.address);
     return u ? u.pathname + u.search : f.path;
   };

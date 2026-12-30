@@ -741,8 +741,6 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});
-  if (what === "assert") return askPage(frame, "assertStep", [m ?? {}]);
-  if (what === "picture") return handleCapturePage(m, frame.url);
   if (what !== "run") return null;
   // The code runs among the page's own scripts, like in a browser's console.
   const serializeResult = (value) => {

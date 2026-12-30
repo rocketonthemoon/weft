@@ -59,7 +59,7 @@
   let openThought = $state<Record<number, boolean>>({});
   const thoughtOpen = (id: number) => openThought[id] ?? agents.details;
   let edits = $state(false);
-  let teamOpen = $state(false);
+  let teamChoice = $state<boolean | null>(null);
   let allowEditsTurn = $state<number | null>(null);
   const autoAnswered = new Set<number>();
   let again = $state<{ id: number; text: string } | null>(null);
@@ -79,7 +79,7 @@
   const sought = $derived(agents.details && (wrong || !!words.trim()));
   $effect(() => { if (!agents.details) { words = ""; wrong = false; } });
   $effect(() => { void agents.details; void words; void wrong; since = null; });
-  $effect(() => { void agents.open; openThought = {}; edits = false; teamOpen = false; allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
+  $effect(() => { void agents.open; openThought = {}; edits = false; teamChoice = null; allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
   const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
@@ -227,6 +227,8 @@
     if (!agents.agent) { none(); return; }
     sendingQuick = true;
     atEnd = true;
+    top = 0;
+    queueScroll(true, true);
     try {
       await agents.send({ text: option, images: [], about: null, marks: [], files: [] });
     } catch (err) {
@@ -244,6 +246,8 @@
   const team = $derived(t ? agents.threads.filter((x) => x.parent === t.id).sort((a, b) => teamRank(a.status) - teamRank(b.status) || b.updated - a.updated) : []);
   const teamAsks = $derived(team.filter((x) => x.status === "asking" || x.status === "signin").length);
   const teamWorking = $derived(team.filter((x) => x.status === "working" || x.status === "starting" || x.status === "checking").length);
+  const teamExpanded = $derived(teamChoice ?? agents.busy);
+  const teamShown = $derived(teamExpanded ? team : team.filter((x) => x.status === "asking" || x.status === "signin"));
   const currentTurnId = $derived(agents.entries.findLast((e) => e.type === "user")?.id ?? 0);
   const threadLoom = (s: Thread["status"]) => (s === "asking" || s === "signin" ? "asks" : s === "working" || s === "starting" || s === "checking" ? "working" : s === "broken" ? "failed" : "done");
   function safeEditAllowChoice(e: Entry) {
@@ -403,6 +407,7 @@
     if (edited) again = null;
     atEnd = true;
     top = 0;
+    queueScroll(true, true);
     const from = agents.open;
     try {
       await agents.send({ text, images: e.images ?? [], about: e.about ?? null, marks: e.marks ?? [], files: e.files ?? [] });
@@ -451,7 +456,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (teamOpen) teamOpen = false; }} />
+<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (teamExpanded) teamChoice = false; }} />
 
 {#snippet entry(e: Entry)}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
@@ -677,22 +682,23 @@
     {/if}
     {#if team.length}
       <section class="team" aria-label="Team">
-        <button class="team-sum" aria-expanded={teamOpen} onclick={() => (teamOpen = !teamOpen)}>
-          <i aria-hidden="true" class="codicon codicon-chevron-{teamOpen ? 'down' : 'right'}"></i>
+        <button class="team-sum" aria-expanded={teamExpanded} onclick={() => (teamChoice = !teamExpanded)}>
+          <i aria-hidden="true" class="codicon codicon-chevron-{teamExpanded ? 'down' : 'right'}"></i>
           {#if teamAsks}<State is="asks" />{:else if teamWorking}<State is="working" />{/if}
           <strong>Team</strong>
           <small>{team.length}{#if teamAsks} · <span class="calls">{teamAsks} asking</span>{:else if teamWorking} · {teamWorking} working{/if}</small>
         </button>
-        {#if teamOpen}
+        {#if teamShown.length}
           <ul class="team-list">
-            {#each team as x (x.id)}
+            {#each teamShown as x (x.id)}
               {@const snippet = (x.lastMessage ?? x.focus ?? "").trim()}
+              {@const label = x.title ? `${agentName(x.agent)}: ${x.title}` : agentName(x.agent)}
               <li class="team-row">
-                <button class="team-pick" title="Open {x.title || agentName(x.agent)}" onclick={() => agents.read(x.id).catch(onerror)}>
+                <button class="team-pick" title="Open {label}" onclick={() => agents.read(x.id).catch(onerror)}>
                   <State is={threadLoom(x.status)} />
                   <span class="team-meta">
                     <span class="team-title">
-                      <b>{x.title || agentName(x.agent)}</b>
+                      <b>{label}</b>
                       {#if x.scope?.trim()}<small class="team-scope" title={x.scope.trim()}>{x.scope.trim()}</small>{/if}
                     </span>
                     {#if snippet}<small class="team-snip" title={snippet}>{snippet}</small>{/if}
@@ -752,7 +758,7 @@
     </div>
     </div>
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; words = ""; wrong = false; }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 

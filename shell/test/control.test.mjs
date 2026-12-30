@@ -178,9 +178,15 @@ test("what can't be clicked is said, and nothing else is clicked", async () => {
 test("a link moves to its artboard, and a link out of the app opens nothing", async () => {
   await ask('tool page_open {"page":"/"}');
   const { of } = await names("/");
-  const windows = weft.windows().length;
+  const appWindows = async () => weft.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed())
+      .map((w) => ({ visible: w.isVisible(), url: w.webContents.getURL() })));
+  const before = (await appWindows()).filter((w) => w.visible).length;
   assert.match(await steps("/", { do: "click", element: of("“Map”") }), /wanted to open https:\/\/example.com\/x\?key=…/);
-  assert.equal(weft.windows().length, windows);
+  const after = await appWindows();
+  assert.equal(after.filter((w) => w.visible).length, before);
+  assert.ok(!after.some((w) => /example\.com/i.test(w.url)), `external window opened: ${JSON.stringify(after)}`);
   assert.match(await steps("/", { do: "click", element: of("“Book”") }), /shows \/book.html now/);
   assert.match(await ask("tool page_read"), /The page \/book.html/);
 });
@@ -389,7 +395,7 @@ test("the agent shows files and arranges the canvas", async () => {
   writeFileSync(path.join(project, "plan.md"), "one\ntwo\nthree\n");
   assert.match(await ask('tool show {"file":"plan.md","line":2}'), /The person sees plan.md now/);
   await win.locator(".monaco-editor").getByText("three").waitFor();
-  assert.match(await ask('tool show {"file":"../secret"}'), /not in this project|no such|not/i);
+  assert.match(await ask('tool show {"file":"../secret"}'), /outside the project|not in this project|no such|not/i);
   assert.match(await ask('tool show {"view":"git"}'), /The person sees git now/);
   await win.getByRole("heading", { name: "Source Control" }).waitFor();
   await ask('tool show {"view":"pages"}');

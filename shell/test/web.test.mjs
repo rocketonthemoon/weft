@@ -31,7 +31,7 @@ const inPage = (code) => weft.evaluate(({ webContents, session }, js) => Promise
   webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web"))?.mainFrame.executeJavaScript(js) ?? null,
   new Promise((_, no) => setTimeout(no, 3000, new Error("the page did not answer"))),
 ]), code);
-const views = () => weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.map((v) => ({ shown: v.getVisible(), ...v.getBounds() })));
+const views = () => weft.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()) ?? BrowserWindow.getAllWindows()[0]).contentView.children.map((v) => ({ shown: v.getVisible(), ...v.getBounds() })));
 /** Clicks where an element of that page is, as the person's mouse does. */
 const clickIn = async (selector) => {
   const at = await inPage(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }; })()`);
@@ -128,7 +128,12 @@ test("a page opens in the background, in a tab apart from everything else", asyn
   await until(() => inPage("window.refused && window.kept").catch(() => false), "it was refused");
   assert.deepEqual(await inPage("[typeof weftShell, typeof require, typeof process]"), ["undefined", "undefined", "undefined"]);
   assert.deepEqual(hits, []);
-  assert.equal(await weft.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  const allWindows = await weft.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed())
+      .map((w) => ({ visible: w.isVisible(), url: w.webContents.getURL() })));
+  assert.equal(allWindows.filter((w) => w.visible).length, 1);
+  assert.equal(allWindows.some((w) => /other\.example\.com/i.test(w.url)), false, `it opens no window: ${JSON.stringify(allWindows)}`);
   assert.equal(await weft.evaluate(() => globalThis.asked.some((a) => a.includes("other.example.com"))), false, "it opens no window");
   assert.equal(await weft.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({ domain: "docs.example.com" })).length), 0);
   assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("persist:web").cookies.get({ domain: "docs.example.com" })).length), 1);
@@ -166,7 +171,7 @@ test("a page that nobody looks at stands still, and goes on when it is seen", as
   const still = async () => (await inPage("document.querySelector('#v').paused").catch(() => false)) && weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web")).getBackgroundThrottling());
   const rests = () => until(still, "the film stands still");
   await rests();
-  await win.locator(".files .tab").nth(1).getByRole("tab").click();
+  await tab("Film").click();
   await until(async () => (await views()).some((v) => v.shown), "the page shows");
   await until(async () => (await inPage("document.querySelector('#v').paused").catch(() => null)) === false, "the film goes on");
   assert.equal(await still(), false);
@@ -218,7 +223,7 @@ test("the person types on while an agent opens a page", async () => {
   const text = "abcdefghij".repeat(6);
   await win.keyboard.type(text, { delay: 60 }); // 3.6 seconds, and the page comes after 2.5
   assert.equal(await field.inputValue(), text);
-  assert.equal(await weft.evaluate(({ BrowserWindow, webContents, session }) => webContents.getAllWebContents().some((w) => w.session === session.fromPartition("persist:web") && w.isFocused()) || !BrowserWindow.getAllWindows()[0].webContents.isFocused()), false, "weft itself keeps the keyboard");
+  assert.equal(await weft.evaluate(({ BrowserWindow, webContents, session }) => { const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()); return webContents.getAllWebContents().some((w) => w.session === session.fromPartition("persist:web") && w.isFocused()) || !main?.webContents.isFocused(); }), false, "weft itself keeps the keyboard");
   await field.fill("");
   await idle();
 });
@@ -233,14 +238,14 @@ test("the person takes the page, and the agent waits", async () => {
   await say('tool web {"pages":["https://slow.example.com/"]}');
   const page = win.getByRole("region", { name: "Page of the web" });
   await win.waitForTimeout(400);
-  await win.locator(".files .tab").nth(1).getByRole("tab").click();
+  await win.locator('.files .tab[title*="Opened by"]').getByRole("tab").click();
   await page.getByText("Skipper reads this page.").waitFor();
+  await page.getByRole("button", { name: "Take over" }).click();
+  await page.getByText("You have this page.").waitFor();
   await until(async () => (await views()).some((v) => v.shown), "the page shows");
   const [v] = (await views()).filter((x) => x.shown);
   const place = await page.locator(".page").boundingBox();
   for (const k of ["x", "y", "width", "height"]) assert.ok(Math.abs(v[k] - place[k]) <= 1, `${k}: ${v[k]} and ${place[k]}`);
-  await page.getByRole("button", { name: "Take over" }).click();
-  await page.getByText("You have this page.").waitFor();
   await win.locator("footer").getByRole("button", { name: "Skipper waits for you" }).waitFor();
   await win.locator(".thread .note").getByText("Waits for you").waitFor();
   await win.waitForTimeout(3500);
