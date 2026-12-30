@@ -288,12 +288,16 @@ export interface RemoteWsEvent {
 export class ApiError extends Error {
   status: number;
   code: string;
+  size?: number;
+  downloadUrl?: string;
 
-  constructor(status: number, message: string, code = "") {
+  constructor(status: number, message: string, code = "", size?: number, downloadUrl?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.size = size;
+    this.downloadUrl = downloadUrl;
   }
 }
 
@@ -321,9 +325,15 @@ async function parseError(res: Response): Promise<ApiError> {
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
     try {
-      const body = (await res.json()) as { error?: string; message?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        message?: string;
+        code?: string;
+        size?: number;
+        downloadUrl?: string;
+      };
       const msg = body.error || body.message || res.statusText || `Request failed (${res.status})`;
-      return new ApiError(res.status, msg, body.code ?? "");
+      return new ApiError(res.status, msg, body.code ?? "", body.size, body.downloadUrl);
     } catch {
       // fall through
     }
@@ -595,6 +605,37 @@ export const fetchDocMarkdown = (filePath: string, threadId?: string, signal?: A
     signal,
     timeoutMs: 20000,
   });
+
+export async function probeFileTooLarge(
+  url: string,
+): Promise<{ size?: number; downloadUrl?: string } | null> {
+  const ac = new AbortController();
+  const headers: Record<string, string> = { Range: "bytes=0-0" };
+  if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
+  const timer = window.setTimeout(() => ac.abort(), 6000);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: ac.signal,
+      cache: "no-store",
+    });
+    if (res.status === 413) {
+      const body = (await res.json().catch(() => ({}))) as {
+        size?: number;
+        downloadUrl?: string;
+      };
+      return { size: body.size, downloadUrl: body.downloadUrl };
+    }
+    ac.abort();
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export async function fetchThreadImageBlob(
   threadId: string,

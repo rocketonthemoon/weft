@@ -12,6 +12,7 @@
     getThreadImageUrl,
     getThreadReferencedImageUrl,
     listFiles,
+    probeFileTooLarge,
     queueThreadAction,
     refreshThreadUsage,
     scopeLabel,
@@ -159,7 +160,7 @@
   let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
   let lightboxZoom = $state(false);
   interface DocSheetState {
-    kind: "md" | "pdf" | "docx";
+    kind: "md" | "pdf" | "docx" | "image" | "file";
     name: string;
     path: string;
     apiPath: string;
@@ -169,6 +170,8 @@
     text?: string;
     size?: number;
     redacted?: boolean;
+    tooLarge?: boolean;
+    downloadUrl?: string;
   }
   let docSheet = $state<DocSheetState | null>(null);
   let docAbort: AbortController | null = null;
@@ -307,6 +310,24 @@
         onunauthorized?.();
         return;
       }
+      if (err instanceof ApiError && err.status === 413) {
+        if (docAbort === ac) {
+          docSheet = {
+            kind: "md",
+            name,
+            path: rawPath,
+            apiPath: target.apiPath,
+            threadId: target.threadId,
+            loading: false,
+            size: err.size,
+            tooLarge: true,
+            downloadUrl:
+              err.downloadUrl ||
+              getDocUrl(target.apiPath, { threadId: target.threadId, download: true }),
+          };
+        }
+        return;
+      }
       if (docAbort === ac) {
         docSheet = {
           kind: "md",
@@ -384,7 +405,27 @@
     if (DOC_PDF_RE.test(cleaned)) {
       const target = resolveDocTarget(cleaned);
       if (target) {
-        docSheet = { kind: "pdf", name: baseName(cleaned), path: cleaned, apiPath: target.apiPath, threadId: target.threadId };
+        const viewUrl = getDocUrl(target.apiPath, { threadId: target.threadId });
+        const dlUrl = getDocUrl(target.apiPath, { threadId: target.threadId, download: true });
+        docSheet = {
+          kind: "pdf",
+          name: baseName(cleaned),
+          path: cleaned,
+          apiPath: target.apiPath,
+          threadId: target.threadId,
+          downloadUrl: dlUrl,
+        };
+        void probeFileTooLarge(viewUrl).then((res) => {
+          if (!res) return;
+          if (docSheet?.kind === "pdf" && docSheet.path === cleaned) {
+            docSheet = {
+              ...docSheet,
+              tooLarge: true,
+              size: res.size,
+              downloadUrl: res.downloadUrl || dlUrl,
+            };
+          }
+        });
         return;
       }
       await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
@@ -401,6 +442,18 @@
     }
     if (hasThreadDiff(path)) {
       ondiffs(path);
+      return;
+    }
+    const dlTarget = resolveDocTarget(cleaned);
+    if (dlTarget) {
+      docSheet = {
+        kind: "file",
+        name: baseName(cleaned),
+        path: cleaned,
+        apiPath: dlTarget.apiPath,
+        threadId: dlTarget.threadId,
+        downloadUrl: getDocUrl(dlTarget.apiPath, { threadId: dlTarget.threadId, download: true }),
+      };
       return;
     }
     await copyPathWithNotice(path);
@@ -433,9 +486,26 @@
     lightboxZoom = false;
   }
 
-  function handleLightboxError() {
+  async function handleLightboxError() {
+    const url = lightbox?.url;
     const fb = lightbox?.fallbackPath;
-    if (!fb) return;
+    if (!fb || !url) return;
+    const tooLarge = await probeFileTooLarge(url);
+    if (tooLarge) {
+      const dlUrl =
+        tooLarge.downloadUrl || `${url}${url.includes("?") ? "&" : "?"}download=1`;
+      closeLightbox();
+      docSheet = {
+        kind: "image",
+        name: baseName(fb),
+        path: fb,
+        apiPath: fb,
+        size: tooLarge.size,
+        tooLarge: true,
+        downloadUrl: dlUrl,
+      };
+      return;
+    }
     closeLightbox();
     void copyPathWithNotice(fb, `Could not preview — copied ${baseName(fb)}`);
   }
@@ -3458,6 +3528,14 @@
         </div>
         {#if docSheet.loading}
           <p class="doc-note">Loading document…</p>
+        {:else if docSheet.tooLarge}
+          <p class="doc-note">This file is too large to preview inline — download it to open on your device.</p>
+          <div class="doc-actions stack">
+            <a class="btn btn-primary doc-act-btn" href={docSheet.downloadUrl || dlUrl} download={docSheet.name}>
+              <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+              <span>Download</span>
+            </a>
+          </div>
         {:else if docSheet.error}
           <p class="doc-err" role="alert">{docSheet.error}</p>
         {:else if docSheet.text !== undefined}
@@ -3481,29 +3559,121 @@
       </div>
     {:else if docSheet.kind === "pdf"}
       {@const viewUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId })}
-      {@const dlUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      {@const dlUrl = docSheet.downloadUrl || getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
       <div class="doc-sheet">
         <div class="doc-hero">
           <i aria-hidden="true" class="codicon codicon-file-pdf doc-hero-ico"></i>
           <div class="doc-hero-meta">
             <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
-            <span class="doc-note">Opens in your device's PDF viewer.</span>
+            {#if docSheet.size !== undefined}
+              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+            {/if}
+            <span class="doc-note">
+              {docSheet.tooLarge
+                ? "This PDF is larger than 10 MB — download it to open on your device."
+                : "Opens in your device's PDF viewer."}
+            </span>
           </div>
         </div>
         <div class="doc-actions stack">
-          <a
-            class="btn btn-primary doc-act-btn"
-            href={viewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          {#if docSheet.tooLarge}
+            <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
+              <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+              <span>Download</span>
+            </a>
+          {:else}
+            <a
+              class="btn btn-primary doc-act-btn"
+              href={viewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <i aria-hidden="true" class="codicon codicon-link-external"></i>
+              <span>Open PDF</span>
+            </a>
+            <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
+              <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+              <span>Download</span>
+            </a>
+          {/if}
+        </div>
+        <div class="doc-foot">
+          <button
+            class="doc-copy-path"
+            type="button"
+            onclick={() => {
+              const p = docSheet?.path ?? "";
+              if (p) void copyPathWithNotice(p);
+            }}
           >
-            <i aria-hidden="true" class="codicon codicon-link-external"></i>
-            <span>Open PDF</span>
-          </a>
-          <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
+            <i aria-hidden="true" class="codicon codicon-copy"></i>
+            <span>Copy path</span>
+          </button>
+        </div>
+      </div>
+    {:else if docSheet.kind === "image"}
+      {@const dlUrl = docSheet.downloadUrl || getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      <div class="doc-sheet">
+        <div class="doc-hero">
+          <i aria-hidden="true" class="codicon codicon-file-media doc-hero-ico"></i>
+          <div class="doc-hero-meta">
+            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
+            {#if docSheet.size !== undefined}
+              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+            {/if}
+            <span class="doc-note">This image is larger than 10 MB — download it to view on your device.</span>
+          </div>
+        </div>
+        <div class="doc-actions stack">
+          <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
             <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
             <span>Download</span>
           </a>
+        </div>
+        <div class="doc-foot">
+          <button
+            class="doc-copy-path"
+            type="button"
+            onclick={() => {
+              const p = docSheet?.path ?? "";
+              if (p) void copyPathWithNotice(p);
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-copy"></i>
+            <span>Copy path</span>
+          </button>
+        </div>
+      </div>
+    {:else if docSheet.kind === "file"}
+      {@const dlUrl = docSheet.downloadUrl || getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      {@const showDiffBtn = hasThreadDiff(docSheet.path)}
+      <div class="doc-sheet">
+        <div class="doc-hero">
+          <i aria-hidden="true" class="codicon codicon-file doc-hero-ico"></i>
+          <div class="doc-hero-meta">
+            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
+            <span class="doc-note">Download this file to open it on your device.</span>
+          </div>
+        </div>
+        <div class="doc-actions stack">
+          <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
+            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+            <span>Download</span>
+          </a>
+          {#if showDiffBtn}
+            <button
+              class="btn doc-act-btn"
+              type="button"
+              onclick={() => {
+                const p = docSheet?.path ?? "";
+                closeDocSheet();
+                if (p) ondiffs(p);
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-diff"></i>
+              <span>Diff</span>
+            </button>
+          {/if}
         </div>
         <div class="doc-foot">
           <button

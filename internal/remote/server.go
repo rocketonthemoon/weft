@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -270,9 +271,9 @@ func (m *Manager) Handler() http.Handler {
 			case r.URL.Path == "/remote/api/screenshot":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
-			case r.URL.Path == "/remote/api/file/doc":
+			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
-				_ = rc.SetWriteDeadline(now.Add(60 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(120 * time.Second))
 			default:
 				_ = rc.SetReadDeadline(now.Add(30 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(30 * time.Second))
@@ -1997,6 +1998,37 @@ func validateThreadReferencedImagePath(raw string) (string, error) {
 	return clean, nil
 }
 
+func writeTooLarge(w http.ResponseWriter, msg string, size int64, downloadURL string) {
+	payload := map[string]any{
+		"error": msg,
+		"code":  "too_large",
+		"size":  size,
+	}
+	if downloadURL != "" {
+		payload["downloadUrl"] = downloadURL
+	}
+	writeJSON(w, http.StatusRequestEntityTooLarge, payload)
+}
+
+func buildDownloadURL(basePath, threadID, cleanPath string) string {
+	q := url.Values{}
+	if threadID != "" {
+		q.Set("threadId", threadID)
+	}
+	q.Set("path", cleanPath)
+	q.Set("download", "1")
+	return basePath + "?" + q.Encode()
+}
+
+func sniffPrefix(r io.Reader, n int) ([]byte, error) {
+	buf := make([]byte, n)
+	read, err := io.ReadFull(r, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:read], nil
+}
+
 func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 	_, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
@@ -2004,39 +2036,33 @@ func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 	rawPath := r.URL.Query().Get("path")
-	var (
-		data []byte
-		err  error
-	)
+	download := r.URL.Query().Get("download") == "1"
+
+	var cleanPath string
+	var verr error
 	if threadID != "" {
-		absPath, verr := validateThreadReferencedImagePath(rawPath)
-		if verr != nil {
-			if errors.Is(verr, ErrForbiddenPath) {
-				writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
-				return
-			}
-			writeErr(w, http.StatusBadRequest, "Invalid file path.")
-			return
-		}
-		data, err = m.cfg.Host.ReadThreadReferencedImage(r.Context(), threadID, absPath)
+		cleanPath, verr = validateThreadReferencedImagePath(rawPath)
 	} else {
-		relPath, verr := validateProjectImageRelPath(rawPath)
-		if verr != nil {
-			if errors.Is(verr, ErrForbiddenPath) {
-				writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
-				return
-			}
-			writeErr(w, http.StatusBadRequest, "Invalid project file path.")
+		cleanPath, verr = validateProjectImageRelPath(rawPath)
+	}
+	if verr != nil {
+		if errors.Is(verr, ErrForbiddenPath) {
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
 			return
 		}
-		data, err = m.cfg.Host.ReadProjectImage(r.Context(), relPath)
+		writeErr(w, http.StatusBadRequest, "Invalid file path.")
+		return
 	}
+	of, err := m.cfg.Host.OpenFile(r.Context(), threadID, cleanPath)
 	if err != nil {
+		var tle *TooLargeError
 		switch {
 		case errors.Is(err, ErrForbiddenPath):
 			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.As(err, &tle):
+			writeTooLarge(w, "Image is larger than 100 MB.", tle.Size, "")
 		case errors.Is(err, ErrProjectImageTooLarge):
-			writeErr(w, http.StatusRequestEntityTooLarge, "Image is larger than 10 MB.")
+			writeTooLarge(w, "Image is larger than 10 MB.", 0, buildDownloadURL("/remote/api/file/raw", threadID, cleanPath))
 		case errors.Is(err, os.ErrNotExist):
 			writeErr(w, http.StatusNotFound, "Image not found.")
 		default:
@@ -2044,21 +2070,44 @@ func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(data) > MaxProjectImageBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, "Image is larger than 10 MB.")
+	defer func() { _ = of.Reader.Close() }()
+
+	if of.Size > DownloadFileMaxBytes {
+		writeTooLarge(w, "Image is larger than 100 MB.", of.Size, "")
 		return
 	}
-	mime := sniffAllowedImageMIME(data)
+	dlURL := buildDownloadURL("/remote/api/file/raw", threadID, cleanPath)
+	if !download && of.Size > InlineFileMaxBytes {
+		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, dlURL)
+		return
+	}
+
+	head, err := sniffPrefix(of.Reader, 16)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Could not read image.")
+		return
+	}
+	mime := sniffAllowedImageMIME(head)
 	if mime == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
 		return
 	}
 	w.Header().Set("Content-Type", mime)
+	if of.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+	}
+	if download {
+		dispName := safeContentDispositionName(of.Name, strings.TrimPrefix(path.Ext(cleanPath), "."))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	_, _ = w.Write(head)
+	if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+		_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+	}
 }
 
 func allowedDocKind(filePath string) string {
@@ -2088,7 +2137,10 @@ func safeContentDispositionName(name, fallbackExt string) string {
 	}
 	out := strings.TrimSpace(b.String())
 	if out == "" || out == "." || out == ".." {
-		return "document." + fallbackExt
+		if fallbackExt != "" {
+			return "file." + fallbackExt
+		}
+		return "file.bin"
 	}
 	return out
 }
@@ -2119,39 +2171,119 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := allowedDocKind(cleanPath)
-	if kind == "" {
+	// Inline preview keeps a strict allowlist; ?download=1 allows any non-risky file as an attachment.
+	if !download && kind == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported document format.")
 		return
 	}
-	maxBytes := int64(MaxDocBinaryBytes)
-	if kind == "md" {
-		maxBytes = MaxDocTextBytes
-	}
-	data, name, err := m.cfg.Host.ReadDocument(r.Context(), threadID, cleanPath, maxBytes)
+	of, err := m.cfg.Host.OpenFile(r.Context(), threadID, cleanPath)
 	if err != nil {
+		var tle *TooLargeError
 		switch {
 		case errors.Is(err, ErrForbiddenPath):
 			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.As(err, &tle):
+			writeTooLarge(w, "File is larger than 100 MB.", tle.Size, "")
 		case errors.Is(err, ErrDocTooLarge), errors.Is(err, ErrProjectImageTooLarge):
-			writeErr(w, http.StatusRequestEntityTooLarge, "Document is too large to preview remotely.")
+			writeTooLarge(w, "File is too large to preview inline.", 0, buildDownloadURL("/remote/api/file/doc", threadID, cleanPath))
 		case errors.Is(err, os.ErrNotExist):
-			writeErr(w, http.StatusNotFound, "Document not found.")
+			writeErr(w, http.StatusNotFound, "File not found.")
 		default:
 			writeErr(w, http.StatusBadRequest, err.Error())
 		}
 		return
 	}
-	if int64(len(data)) > maxBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, "Document is too large to preview remotely.")
+	defer func() { _ = of.Reader.Close() }()
+
+	if of.Size > DownloadFileMaxBytes {
+		writeTooLarge(w, "File is larger than 100 MB.", of.Size, "")
 		return
 	}
-	dispName := safeContentDispositionName(name, kind)
+	dlURL := buildDownloadURL("/remote/api/file/doc", threadID, cleanPath)
+	dispName := safeContentDispositionName(of.Name, kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Security-Policy", "sandbox")
 
+	// Generic attachment streaming path for ?download=1.
+	if download && kind != "md" {
+		head, herr := sniffPrefix(of.Reader, 512)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read file.")
+			return
+		}
+		ct := "application/octet-stream"
+		switch kind {
+		case "pdf":
+			if len(head) >= 5 && string(head[:5]) == "%PDF-" {
+				ct = "application/pdf"
+			} else {
+				writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
+				return
+			}
+		case "docx":
+			if len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 0x03 && head[3] == 0x04 {
+				ct = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+			} else {
+				writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+				return
+			}
+		default:
+			if imgMime := sniffAllowedImageMIME(head); imgMime != "" {
+				ct = imgMime
+			}
+		}
+		w.Header().Set("Content-Type", ct)
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(head)
+		if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
+		return
+	}
+
 	switch kind {
 	case "md":
+		if of.Size > MaxDocTextBytes {
+			if !download {
+				writeTooLarge(w, "This file is too large to preview inline — download it to open on your device.", of.Size, dlURL)
+				return
+			}
+			// Stream large Markdown files directly as attachment without buffering into RAM.
+			head, herr := sniffPrefix(of.Reader, 512)
+			if herr != nil {
+				writeErr(w, http.StatusBadRequest, "Could not read file.")
+				return
+			}
+			if bytes.IndexByte(head, 0) >= 0 {
+				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if of.Size > 0 {
+				w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(head)
+			if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+				_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+			}
+			return
+		}
+		data, rerr := io.ReadAll(io.LimitReader(of.Reader, MaxDocTextBytes+1))
+		if rerr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read document.")
+			return
+		}
+		if int64(len(data)) > MaxDocTextBytes {
+			writeTooLarge(w, "This file is too large to preview inline — download it to open on your device.", int64(len(data)), dlURL)
+			return
+		}
 		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 			writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
 			return
@@ -2176,27 +2308,49 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(text))
 	case "pdf":
-		if len(data) < 5 || string(data[:5]) != "%PDF-" {
+		if of.Size > InlineFileMaxBytes {
+			writeTooLarge(w, "This PDF is larger than 10 MB — download it to open on your device.", of.Size, dlURL)
+			return
+		}
+		head, herr := sniffPrefix(of.Reader, 5)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read PDF.")
+			return
+		}
+		if len(head) < 5 || string(head[:5]) != "%PDF-" {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
 			return
 		}
 		w.Header().Set("Content-Type", "application/pdf")
-		if download {
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
-		} else {
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, dispName))
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
 		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, dispName))
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		_, _ = w.Write(head)
+		if rem := InlineFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
 	case "docx":
-		if len(data) < 4 || data[0] != 'P' || data[1] != 'K' || data[2] != 0x03 || data[3] != 0x04 {
+		head, herr := sniffPrefix(of.Reader, 4)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read document.")
+			return
+		}
+		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+		}
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		_, _ = w.Write(head)
+		if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
 	}
 }
 

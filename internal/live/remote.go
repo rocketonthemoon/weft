@@ -1128,7 +1128,22 @@ func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send 
 	return err
 }
 
-func (h remoteHost) readProjectFile(relPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+type rootFileCloser struct {
+	f    *os.File
+	root *os.Root
+}
+
+func (r rootFileCloser) Read(p []byte) (int, error) { return r.f.Read(p) }
+func (r rootFileCloser) Close() error {
+	e1 := r.f.Close()
+	e2 := r.root.Close()
+	if e1 != nil {
+		return e1
+	}
+	return e2
+}
+
+func (h remoteHost) openProjectFile(relPath string) (remote.OpenedFile, error) {
 	if relPath == "" || len(relPath) > 512 ||
 		strings.ContainsRune(relPath, 0) ||
 		strings.ContainsRune(relPath, '\\') ||
@@ -1136,45 +1151,61 @@ func (h remoteHost) readProjectFile(relPath string, maxBytes int64, tooLargeErr 
 		strings.HasSuffix(relPath, "/") ||
 		filepath.IsAbs(relPath) ||
 		(len(relPath) >= 2 && relPath[1] == ':') {
-		return nil, errors.New("invalid project file path")
+		return remote.OpenedFile{}, errors.New("invalid project file path")
 	}
 	for _, seg := range strings.Split(relPath, "/") {
 		if seg == "" || seg == ".." || seg == "." {
-			return nil, errors.New("invalid project file path")
+			return remote.OpenedFile{}, errors.New("invalid project file path")
 		}
 	}
 	clean := path.Clean(relPath)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
-		return nil, errors.New("invalid project file path")
+		return remote.OpenedFile{}, errors.New("invalid project file path")
 	}
 	if remote.IsRiskyPath(clean) {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 	ss, err := h.currentSession()
 	if err != nil {
-		return nil, err
+		return remote.OpenedFile{}, err
 	}
 	root, err := os.OpenRoot(ss.project.Folder)
 	if err != nil {
-		return nil, errors.New("could not access project folder")
+		return remote.OpenedFile{}, errors.New("could not access project folder")
 	}
-	defer func() { _ = root.Close() }()
 	f, err := root.Open(filepath.FromSlash(clean))
 	if err != nil {
-		return nil, err
+		_ = root.Close()
+		return remote.OpenedFile{}, err
 	}
-	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, os.ErrNotExist
+	}
+	return remote.OpenedFile{
+		Name:   path.Base(clean),
+		Size:   info.Size(),
+		Reader: rootFileCloser{f: f, root: root},
+	}, nil
+}
+
+func (h remoteHost) readProjectFile(relPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+	of, err := h.openProjectFile(relPath)
 	if err != nil {
 		return nil, err
 	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	if info.Size() > maxBytes {
+	defer func() { _ = of.Reader.Close() }()
+	if of.Size > maxBytes {
 		return nil, tooLargeErr
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(of.Reader, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -1279,57 +1310,57 @@ func hasDotSegment(rel string) bool {
 	return false
 }
 
-func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+func (h remoteHost) openThreadReferencedFile(ctx context.Context, threadID, absPath string) (remote.OpenedFile, error) {
 	if absPath == "" || len(absPath) > 1024 ||
 		strings.ContainsRune(absPath, 0) ||
 		strings.ContainsRune(absPath, '\\') ||
 		!strings.HasPrefix(absPath, "/") ||
 		strings.HasSuffix(absPath, "/") {
-		return nil, errors.New("invalid file path")
+		return remote.OpenedFile{}, errors.New("invalid file path")
 	}
 	for _, seg := range strings.Split(absPath[1:], "/") {
 		if seg == "" || seg == ".." || seg == "." {
-			return nil, errors.New("invalid file path")
+			return remote.OpenedFile{}, errors.New("invalid file path")
 		}
 		if strings.HasPrefix(seg, ".") {
-			return nil, remote.ErrForbiddenPath
+			return remote.OpenedFile{}, remote.ErrForbiddenPath
 		}
 	}
 	clean := path.Clean(absPath)
 	if clean == "/" || !strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "/..") || remote.IsRiskyPath(clean) {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 
 	home, err := allowedHomeDir()
 	if err != nil {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 	// Resolve symlinks on the target and confine strictly inside $HOME.
 	realPath, err := filepath.EvalSymlinks(filepath.FromSlash(clean))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, os.ErrNotExist
+			return remote.OpenedFile{}, os.ErrNotExist
 		}
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 	if !isWithinDir(home, realPath) {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 	relHome, err := filepath.Rel(home, realPath)
 	if err != nil || relHome == "." || relHome == ".." || strings.HasPrefix(relHome, ".."+string(filepath.Separator)) {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 	if hasDotSegment(relHome) || remote.IsRiskyPath(relHome) {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 
 	ss, err := h.currentSession()
 	if err != nil {
-		return nil, err
+		return remote.OpenedFile{}, err
 	}
 	_, rawEntries, err := ss.threads.Read(ctx, threadID)
 	if err != nil {
-		return nil, err
+		return remote.OpenedFile{}, err
 	}
 
 	// Build exact candidate needles matching raw, realpath, file:// encoded, and ~/ forms.
@@ -1363,30 +1394,46 @@ func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absP
 		}
 	}
 	if !referenced {
-		return nil, remote.ErrForbiddenPath
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
 
 	root, err := os.OpenRoot(home)
 	if err != nil {
-		return nil, errors.New("could not access home directory")
+		return remote.OpenedFile{}, errors.New("could not access home directory")
 	}
-	defer func() { _ = root.Close() }()
 	f, err := root.Open(relHome)
 	if err != nil {
-		return nil, err
+		_ = root.Close()
+		return remote.OpenedFile{}, err
 	}
-	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, os.ErrNotExist
+	}
+	return remote.OpenedFile{
+		Name:   path.Base(clean),
+		Size:   info.Size(),
+		Reader: rootFileCloser{f: f, root: root},
+	}, nil
+}
+
+func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+	of, err := h.openThreadReferencedFile(ctx, threadID, absPath)
 	if err != nil {
 		return nil, err
 	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	if info.Size() > maxBytes {
+	defer func() { _ = of.Reader.Close() }()
+	if of.Size > maxBytes {
 		return nil, tooLargeErr
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(of.Reader, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -1394,6 +1441,13 @@ func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absP
 		return nil, tooLargeErr
 	}
 	return data, nil
+}
+
+func (h remoteHost) OpenFile(ctx context.Context, threadID, filePath string) (remote.OpenedFile, error) {
+	if threadID != "" {
+		return h.openThreadReferencedFile(ctx, threadID, filePath)
+	}
+	return h.openProjectFile(filePath)
 }
 
 func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error) {

@@ -247,6 +247,57 @@ func (f *fakeHost) ReadDocument(_ context.Context, threadID, filePath string, _ 
 	}
 }
 
+func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error) {
+	// Synthetic large/generic fixtures so >10 MiB and >100 MiB tests run instantly in memory.
+	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+	pdfHdr := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")
+	docxHdr := []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}
+	if threadID == "" {
+		switch filePath {
+		case "shots/big.png":
+			return OpenedFile{Name: "big.png", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pngHdr))}, nil
+		case "shots/huge.png":
+			return OpenedFile{Name: "huge.png", Size: DownloadFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pngHdr))}, nil
+		case "docs/big.pdf":
+			return OpenedFile{Name: "big.pdf", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pdfHdr))}, nil
+		case "docs/big.docx":
+			return OpenedFile{Name: "big.docx", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(docxHdr))}, nil
+		case "exports/archive.zip":
+			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")) )}, nil
+		case "exports/data.csv":
+			return OpenedFile{Name: "data.csv", Size: 8, Reader: io.NopCloser(bytes.NewReader([]byte("a,b\n1,2\n")))}, nil
+		}
+		switch strings.ToLower(filepath.Ext(filePath)) {
+		case ".png", ".jpg", ".jpeg", ".webp", ".svg":
+			b, err := f.ReadProjectImage(ctx, filePath)
+			if err != nil {
+				return OpenedFile{}, err
+			}
+			return OpenedFile{Name: filepath.Base(filePath), Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+		default:
+			b, name, err := f.ReadDocument(ctx, "", filePath, DownloadFileMaxBytes)
+			if err != nil {
+				return OpenedFile{}, err
+			}
+			return OpenedFile{Name: name, Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+		}
+	}
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".svg":
+		b, err := f.ReadThreadReferencedImage(ctx, threadID, filePath)
+		if err != nil {
+			return OpenedFile{}, err
+		}
+		return OpenedFile{Name: filepath.Base(filePath), Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+	default:
+		b, name, err := f.ReadDocument(ctx, threadID, filePath, DownloadFileMaxBytes)
+		if err != nil {
+			return OpenedFile{}, err
+		}
+		return OpenedFile{Name: name, Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+	}
+}
+
 func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
 	return UploadResult{Path: ".weft/uploads/" + name, Name: name, Size: len(data)}, nil
 }
@@ -1788,10 +1839,56 @@ func TestFileDocRoute(t *testing.T) {
 	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
 		t.Fatalf("docx disposition = %q, want attachment", rr.Header().Get("Content-Disposition"))
 	}
-	// Disallowed extensions (.html, .svg) -> 415.
+	// Disallowed extensions (.html, .svg) without download=1 -> 415.
 	for _, bad := range []string{"docs/page.html", "docs/icon.svg", "docs/run.js"} {
 		if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
 			t.Fatalf("disallowed doc %q = %d, want 415", bad, rr.Code)
 		}
+	}
+	// Image >10 MiB inline -> 413 JSON with too_large + downloadUrl; ?download=1 -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/big.png", readTok, nil, nil)
+	if rr.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rr.Body.String(), `"code":"too_large"`) || !strings.Contains(rr.Body.String(), `"downloadUrl"`) {
+		t.Fatalf("big png inline = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/big.png&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") || rr.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("big png download = %d cd=%q ct=%q", rr.Code, rr.Header().Get("Content-Disposition"), rr.Header().Get("Content-Type"))
+	}
+	// PDF >10 MiB inline -> 413 JSON; ?download=1 -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.pdf", readTok, nil, nil)
+	if rr.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rr.Body.String(), `"code":"too_large"`) {
+		t.Fatalf("big pdf inline = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.pdf&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") || rr.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("big pdf download = %d cd=%q ct=%q", rr.Code, rr.Header().Get("Content-Disposition"), rr.Header().Get("Content-Type"))
+	}
+	// DOCX >10 MiB -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.docx&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("big docx download = %d cd=%q", rr.Code, rr.Header().Get("Content-Disposition"))
+	}
+	// File >100 MiB -> 413 even with download=1.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/huge.png&download=1", readTok, nil, nil); rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("huge png download = %d, want 413", rr.Code)
+	}
+	// Generic non-risky files (.zip, .csv) with download=1 -> 200 attachment application/octet-stream + nosniff + sandbox.
+	for _, gen := range []string{"exports/archive.zip", "exports/data.csv"} {
+		rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(gen)+"&download=1", readTok, nil, nil)
+		if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+			t.Fatalf("generic download %q = %d ct=%q cd=%q", gen, rr.Code, rr.Header().Get("Content-Type"), rr.Header().Get("Content-Disposition"))
+		}
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" || rr.Header().Get("Content-Security-Policy") != "sandbox" {
+			t.Fatalf("missing security headers on %q", gen)
+		}
+	}
+	// Risky / dotdir files still blocked with 403 even with download=1.
+	for _, blocked := range []string{".env", "certs/server.pem"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(blocked)+"&download=1", readTok, nil, nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("risky download %q = %d, want 403", blocked, rr.Code)
+		}
+	}
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/.ssh/id_rsa")+"&download=1", readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("ssh key download = %d, want 403", rr.Code)
 	}
 }

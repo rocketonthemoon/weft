@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"strings"
 	"time"
@@ -40,11 +41,15 @@ const (
 	MinMaxDiffLines     = 20
 	MaxMaxDiffLines     = 400
 
-	// MaxProjectImageBytes caps a single project image served over GET /remote/api/file/raw (10 MiB).
+	// MaxProjectImageBytes caps a single project image served inline over GET /remote/api/file/raw (10 MiB).
 	MaxProjectImageBytes = 10 << 20
-	// MaxDocTextBytes caps a single Markdown document served over GET /remote/api/file/doc (2 MiB).
+	// InlineFileMaxBytes caps inline preview sizes for images and PDFs (10 MiB).
+	InlineFileMaxBytes = 10 << 20
+	// DownloadFileMaxBytes caps streaming file downloads over remote access (100 MiB).
+	DownloadFileMaxBytes = 100 << 20
+	// MaxDocTextBytes caps a single Markdown document served inline over GET /remote/api/file/doc (2 MiB).
 	MaxDocTextBytes = 2 << 20
-	// MaxDocBinaryBytes caps a single PDF/DOCX document served over GET /remote/api/file/doc (20 MiB).
+	// MaxDocBinaryBytes caps a single inline binary document (20 MiB legacy cap).
 	MaxDocBinaryBytes = 20 << 20
 
 	// ScopeRead allows status, project list, thread reading, redacted diffs, and opt-in screenshots.
@@ -466,6 +471,23 @@ type ImageAttachment struct {
 	Name string
 }
 
+// OpenedFile is a safely confined read-only file stream returned by Host.OpenFile.
+type OpenedFile struct {
+	Name   string
+	Size   int64
+	Reader io.ReadCloser
+}
+
+// TooLargeError reports that a file exceeded an inline or download limit, including its byte size.
+type TooLargeError struct {
+	Size int64
+	Max  int64
+}
+
+func (e *TooLargeError) Error() string {
+	return "file is too large"
+}
+
 // Host bridges package remote to the live desktop Server without creating an import cycle.
 type Host interface {
 	State(ctx context.Context) (RemoteState, error)
@@ -485,6 +507,7 @@ type Host interface {
 	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
 	ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error)
 	ReadDocument(ctx context.Context, threadID, filePath string, maxBytes int64) ([]byte, string, error)
+	OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error)
 	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)
