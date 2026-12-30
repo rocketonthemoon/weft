@@ -221,8 +221,8 @@
       ? "This removes weft's backup copy. Earlier versions of other files stay intact. This can't be undone."
       : `Permanently removes weft's backup copies for ${sure.count === 1 ? "the 1 deleted item" : `all ${sure.count} deleted items`}. Earlier versions of other files stay intact. This can't be undone.`}</p>
     <div class="ask ask-end">
-      <button type="button" class="second" disabled={busy} onclick={cancelSure}>Cancel</button>
-      <button type="button" class="go" data-first disabled={busy} onclick={confirmSure}>{sure.kind === "forget" ? "Delete forever" : "Empty trash"}</button>
+      <button type="button" class="second" data-first disabled={busy} onclick={cancelSure}>Cancel</button>
+      <button type="button" class="go danger-solid" disabled={busy} onclick={confirmSure}>{sure.kind === "forget" ? "Delete forever" : "Empty trash"}</button>
     </div>
   </Sheet>
 {/if}
@@ -272,7 +272,7 @@
   .row:is(:hover, :focus-within) .acts { opacity: 1; }
   .act { width: 22px; height: 22px; color: var(--ink-2); }
   .act:hover:enabled { color: var(--ink-hi); }
-  .act:disabled { opacity: 0.45; cursor: default; }
+  .act:disabled { color: var(--off); cursor: default; }
   .act-del:hover:enabled { color: var(--madder); }
   .act i { font-size: 14px; color: currentColor; }
   .rest { align-self: flex-start; height: 24px; margin: 4px 0 0 12px; padding: 0 6px; border-radius: 2px; font-size: 12px; color: var(--ink-2); text-decoration: underline var(--edge); text-underline-offset: 3px; }
@@ -282,12 +282,14 @@
   div.ask-end { justify-content: flex-end; }
   .ask button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .second:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
-  .second:disabled { opacity: 0.5; cursor: default; }
+  .second:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .ask .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .ask .go:hover:enabled { border-color: var(--blue-hover); background: var(--blue-hover); }
+  .ask .danger-solid { border-color: var(--madder); background: var(--madder); color: var(--panel); }
+  .ask .danger-solid:hover:enabled { border-color: var(--madder); background: color-mix(in srgb, var(--madder) 88%, var(--ink-hi)); }
   .ask .go:disabled { opacity: 1; border-color: var(--over); background: var(--over); color: var(--off); cursor: default; }
   .behind { position: fixed; inset: 0; z-index: 60; }
-  .menu { position: fixed; z-index: 61; min-width: 176px; width: max-content; max-width: 260px; padding: 4px; border-radius: 2px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .menu { position: fixed; z-index: 61; min-width: 176px; width: max-content; max-width: 260px; padding: 4px; border-radius: 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .menu button { display: flex; align-items: center; width: 100%; height: 26px; padding: 0 10px; border-radius: 2px; text-align: left; }
   .menu button:enabled:is(:hover, :focus) { background: var(--hover-2); color: var(--ink-hi); outline: 0; }
   .menu:hover button:focus:not(:hover) { background: none; }
