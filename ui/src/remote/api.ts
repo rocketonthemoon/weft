@@ -125,9 +125,33 @@ export interface RemoteThreadSummary {
   childWorking?: number;
 }
 
+export interface RemoteAgent {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+export interface RemoteFileItem {
+  path: string;
+  risky?: boolean;
+}
+
+export interface RemoteFolderEntry {
+  name: string;
+  path: string;
+}
+
+export interface RemoteFolderList {
+  current: string;
+  parent?: string;
+  canGoUp: boolean;
+  entries: RemoteFolderEntry[];
+}
+
 export interface RemoteStateResponse {
   project: RemoteProject | null;
   projects: RemoteProject[];
+  agents?: RemoteAgent[];
   threads: RemoteThreadSummary[];
   pendingGates: RemoteGate[];
   appRunning: boolean;
@@ -379,7 +403,7 @@ export const stopThread = (id: string) =>
   });
 
 export const createThread = (
-  payload: { agentId?: string; text: string; images?: RemoteImageInput[] },
+  payload: { agentId?: string; text: string; images?: RemoteImageInput[]; files?: string[] },
   idempotencyKey?: string,
 ) =>
   request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", {
@@ -393,11 +417,37 @@ export const sendThreadMessage = (
   text: string,
   images?: RemoteImageInput[],
   idempotencyKey?: string,
+  files?: string[],
 ) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/send", {
-    body: images?.length ? { id, text, images } : { id, text },
+    body: {
+      id,
+      text,
+      ...(images?.length ? { images } : {}),
+      ...(files?.length ? { files } : {}),
+    },
     timeoutMs: images?.length ? 60000 : 15000,
     headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+
+export const listFiles = (query = "", signal?: AbortSignal) =>
+  request<{ files: RemoteFileItem[] }>(
+    "GET",
+    query.trim() ? `/remote/api/files?q=${encodeURIComponent(query.trim())}` : "/remote/api/files",
+    { signal, timeoutMs: 10000 },
+  );
+
+export const listFolders = (dir = "", signal?: AbortSignal) =>
+  request<RemoteFolderList>(
+    "GET",
+    dir.trim() ? `/remote/api/folders?dir=${encodeURIComponent(dir.trim())}` : "/remote/api/folders",
+    { signal, timeoutMs: 10000 },
+  );
+
+export const createProject = (parent: string, name: string) =>
+  request<RemoteStateResponse>("POST", "/remote/api/project/create", {
+    body: { parent, name },
+    timeoutMs: 15000,
   });
 
 export const getDiffs = (threadId: string, signal?: AbortSignal) =>

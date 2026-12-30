@@ -4,6 +4,7 @@
     ApiError,
     clearSessionToken,
     connectRemoteSocket,
+    createProject,
     createThread,
     formatAge,
     getHealth,
@@ -11,6 +12,7 @@
     getPairStatus,
     getState,
     getThread,
+    listFolders,
     lockRemote,
     logoutRemote,
     newIdempotencyKey,
@@ -23,6 +25,7 @@
     type DeviceInfo,
     type PendingAttachment,
     type RemoteEntry,
+    type RemoteFolderList,
     type RemoteGate,
     type RemoteProject,
     type RemoteSocketHandle,
@@ -44,6 +47,7 @@
   interface ThreadDraftState {
     draft: string;
     attachments: PendingAttachment[];
+    files: string[];
     idempotencyKey: string;
   }
 
@@ -81,10 +85,17 @@
 
   let showProjects = $state(false);
   let pendingSwitch = $state<RemoteProject | null>(null);
+  let showFolderBrowse = $state(false);
+  let folderState = $state<RemoteFolderList | null>(null);
+  let folderLoading = $state(false);
+  let folderError = $state("");
+  let newFolderName = $state("");
+  let creatingFolder = $state(false);
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
   let newThreadText = $state("");
+  let newThreadAgentId = $state("");
   let newThreadKey = $state(newIdempotencyKey());
   let newThreadBusy = $state(false);
   let newThreadError = $state("");
@@ -95,11 +106,12 @@
   let entriesRefreshTimer: number | null = null;
   let authProbeInFlight = false;
 
+  const agents = $derived(remoteState.agents ?? []);
   const activeThread = $derived(
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
   );
   const currentDraftState = $derived<ThreadDraftState>(
-    threadDrafts[activeThreadId] ?? { draft: "", attachments: [], idempotencyKey: "" },
+    threadDrafts[activeThreadId] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" },
   );
   const currentHasRunning = $derived(
     remoteState.threads.some((t) => t.status === "working" || t.status === "asking"),
@@ -118,6 +130,7 @@
       [tid]: {
         draft: existing?.draft ?? "",
         attachments: existing?.attachments ?? [],
+        files: existing?.files ?? [],
         idempotencyKey: key,
       },
     };
@@ -125,17 +138,22 @@
   }
 
   function updateThreadDraft(tid: string, draft: string) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, draft } };
   }
 
   function updateThreadAttachments(tid: string, attachments: PendingAttachment[]) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, attachments } };
   }
 
+  function updateThreadFiles(tid: string, files: string[]) {
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
+    threadDrafts = { ...threadDrafts, [tid]: { ...existing, files } };
+  }
+
   function rotateThreadKey(tid: string) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: "" };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, idempotencyKey: newIdempotencyKey() } };
   }
 
@@ -699,6 +717,64 @@
     }
   }
 
+  async function openFolderBrowser(dir = "") {
+    showFolderBrowse = true;
+    folderLoading = true;
+    folderError = "";
+    try {
+      folderState = await listFolders(dir);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+        return;
+      }
+      folderError = err instanceof Error ? err.message : "Could not load folders.";
+    } finally {
+      folderLoading = false;
+    }
+  }
+
+  async function handleOpenBrowsedFolder(folderPath: string) {
+    if (!canSwitchProject || switchingProject) return;
+    const base = folderPath.split("/").filter(Boolean).pop() || folderPath;
+    showFolderBrowse = false;
+    requestProjectSwitch({ folder: folderPath, name: base });
+  }
+
+  async function handleCreateFolderProject(e: SubmitEvent) {
+    e.preventDefault();
+    const name = newFolderName.trim();
+    if (!canPrompt || !folderState?.current || !name || creatingFolder) return;
+    creatingFolder = true;
+    folderError = "";
+    try {
+      const next = await createProject(folderState.current, name);
+      remoteState = next;
+      newFolderName = "";
+      showFolderBrowse = false;
+      showProjects = false;
+      pendingSwitch = null;
+      activeThreadId = "";
+      screen = "home";
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+        return;
+      }
+      folderError = err instanceof Error ? err.message : "Could not create project folder.";
+    } finally {
+      creatingFolder = false;
+    }
+  }
+
   async function handleCreateThread(e: SubmitEvent) {
     e.preventDefault();
     const text = newThreadText.trim();
@@ -706,7 +782,10 @@
     newThreadBusy = true;
     newThreadError = "";
     try {
-      const res = await createThread({ text }, newThreadKey);
+      const res = await createThread(
+        { text, ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
+        newThreadKey,
+      );
       newThreadText = "";
       newThreadKey = newIdempotencyKey();
       showNewThread = false;
@@ -774,9 +853,11 @@
     {threadError}
     draft={currentDraftState.draft}
     attachments={currentDraftState.attachments}
+    files={currentDraftState.files}
     idempotencyKey={currentDraftState.idempotencyKey}
     onDraftChange={(txt) => updateThreadDraft(activeThreadId, txt)}
     onAttachmentsChange={(list) => updateThreadAttachments(activeThreadId, list)}
+    onFilesChange={(list) => updateThreadFiles(activeThreadId, list)}
     onRotateIdempotencyKey={() => rotateThreadKey(activeThreadId)}
     onback={() => {
       threadError = "";
@@ -871,6 +952,9 @@
             type="button"
             onclick={() => {
               newThreadError = "";
+              if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
+                newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+              }
               showNewThread = true;
             }}
           >
@@ -940,12 +1024,91 @@
 
   {#if showProjects}
     <MobileSheet
-      label="Switch project"
+      label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
         showProjects = false;
+        showFolderBrowse = false;
         pendingSwitch = null;
       }}
     >
+      {#if showFolderBrowse}
+        <div class="folder-browser">
+          <div class="folder-bar">
+            <button
+              class="btn"
+              type="button"
+              onclick={() => (folderState?.canGoUp && folderState.parent ? openFolderBrowser(folderState.parent) : (showFolderBrowse = false))}
+              disabled={folderLoading}
+            >
+              <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+              <span>{folderState?.canGoUp ? "Up" : "Recent"}</span>
+            </button>
+            <span class="folder-cur mono" title={folderState?.current ?? ""}><bdi>{folderState?.current ?? "…"}</bdi></span>
+          </div>
+          {#if folderError}
+            <p class="sheet-err" role="alert">{folderError}</p>
+          {/if}
+          {#if folderLoading && !folderState}
+            <p class="sheet-note">Loading folders…</p>
+          {:else if folderState && !folderState.entries.length}
+            <p class="sheet-note">No subfolders here.</p>
+          {:else if folderState}
+            <ul class="proj-list">
+              {#each folderState.entries as ent (ent.path)}
+                <li>
+                  <button
+                    class="proj-row"
+                    type="button"
+                    disabled={folderLoading}
+                    onclick={() => void openFolderBrowser(ent.path)}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-folder"></i>
+                    <div class="proj-row-text">
+                      <span class="proj-row-name" title={ent.name}>{ent.name}</span>
+                    </div>
+                    <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if folderState?.current}
+            <div class="sheet-actions">
+              <button class="btn" type="button" onclick={() => (showFolderBrowse = false)}>Back</button>
+              <button
+                class="btn btn-primary"
+                type="button"
+                disabled={switchingProject || folderLoading}
+                onclick={() => folderState && handleOpenBrowsedFolder(folderState.current)}
+              >
+                Open this folder
+              </button>
+            </div>
+          {/if}
+          {#if canPrompt && folderState?.current}
+            <form class="new-folder-form" onsubmit={handleCreateFolderProject}>
+              <label for="new-folder-name">New project folder here</label>
+              <div class="new-folder-row">
+                <input
+                  id="new-folder-name"
+                  class="folder-input"
+                  type="text"
+                  placeholder="my-new-app"
+                  bind:value={newFolderName}
+                  disabled={creatingFolder}
+                />
+                <button
+                  class="btn btn-primary"
+                  type="submit"
+                  disabled={!newFolderName.trim() || creatingFolder}
+                >
+                  {creatingFolder ? "Creating…" : "Create"}
+                </button>
+              </div>
+            </form>
+          {/if}
+        </div>
+      {:else}
       {#if !canSwitchProject}
         <p class="sheet-note">Read-only device — change this device's access in Remote in Settings to switch projects.</p>
       {/if}
@@ -1002,6 +1165,22 @@
           {/each}
         </ul>
       {/if}
+      {#if canSwitchProject}
+        <div class="sheet-actions">
+          <button
+            class="btn"
+            type="button"
+            onclick={() => {
+              newFolderName = "";
+              void openFolderBrowser();
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-new-folder"></i>
+            <span>{canPrompt ? "Open or create folder…" : "Open folder…"}</span>
+          </button>
+        </div>
+      {/if}
+      {/if}
     </MobileSheet>
   {/if}
 
@@ -1032,6 +1211,21 @@
   {#if showNewThread}
     <MobileSheet label="New thread" onclose={() => (showNewThread = false)}>
       <form class="new-form" onsubmit={handleCreateThread}>
+        {#if agents.length > 0}
+          <label for="new-thread-agent">Agent</label>
+          <div class="picker">
+            <select
+              id="new-thread-agent"
+              bind:value={newThreadAgentId}
+              disabled={newThreadBusy}
+            >
+              {#each agents as ag (ag.id)}
+                <option value={ag.id}>{ag.name}{ag.isDefault ? " (default)" : ""}</option>
+              {/each}
+            </select>
+            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+          </div>
+        {/if}
         <label for="new-thread-prompt">Prompt</label>
         <textarea
           id="new-thread-prompt"
@@ -1502,6 +1696,45 @@
     color: var(--ink-hi);
   }
 
+  .picker {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .picker select {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 34px 0 12px;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid var(--edge-2);
+    border-radius: 2px;
+    background: var(--field);
+    color: var(--ink-hi);
+    font-size: 16px;
+  }
+
+  .picker select:focus-visible {
+    border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .picker option {
+    background: var(--over);
+    color: var(--ink-hi);
+  }
+
+  .picker i {
+    position: absolute;
+    right: 12px;
+    font-size: 14px;
+    color: var(--ink-3);
+    pointer-events: none;
+  }
+
   .new-textarea {
     width: 100%;
     min-height: 104px;
@@ -1527,5 +1760,66 @@
     margin: 0;
     color: var(--madder);
     font-size: 13px;
+  }
+
+  .folder-browser {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .folder-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .folder-cur {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .new-folder-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .new-folder-form label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-hi);
+  }
+
+  .new-folder-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .folder-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--edge-2);
+    border-radius: 2px;
+    background: var(--field);
+    color: var(--ink-hi);
+    font-size: 16px;
+  }
+
+  .folder-input:focus-visible {
+    border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
 </style>

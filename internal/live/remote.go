@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -411,9 +414,21 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 	h.s.mu.Unlock()
 	out := remote.RemoteState{
 		Projects:     projects,
+		Agents:       []remote.AgentSummary{},
 		Threads:      []remote.ThreadSummary{},
 		PendingGates: []remote.GateView{},
 		AppRunning:   appRunning,
+	}
+	if defID, derr := h.s.agents.Default(ctx); derr == nil {
+		if list, lerr := h.s.agents.List(ctx); lerr == nil {
+			for _, a := range list {
+				out.Agents = append(out.Agents, remote.AgentSummary{
+					ID:        a.ID,
+					Name:      a.Name,
+					IsDefault: a.ID == defID,
+				})
+			}
+		}
 	}
 	if out.Projects == nil {
 		out.Projects = []store.Project{}
@@ -692,41 +707,216 @@ func (h remoteHost) StopThread(_ context.Context, id string) error {
 	return ss.threads.Stop(id)
 }
 
-func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment) (remote.ThreadSummary, error) {
+func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment, files []string) (remote.ThreadSummary, error) {
 	ss, err := h.currentSession()
 	if err != nil {
 		return remote.ThreadSummary{}, err
 	}
-	if strings.TrimSpace(agentID) == "" {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
 		agentID, err = h.s.agents.Default(ctx)
 		if err != nil {
 			return remote.ThreadSummary{}, err
 		}
+	} else {
+		list, lerr := h.s.agents.List(ctx)
+		if lerr != nil {
+			return remote.ThreadSummary{}, lerr
+		}
+		found := false
+		for _, a := range list {
+			if a.ID == agentID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return remote.ThreadSummary{}, errors.New("unknown agent")
+		}
 	}
-	if strings.TrimSpace(agentID) == "" {
-		return remote.ThreadSummary{}, errors.New("no default agent is configured on your Mac")
+	if agentID == "" {
+		return remote.ThreadSummary{}, errors.New("no default agent is configured on this computer")
 	}
 	th, err := ss.threads.New(agentID)
 	if err != nil {
 		return remote.ThreadSummary{}, err
 	}
-	if strings.TrimSpace(text) != "" || len(images) > 0 {
-		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images)}); err != nil {
+	if strings.TrimSpace(text) != "" || len(images) > 0 || len(files) > 0 {
+		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images), Files: files}); err != nil {
 			return remote.ThreadSummary{}, err
 		}
 	}
 	return remoteThreadSummary(th, 0), nil
 }
 
-func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment) error {
+func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string) error {
 	ss, err := h.currentSession()
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(text) == "" && len(images) == 0 {
+	if strings.TrimSpace(text) == "" && len(images) == 0 && len(files) == 0 {
 		return errors.New("message text is empty")
 	}
-	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images)})
+	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images), Files: files})
+}
+
+func (h remoteHost) ListFiles(ctx context.Context, query string) ([]remote.FileItem, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	listed := h.s.listed(ctx, ss, 3*time.Second)
+	matches := findFiles(listed, query)
+	if len(matches) > 50 {
+		matches = matches[:50]
+	}
+	out := make([]remote.FileItem, 0, len(matches))
+	for _, f := range matches {
+		out = append(out, remote.FileItem{
+			Path:  f,
+			Risky: remote.IsRiskyPath(f),
+		})
+	}
+	return out, nil
+}
+
+// allowedHomeDir returns the resolved user home directory; remote folder browsing and creation are strictly confined inside it.
+func allowedHomeDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", errors.New("home directory is unavailable")
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		return real, nil
+	}
+	return filepath.Clean(home), nil
+}
+
+func isWithinDir(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func (h remoteHost) resolveBrowseDir(ctx context.Context, requested string) (home string, target string, err error) {
+	home, err = allowedHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	dir := strings.TrimSpace(requested)
+	if dir == "" {
+		h.s.mu.Lock()
+		ss := h.s.session
+		h.s.mu.Unlock()
+		if ss != nil {
+			dir = filepath.Dir(ss.project.Folder)
+		} else if projects, perr := h.s.cfg.Store.Projects(ctx); perr == nil && len(projects) > 0 {
+			dir = filepath.Dir(projects[0].Folder)
+		} else {
+			dir = home
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(home, dir)
+	}
+	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
+	if err != nil {
+		return "", "", errors.New("folder not found")
+	}
+	if !isWithinDir(home, realDir) {
+		return "", "", errors.New("only folders inside your home directory can be opened remotely")
+	}
+	info, err := os.Stat(realDir)
+	if err != nil || !info.IsDir() {
+		return "", "", errors.New("that path is not a folder")
+	}
+	return home, realDir, nil
+}
+
+func (h remoteHost) ListFolders(ctx context.Context, dir string) (remote.FolderListResponse, error) {
+	home, current, err := h.resolveBrowseDir(ctx, dir)
+	if err != nil {
+		return remote.FolderListResponse{}, err
+	}
+	rawEntries, err := os.ReadDir(current)
+	if err != nil {
+		return remote.FolderListResponse{}, errors.New("could not read that folder")
+	}
+	entries := make([]remote.FolderEntry, 0, len(rawEntries))
+	for _, de := range rawEntries {
+		name := de.Name()
+		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "Library" {
+			continue
+		}
+		full := filepath.Join(current, name)
+		realFull, rerr := filepath.EvalSymlinks(full)
+		if rerr != nil || !isWithinDir(home, realFull) {
+			continue
+		}
+		info, serr := os.Stat(realFull)
+		if serr != nil || !info.IsDir() {
+			continue
+		}
+		entries = append(entries, remote.FolderEntry{Name: name, Path: realFull})
+		if len(entries) >= 120 {
+			break
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+	})
+	canGoUp := current != home
+	parent := ""
+	if canGoUp {
+		p := filepath.Dir(current)
+		if isWithinDir(home, p) {
+			parent = p
+		} else {
+			canGoUp = false
+		}
+	}
+	return remote.FolderListResponse{
+		Current: current,
+		Parent:  parent,
+		CanGoUp: canGoUp,
+		Entries: entries,
+	}, nil
+}
+
+func (h remoteHost) CreateProject(ctx context.Context, parent, name string) (remote.RemoteState, error) {
+	home, base, err := h.resolveBrowseDir(ctx, parent)
+	if err != nil {
+		return remote.RemoteState{}, err
+	}
+	relBase, err := filepath.Rel(home, base)
+	if err != nil {
+		return remote.RemoteState{}, errors.New("invalid parent folder")
+	}
+	// Use os.OpenRoot on home so symlinks cannot escape outside the user's home directory.
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return remote.RemoteState{}, errors.New("could not access home directory")
+	}
+	defer func() { _ = root.Close() }()
+	relTarget := filepath.Join(relBase, name)
+	if relBase == "." {
+		relTarget = name
+	}
+	if err := root.Mkdir(relTarget, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return remote.RemoteState{}, errors.New("a folder with that name already exists")
+		}
+		return remote.RemoteState{}, errors.New("could not create folder")
+	}
+	full := filepath.Join(base, name)
+	// Still pass sure=false so wide-folder checks remain desktop-only.
+	if _, err := h.s.openProjectFolder(ctx, full, false); err != nil {
+		return remote.RemoteState{}, err
+	}
+	h.s.remote.Notify("state", map[string]string{"reason": "project"})
+	return h.State(ctx)
 }
 
 func (h remoteHost) Diffs(ctx context.Context, threadID string) ([]remote.RawDiff, error) {

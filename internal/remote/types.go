@@ -352,10 +352,38 @@ type DiffFileView struct {
 	Truncated bool   `json:"truncated"`
 }
 
+// AgentSummary is a safe read-only summary of a configured agent for the mobile New thread picker.
+type AgentSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	IsDefault bool   `json:"isDefault,omitempty"`
+}
+
+// FileItem is one project file entry returned by GET /remote/api/files.
+type FileItem struct {
+	Path  string `json:"path"`
+	Risky bool   `json:"risky,omitempty"`
+}
+
+// FolderEntry is one visible subdirectory returned by GET /remote/api/folders.
+type FolderEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// FolderListResponse is returned by GET /remote/api/folders (always confined inside the user's home directory).
+type FolderListResponse struct {
+	Current string        `json:"current"`
+	Parent  string        `json:"parent,omitempty"`
+	CanGoUp bool          `json:"canGoUp"`
+	Entries []FolderEntry `json:"entries"`
+}
+
 // RemoteState is returned by GET /remote/api/state.
 type RemoteState struct {
 	Project      *store.Project  `json:"project"`
 	Projects     []store.Project `json:"projects"`
+	Agents       []AgentSummary  `json:"agents"`
 	Threads      []ThreadSummary `json:"threads"`
 	PendingGates []GateView      `json:"pendingGates"`
 	AppRunning   bool            `json:"appRunning"`
@@ -410,8 +438,11 @@ type Host interface {
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
-	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error)
-	SendThread(ctx context.Context, id, text string, images []ImageAttachment) error
+	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
+	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string) error
+	ListFiles(ctx context.Context, query string) ([]FileItem, error)
+	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
+	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)
 	Diffs(ctx context.Context, threadID string) ([]RawDiff, error)
 	Screenshot(ctx context.Context) ([]byte, error)
 }

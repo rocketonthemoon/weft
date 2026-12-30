@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -983,12 +984,15 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/logout", m.handleLogout)
 	mux.HandleFunc("GET /remote/api/state", m.handleState)
 	mux.HandleFunc("POST /remote/api/project/open", m.handleProjectOpen)
+	mux.HandleFunc("POST /remote/api/project/create", m.handleProjectCreate)
+	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
 	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
+	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
 	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
 	mux.HandleFunc("GET /remote/ws", m.handleWS)
 }
@@ -1580,6 +1584,114 @@ func (m *Manager) handleThreadStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// MaxPromptFiles caps how many project file references can be attached per remote prompt.
+const MaxPromptFiles = 10
+
+func sanitizeRemoteFiles(in []string) ([]string, error) {
+	if len(in) > MaxPromptFiles {
+		return nil, fmt.Errorf("You can attach up to %d files per message.", MaxPromptFiles)
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		f := strings.TrimSpace(raw)
+		if f == "" {
+			continue
+		}
+		if strings.ContainsRune(f, 0) || strings.Contains(f, "\\") || strings.HasPrefix(f, "/") {
+			return nil, errors.New("Invalid file path.")
+		}
+		if len(f) > 512 {
+			return nil, errors.New("File path is too long.")
+		}
+		clean := path.Clean(f)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			return nil, errors.New("File path must stay inside the project.")
+		}
+		for _, seg := range strings.Split(clean, "/") {
+			if seg == ".." || seg == "" {
+				return nil, errors.New("File path must stay inside the project.")
+			}
+		}
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
+func (m *Manager) handleFolders(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeApprove, false, false)
+	if !ok {
+		return
+	}
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if len(dir) > 1024 {
+		writeErr(w, http.StatusBadRequest, "Folder path is too long.")
+		return
+	}
+	res, err := m.cfg.Host.ListFolders(r.Context(), dir)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if res.Entries == nil {
+		res.Entries = []FolderEntry{}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (m *Manager) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Parent string `json:"parent"`
+		Name   string `json:"name"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") ||
+		strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) || len([]rune(name)) > 120 {
+		writeErr(w, http.StatusBadRequest, "Choose a simple folder name without slashes or a leading dot.")
+		return
+	}
+	state, err := m.cfg.Host.CreateProject(r.Context(), strings.TrimSpace(in.Parent), name)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "project/create", name, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "project/create", name, "ok", "")
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (m *Manager) handleFiles(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) > 200 {
+		q = q[:200]
+	}
+	files, err := m.cfg.Host.ListFiles(r.Context(), q)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if files == nil {
+		files = []FileItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+}
+
 func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
 	if !ok {
@@ -1590,6 +1702,7 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		AgentID     string             `json:"agentId"`
 		Text        string             `json:"text"`
 		Images      []RemoteImageInput `json:"images"`
+		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
@@ -1605,8 +1718,13 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+	files, err := sanitizeRemoteFiles(in.Files)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
 		return
 	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -1647,7 +1765,7 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
-	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images)
+	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images, files)
 	if err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
@@ -1673,6 +1791,7 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		ID          string             `json:"id"`
 		Text        string             `json:"text"`
 		Images      []RemoteImageInput `json:"images"`
+		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
@@ -1692,8 +1811,13 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+	files, err := sanitizeRemoteFiles(in.Files)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
 		return
 	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -1733,7 +1857,7 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
-	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images); err != nil {
+	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images, files); err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
 		return

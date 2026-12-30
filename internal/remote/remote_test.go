@@ -97,20 +97,51 @@ func (f *fakeHost) StopThread(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error) {
+func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.newThreads = append(f.newThreads, agentID+":"+text)
+	f.newThreads = append(f.newThreads, agentID+":"+text+strings.Join(files, ","))
 	f.sentImages = append(f.sentImages, images...)
 	return ThreadSummary{ID: "t-new", Agent: agentID, Title: text, Status: "starting"}, nil
 }
 
-func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment) error {
+func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment, files []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sentPrompts = append(f.sentPrompts, id+":"+text)
+	f.sentPrompts = append(f.sentPrompts, id+":"+text+strings.Join(files, ","))
 	f.sentImages = append(f.sentImages, images...)
 	return nil
+}
+
+func (f *fakeHost) ListFiles(_ context.Context, query string) ([]FileItem, error) {
+	all := []FileItem{{Path: "src/app.ts"}, {Path: "README.md"}, {Path: ".env.local", Risky: true}}
+	if query == "" {
+		return all, nil
+	}
+	var out []FileItem
+	for _, it := range all {
+		if strings.Contains(strings.ToLower(it.Path), strings.ToLower(query)) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeHost) ListFolders(_ context.Context, _ string) (FolderListResponse, error) {
+	return FolderListResponse{
+		Current: "/Users/dev/projects",
+		Parent:  "/Users/dev",
+		CanGoUp: true,
+		Entries: []FolderEntry{{Name: "demo", Path: "/Users/dev/projects/demo"}},
+	}, nil
+}
+
+func (f *fakeHost) CreateProject(_ context.Context, parent, name string) (RemoteState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := parent + "/" + name
+	f.state.Project = &store.Project{ID: 99, Folder: p, Name: name}
+	return f.state, nil
 }
 
 func (f *fakeHost) Diffs(_ context.Context, _ string) ([]RawDiff, error) {
@@ -1042,6 +1073,44 @@ func TestImageValidationStrippingAndRouteBodyLimit(t *testing.T) {
 	bigFolder := strings.Repeat("a", 300<<10)
 	if rr := doReq(h, http.MethodPost, "/remote/api/project/open", tok, map[string]string{"folder": bigFolder}, nil); rr.Code != http.StatusBadRequest {
 		t.Fatalf("oversized non-image route returned %d, want 400", rr.Code)
+	}
+}
+
+func TestFilesAgentsAndFoldersAPI(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "phone")
+	hdr := map[string]string{"X-Weft-Remote": "1"}
+
+	if rr := doReq(h, http.MethodGet, "/remote/api/files?q=app", tok, nil, nil); rr.Code != http.StatusOK {
+		t.Fatalf("/remote/api/files = %d (%s)", rr.Code, rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), "src/app.ts") {
+		t.Fatalf("expected src/app.ts in files response: %s", rr.Body.String())
+	}
+	// Traversal / absolute / backslash / >10 files must be rejected cleanly.
+	for _, bad := range [][]string{{"../etc/passwd"}, {"/etc/passwd"}, {"src\\a.ts"}, {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "", "files": bad}, hdr)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bad files %v, got %d (%s)", bad, rr.Code, rr.Body.String())
+		}
+	}
+	// Files-only prompt works when path is valid.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "", "files": []string{"src/app.ts"}}, hdr); rr.Code != http.StatusOK {
+		t.Fatalf("files-only send = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// Folder browse works for approve+ scope.
+	if rr := doReq(h, http.MethodGet, "/remote/api/folders", tok, nil, nil); rr.Code != http.StatusOK {
+		t.Fatalf("/remote/api/folders = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// Project create rejects hidden/traversal/slash names.
+	for _, badName := range []string{"", ".hidden", "../escape", "a/b", "a\\b"} {
+		rr := doReq(h, http.MethodPost, "/remote/api/project/create", tok, map[string]string{"parent": "/Users/dev/projects", "name": badName}, hdr)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bad folder name %q, got %d (%s)", badName, rr.Code, rr.Body.String())
+		}
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/project/create", tok, map[string]string{"parent": "/Users/dev/projects", "name": "new-app"}, hdr); rr.Code != http.StatusOK {
+		t.Fatalf("project create = %d (%s)", rr.Code, rr.Body.String())
 	}
 }
 

@@ -4,17 +4,20 @@
   import {
     ApiError,
     answerGate,
+    listFiles,
     sendThreadMessage,
     stopThread,
     type ConnState,
     type PendingAttachment,
     type RemoteEntry,
+    type RemoteFileItem,
     type RemoteGate,
     type RemoteImageInput,
     type RemoteScope,
     type RemoteThreadSummary,
     type SubagentSummary,
   } from "./api.ts";
+  import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
   const MAX_IMAGES = 4;
@@ -41,9 +44,11 @@
     threadError = "",
     draft = "",
     attachments = [],
+    files = [],
     idempotencyKey = "",
     onDraftChange,
     onAttachmentsChange,
+    onFilesChange,
     onRotateIdempotencyKey,
     onback,
     ondiffs,
@@ -64,9 +69,11 @@
     threadError?: string;
     draft?: string;
     attachments?: PendingAttachment[];
+    files?: string[];
     idempotencyKey?: string;
     onDraftChange?: (text: string) => void;
     onAttachmentsChange?: (list: PendingAttachment[]) => void;
+    onFilesChange?: (list: string[]) => void;
     onRotateIdempotencyKey?: () => void;
     onback: () => void;
     ondiffs: () => void;
@@ -90,6 +97,14 @@
 
   let attachBusy = $state(false);
   let attachError = $state("");
+  let showFilePicker = $state(false);
+  let fileQuery = $state("");
+  let fileResults = $state<RemoteFileItem[]>([]);
+  let fileLoading = $state(false);
+  let fileError = $state("");
+  let fileSearchTimer: number | null = null;
+  let fileAbort: AbortController | null = null;
+  const MAX_FILES = 10;
   let sending = $state(false);
   let sendError = $state("");
   let stopping = $state(false);
@@ -103,7 +118,7 @@
   const canApprove = $derived(scope === "approve" || scope === "prompt");
   const canPrompt = $derived(scope === "prompt");
   const canSend = $derived(
-    canPrompt && !sending && !attachBusy && (draft.trim().length > 0 || attachments.length > 0),
+    canPrompt && !sending && !attachBusy && (draft.trim().length > 0 || attachments.length > 0 || files.length > 0),
   );
 
   const activeTool = $derived.by(() => {
@@ -432,10 +447,88 @@
     if (!next.length && !draft.trim()) onRotateIdempotencyKey?.();
   }
 
+  function openFilePicker() {
+    showFilePicker = true;
+    fileQuery = "";
+    fileError = "";
+    void fetchFileResults("");
+  }
+
+  function closeFilePicker() {
+    showFilePicker = false;
+    if (fileSearchTimer !== null) {
+      window.clearTimeout(fileSearchTimer);
+      fileSearchTimer = null;
+    }
+    fileAbort?.abort();
+    fileAbort = null;
+  }
+
+  async function fetchFileResults(q: string) {
+    fileAbort?.abort();
+    const ac = new AbortController();
+    fileAbort = ac;
+    fileLoading = true;
+    fileError = "";
+    try {
+      const res = await listFiles(q, ac.signal);
+      if (fileAbort === ac) fileResults = res.files ?? [];
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 423) {
+        closeFilePicker();
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        closeFilePicker();
+        onunauthorized?.();
+        return;
+      }
+      fileError = err instanceof Error ? err.message : "Could not load project files.";
+    } finally {
+      if (fileAbort === ac) fileLoading = false;
+    }
+  }
+
+  function handleFileSearchInput(e: Event) {
+    const val = (e.currentTarget as HTMLInputElement).value;
+    fileQuery = val;
+    if (fileSearchTimer !== null) window.clearTimeout(fileSearchTimer);
+    fileSearchTimer = window.setTimeout(() => {
+      fileSearchTimer = null;
+      void fetchFileResults(val);
+    }, 180);
+  }
+
+  function togglePickedFile(filePath: string) {
+    if (files.includes(filePath)) {
+      onFilesChange?.(files.filter((f) => f !== filePath));
+      if (attachError.includes("files per message")) attachError = "";
+      return;
+    }
+    if (files.length >= MAX_FILES) {
+      fileError = `You can attach up to ${MAX_FILES} files per message.`;
+      return;
+    }
+    fileError = "";
+    onFilesChange?.([...files, filePath]);
+  }
+
+  function removePickedFile(filePath: string) {
+    onFilesChange?.(files.filter((f) => f !== filePath));
+    if (attachError.includes("files per message")) attachError = "";
+  }
+
+  function baseName(p: string): string {
+    const idx = p.lastIndexOf("/");
+    return idx >= 0 ? p.slice(idx + 1) : p;
+  }
+
   function handleDraftInput(e: Event) {
     const val = (e.currentTarget as HTMLTextAreaElement).value;
     onDraftChange?.(val);
-    if (!val.trim() && !attachments.length) onRotateIdempotencyKey?.();
+    if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
   }
 
   // Stable key per gate (not ephemeral nonce) so double-taps/rerenders keep lock & notice intact.
@@ -605,10 +698,12 @@
         text,
         images.length ? images : undefined,
         idempotencyKey || undefined,
+        files.length ? files : undefined,
       );
       for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
       onDraftChange?.("");
       onAttachmentsChange?.([]);
+      onFilesChange?.([]);
       onRotateIdempotencyKey?.();
       attachError = "";
       onrefresh();
@@ -695,7 +790,7 @@
       <h1 title={thread.title || "Untitled thread"}>{thread.title || "Untitled thread"}</h1>
       <div class="status-line">
         <StatusDot status={thread.status} label={statusText} />
-        <span>{statusText}</span>
+        <span>{statusText}{#if thread.agent} · {thread.agent}{/if}</span>
       </div>
     </div>
     {#if isWorking && canApprove}
@@ -1186,7 +1281,36 @@
       </div>
     {/if}
 
+    {#if files.length > 0}
+      <div class="file-strip" aria-label="Attached files">
+        {#each files as f (f)}
+          <span class="file-chip" title={f}>
+            <i aria-hidden="true" class="codicon codicon-file-code"></i>
+            <span class="file-chip-name mono">{baseName(f)}</span>
+            <button
+              class="file-chip-rm"
+              type="button"
+              aria-label="Remove {f}"
+              onclick={() => removePickedFile(f)}
+            >
+              <i aria-hidden="true" class="codicon codicon-close"></i>
+            </button>
+          </span>
+        {/each}
+      </div>
+    {/if}
+
     <form class="composer" onsubmit={handleSend}>
+      <button
+        class="icon-btn attach-btn"
+        type="button"
+        aria-label="Attach project file"
+        title="Attach project file"
+        disabled={sending || files.length >= MAX_FILES}
+        onclick={openFilePicker}
+      >
+        <i aria-hidden="true" class="codicon codicon-file-code"></i>
+      </button>
       <input
         bind:this={fileInputEl}
         class="sr"
@@ -1233,7 +1357,211 @@
   {/if}
 </div>
 
+{#if showFilePicker}
+  <MobileSheet label="Attach project files" onclose={closeFilePicker}>
+    <div class="file-picker">
+      <input
+        class="file-search"
+        data-first
+        type="search"
+        placeholder="Filter project files…"
+        aria-label="Filter project files"
+        value={fileQuery}
+        oninput={handleFileSearchInput}
+      />
+      {#if fileError}
+        <p class="file-err" role="alert">{fileError}</p>
+      {/if}
+      {#if fileLoading && !fileResults.length}
+        <p class="file-empty">Loading files…</p>
+      {:else if !fileResults.length}
+        <p class="file-empty">No matching files.</p>
+      {:else}
+        <ul class="file-list">
+          {#each fileResults as item (item.path)}
+            {@const picked = files.includes(item.path)}
+            <li>
+              <button
+                class="file-row"
+                class:picked
+                type="button"
+                onclick={() => togglePickedFile(item.path)}
+              >
+                <i aria-hidden="true" class="codicon codicon-{picked ? 'check' : 'file-code'}"></i>
+                <span class="file-row-path mono" title={item.path}><bdi>{item.path}</bdi></span>
+                {#if item.risky}
+                  <span class="file-risk">Sensitive</span>
+                {/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="file-foot">
+        <span class="file-count">{files.length}/{MAX_FILES} selected</span>
+        <button class="btn btn-primary" type="button" onclick={closeFilePicker}>Done</button>
+      </div>
+    </div>
+  </MobileSheet>
+{/if}
+
 <style>
+  .file-strip {
+    display: flex;
+    gap: 6px;
+    padding: 6px 10px 2px;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    flex: none;
+  }
+
+  .file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 0 2px 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-size: 12px;
+    flex: none;
+    max-width: 220px;
+  }
+
+  .file-chip i {
+    font-size: 14px;
+    color: var(--ink-3);
+    flex: none;
+  }
+
+  .file-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-chip-rm {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--ink-3);
+    flex: none;
+  }
+
+  .file-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .file-search {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--edge-2);
+    border-radius: 2px;
+    background: var(--field);
+    color: var(--ink-hi);
+    font-size: 16px;
+  }
+
+  .file-search:focus-visible {
+    border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .file-err {
+    margin: 0;
+    color: var(--madder);
+    font-size: 13px;
+  }
+
+  .file-empty {
+    margin: 0;
+    padding: 16px 0;
+    color: var(--ink-3);
+    font-size: 13px;
+  }
+
+  .file-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 48dvh;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+  }
+
+  .file-list li {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 6px;
+    text-align: left;
+    color: var(--ink);
+  }
+
+  .file-row.picked {
+    background: var(--raised);
+    color: var(--ink-hi);
+  }
+
+  .file-row i {
+    font-size: 14px;
+    flex: none;
+    color: var(--ink-3);
+  }
+
+  .file-row.picked i {
+    color: var(--lichen);
+  }
+
+  .file-row-path {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .file-risk {
+    flex: none;
+    padding: 1px 6px;
+    border: 1px solid var(--weld);
+    border-radius: 2px;
+    color: var(--weld);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .file-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .file-count {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
   .thread-view {
     display: flex;
     flex-direction: column;
