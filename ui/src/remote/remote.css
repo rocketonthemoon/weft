@@ -49,46 +49,6 @@
   --safe-l: env(safe-area-inset-left, 0px);
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-  --ink: #262624;
-  --ink-hi: #111110;
-  --ink-2: #3d3d3a;
-  --ink-3: #5b5b57;
-  --off: #7a7a75;
-  --panel: #f5f4f0;
-  --bg: #ecebe6;
-  --field: #ffffff;
-  --well: #faf9f6;
-  --raised: #e5e4de;
-  --over: #dcdbd4;
-  --table: #d0cfc8;
-  --line: #d4d3cc;
-  --line-2: #b5b4ac;
-  --rib: #b5b4ac;
-  --edge: #8a8a83;
-  --edge-2: #76766f;
-  --edge-3: #66665f;
-  --edge-off: #c2c1ba;
-  --hover: rgb(0 0 0 / 5%);
-  --hover-2: rgb(0 0 0 / 9%);
-  --sel: #dcdbd4;
-  --blue: #111110;
-  --blue-hover: #000000;
-  --on: #f5f4f0;
-  --focus: #111110;
-  --orchil: #9e3d7a;
-  --weld: #8c6a00;
-  --madder: #b83a22;
-  --lichen: #2d6a22;
-  --type: #1a5b9c;
-  --red: var(--madder);
-  --added: #d4e8cf;
-  --taken: #f4d4cc;
-  --bad: #f8e2dc;
-  --warn: #f5eccb;
-}
-
 @font-face {
   font-family: Inter;
   font-weight: 100 900;
@@ -116,6 +76,8 @@ body {
   font-feature-settings: "cv11", "cv05", "ss03", "tnum";
   font-optical-sizing: none;
   overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 code,
@@ -140,7 +102,11 @@ button {
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+
+button:active:enabled:not(.thread-row, .proj-row, [role="tab"]) {
+  transform: scale(0.97);
 }
 
 button:disabled {
@@ -151,6 +117,27 @@ button:disabled {
   button {
     transition: none;
   }
+  button:active:enabled {
+    transform: none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  background: var(--edge) content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink-3);
+}
+
+::-webkit-scrollbar-corner {
+  background: none;
 }
 
 :focus-visible {
@@ -158,7 +145,7 @@ button:disabled {
   outline-offset: -2px;
 }
 
-button.btn-primary:focus-visible {
+:is(button.btn-primary, .q-opt.on):focus-visible {
   outline-offset: 2px;
 }
 
@@ -172,7 +159,7 @@ button.btn-primary:focus-visible {
   opacity: 1;
 }
 
-/* Unified sharp native select matching desktop Weft .picker */
+/* Unified sharp native select matching desktop weft .picker */
 .picker {
   position: relative;
   display: flex;
@@ -279,7 +266,7 @@ option {
 .btn-danger:hover:enabled,
 .btn-danger:active:enabled {
   background: var(--madder);
-  color: var(--on);
+  color: var(--panel);
 }
 
 .btn-ghost {
@@ -326,6 +313,8 @@ option {
   color: var(--ink-hi);
   font-size: 16px; /* avoids iOS zoom on focus */
   line-height: 20px;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .text-input:focus-visible {
@@ -352,8 +341,6 @@ option {
   font-size: 11px;
   line-height: 16px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 

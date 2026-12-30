@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Diffs & Screenshot view for a thread.
+  // Diffs & Screenshot view for a thread, aligned with ui/src/live/DiffLines.svelte.
   import { ApiError, getDiffs, getScreenshot, type RemoteDiffFile } from "./api.ts";
 
   let {
@@ -19,6 +19,7 @@
   let loadingDiffs = $state(false);
   let diffError = $state("");
   let expanded = $state<Record<string, boolean>>({});
+  let wrapLines = $state(false);
 
   let shotUrl = $state("");
   let shotLoading = $state(false);
@@ -66,7 +67,7 @@
       shotZoom = false;
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
-        shotNote = "Screenshots are disabled on your Mac. Enable them in Settings → Remote.";
+        shotNote = "Screenshots are disabled on your Mac. Enable them in Settings › Remote.";
       } else if (err instanceof ApiError && err.status === 409) {
         shotNote = "The weft desktop window is closed or hidden. Open it on your Mac to capture a screenshot.";
       } else {
@@ -77,12 +78,31 @@
     }
   }
 
-  function classifyLine(line: string): "add" | "del" | "hunk" | "meta" | "ctx" {
-    if (line.startsWith("+++") || line.startsWith("---")) return "meta";
-    if (line.startsWith("@@")) return "hunk";
-    if (line.startsWith("+")) return "add";
-    if (line.startsWith("-")) return "del";
-    return "ctx";
+  interface ParsedLine {
+    kind: "add" | "del" | "hunk" | "meta" | "ctx";
+    op: string;
+    text: string;
+  }
+
+  function parsePatchLines(patch: string): ParsedLine[] {
+    return patch.split("\n").map((line) => {
+      if (line.startsWith("+++") || line.startsWith("---")) {
+        return { kind: "meta", op: " ", text: line };
+      }
+      if (line.startsWith("@@")) {
+        return { kind: "hunk", op: "@", text: line };
+      }
+      if (line.startsWith("+")) {
+        return { kind: "add", op: "+", text: line.slice(1) || " " };
+      }
+      if (line.startsWith("-")) {
+        return { kind: "del", op: "−", text: line.slice(1) || " " };
+      }
+      if (line.startsWith(" ")) {
+        return { kind: "ctx", op: " ", text: line.slice(1) || " " };
+      }
+      return { kind: "ctx", op: " ", text: line || " " };
+    });
   }
 
   const totalAdded = $derived(files.reduce((sum, f) => sum + (f.added || 0), 0));
@@ -95,7 +115,7 @@
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
     </button>
     <div class="title-wrap">
-      <h1>Diffs &amp; Screenshot</h1>
+      <h1>Diffs &amp; screenshot</h1>
       <p class="subtitle">{threadTitle || "Thread"}</p>
     </div>
     {#if tab === "changes"}
@@ -152,11 +172,21 @@
         </div>
       {:else}
         <div class="summary-bar">
-          <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
-          <span class="counts mono">
-            <span class="add">+{totalAdded}</span>
-            <span class="del">−{totalRemoved}</span>
-          </span>
+          <div class="sum-left">
+            <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
+            <span class="counts mono">
+              {#if totalAdded}<span class="add">+{totalAdded}</span>{/if}
+              {#if totalRemoved}<span class="del">−{totalRemoved}</span>{/if}
+            </span>
+          </div>
+          <button
+            class="wrap-btn"
+            type="button"
+            aria-pressed={wrapLines}
+            onclick={() => (wrapLines = !wrapLines)}
+          >
+            {wrapLines ? "Wrap: on" : "Wrap: off"}
+          </button>
         </div>
         <ul class="file-list">
           {#each files as file (file.path)}
@@ -166,16 +196,17 @@
                 class="file-head"
                 type="button"
                 aria-expanded={isOpen}
+                title={file.path}
                 onclick={() => toggleFile(file.path)}
               >
                 <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'}"></i>
-                <span class="file-path mono">{file.path}</span>
+                <span class="file-path mono"><bdi>{file.path}</bdi></span>
                 {#if file.redacted}
-                  <span class="pill warn">redacted</span>
+                  <span class="pill warn">Redacted</span>
                 {/if}
                 <span class="counts mono">
-                  <span class="add">+{file.added}</span>
-                  <span class="del">−{file.removed}</span>
+                  {#if file.added}<span class="add">+{file.added}</span>{/if}
+                  {#if file.removed}<span class="del">−{file.removed}</span>{/if}
                 </span>
               </button>
               {#if isOpen}
@@ -187,7 +218,18 @@
                     </div>
                   {/if}
                   {#if file.patch}
-                    <pre class="patch mono">{#each file.patch.split("\n") as line, i (i)}<span class="pline {classifyLine(line)}">{line || " "}</span>{/each}</pre>
+                    <div class="lines" class:wrap={wrapLines}>
+                      <div class="in">
+                        {#each parsePatchLines(file.patch) as line, i (i)}
+                          <div class="pline {line.kind}">
+                            {#if line.kind === "add" || line.kind === "del" || line.kind === "ctx"}
+                              <span class="op" aria-hidden="true">{line.op}</span>
+                            {/if}
+                            <span class="t">{line.text}</span>
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
                   {:else}
                     <p class="no-patch">No patch text available.</p>
                   {/if}
@@ -202,7 +244,7 @@
         {#if !allowScreenshots && !shotUrl && !shotNote}
           <div class="notice">
             <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-            <span>Screenshots may be disabled on your Mac. Enable them in Settings → Remote to capture the desktop window.</span>
+            <span>Screenshots may be disabled on your Mac. Enable them in Settings › Remote to capture the desktop window.</span>
           </div>
         {/if}
 
@@ -338,11 +380,35 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 16px;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 8px 4px 16px;
     background: var(--raised);
     border-bottom: 1px solid var(--line);
     font-size: 12px;
     color: var(--ink-2);
+  }
+
+  .sum-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .wrap-btn {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .wrap-btn[aria-pressed="true"] {
+    border-color: var(--ink-hi);
+    color: var(--ink-hi);
   }
 
   .counts {
@@ -396,16 +462,18 @@
   .file-path {
     flex: 1;
     min-width: 0;
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--ink-hi);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    direction: rtl;
+    text-align: left;
   }
 
   .patch-wrap {
     border-top: 1px solid var(--line);
-    background: var(--well);
+    background: var(--panel);
   }
 
   .trunc-note {
@@ -420,40 +488,75 @@
     line-height: 17px;
   }
 
-  .patch {
-    margin: 0;
-    padding: 8px 0;
+  .lines {
     overflow-x: auto;
-    font-size: 12px;
-    line-height: 19px;
+    padding: 6px 0;
+    background: var(--panel);
+    font: 12px/21px var(--mono);
     user-select: text;
     -webkit-user-select: text;
     -webkit-overflow-scrolling: touch;
   }
 
-  .pline {
-    display: block;
-    padding: 0 12px;
-    white-space: pre;
+  .in {
     min-width: max-content;
   }
 
+  .pline {
+    display: flex;
+    white-space: pre;
+    color: var(--ink);
+  }
+
+  .op {
+    flex: none;
+    width: 28px;
+    text-align: center;
+    font-weight: 700;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .t {
+    padding-right: 12px;
+  }
+
+  .lines.wrap .in {
+    min-width: 0;
+  }
+
+  .lines.wrap .t {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .pline.add {
-    background: color-mix(in srgb, var(--added) 55%, var(--well));
+    background: color-mix(in srgb, var(--added) 55%, var(--bg));
+    color: var(--ink-hi);
+  }
+
+  .pline.add .op {
     color: var(--lichen);
   }
 
   .pline.del {
-    background: color-mix(in srgb, var(--taken) 55%, var(--well));
+    background: color-mix(in srgb, var(--taken) 55%, var(--bg));
+    color: var(--ink-hi);
+  }
+
+  .pline.del .op {
     color: var(--madder);
   }
 
   .pline.hunk {
+    padding: 0 12px;
     background: var(--raised);
     color: var(--type);
   }
 
   .pline.meta {
+    padding: 0 12px;
     color: var(--ink-3);
   }
 
@@ -480,7 +583,7 @@
   }
 
   .empty i {
-    font-size: 20px;
+    font-size: 16px;
   }
 
   .shot-pane {

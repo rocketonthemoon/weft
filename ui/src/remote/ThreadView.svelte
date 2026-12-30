@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Thread detail view with entry stream, prominent Approval Cards, Agent ask Cards, and scope-gated composer.
+  // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
   import {
     ApiError,
     answerGate,
@@ -33,6 +33,7 @@
   } = $props();
 
   let streamEl = $state<HTMLElement>();
+  let composerEl = $state<HTMLTextAreaElement>();
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -88,6 +89,15 @@
       }
     }
     lastCount = count;
+  });
+
+  // Fallback auto-grow for browsers without CSS field-sizing: content.
+  $effect(() => {
+    void draft;
+    if (!composerEl) return;
+    if (typeof CSS !== "undefined" && CSS.supports("field-sizing", "content")) return;
+    composerEl.style.height = "auto";
+    composerEl.style.height = `${Math.min(120, Math.max(44, composerEl.scrollHeight))}px`;
   });
 
   function gateKey(gate: RemoteGate): string {
@@ -150,7 +160,7 @@
     const nonce = payload.nonce || gate.nonce || gate.choices?.find((c) => c.nonce)?.nonce || "";
     if (!canApprove || submittingGate[key]) return;
     if (!nonce) {
-      gateNotice = { ...gateNotice, [key]: "Missing approval nonce. Refreshing…" };
+      gateNotice = { ...gateNotice, [key]: "This approval expired. Refreshing…" };
       onrefresh();
       return;
     }
@@ -241,19 +251,41 @@
     openThoughts = { ...openThoughts, [id]: !openThoughts[id] };
   }
 
-  function toolIcon(kind = ""): string {
-    return (
-      {
-        read: "eye",
-        search: "search",
-        fetch: "globe",
-        think: "lightbulb",
-        execute: "terminal",
-        edit: "edit",
-        delete: "trash",
-        move: "arrow-right",
-      }[kind] ?? "tools"
-    );
+  // Matches ui/src/live/ToolCard.svelte icon maps.
+  const toolKindIcons: Record<string, string> = {
+    read: "eye",
+    search: "search",
+    fetch: "globe",
+    think: "lightbulb",
+    execute: "terminal",
+    edit: "edit",
+    delete: "trash",
+    move: "arrow-right",
+    switch_mode: "arrow-swap",
+  };
+
+  const ownToolIcons: Record<string, string> = {
+    terminal: "terminal",
+    git: "git-branch",
+    web: "globe",
+    page: "browser",
+    canvas: "browser",
+    agents: "hubot",
+    thread: "hubot",
+    comment: "comment",
+    comments: "comment",
+    app: "debug-restart",
+  };
+
+  function toolIcon(kind = "", words = "", weft = ""): string {
+    if (words || weft) return ownToolIcons[weft.split("_")[0] ?? ""] ?? "layout";
+    return toolKindIcons[kind] ?? "tools";
+  }
+
+  function planIcon(status: string): string {
+    if (status === "completed" || status === "done") return "pass";
+    if (status === "in_progress") return "primitive-square";
+    return "circle-outline";
   }
 </script>
 
@@ -296,7 +328,7 @@
 
     {#each entries as entry (entry.id)}
       {#if entry.type === "user"}
-        <article class="msg user-msg">
+        <article class="request">
           <div class="msg-label">You</div>
           <div class="msg-body">{entry.text ?? ""}</div>
           {#if entry.files?.length}
@@ -308,12 +340,12 @@
           {/if}
         </article>
       {:else if entry.type === "text"}
-        <article class="msg agent-msg">
+        <article class="on-thread agent-msg">
           <div class="msg-body">{entry.text ?? ""}</div>
         </article>
       {:else if entry.type === "thought"}
         {@const isOpen = !!openThoughts[entry.id]}
-        <div class="thought-card">
+        <div class="on-thread thought-card">
           <button
             class="thought-head"
             type="button"
@@ -331,7 +363,7 @@
         {@const t = entry.tool}
         {@const isOpen = !!openTools[entry.id]}
         {@const hasDetails = !!(t.output || t.command || t.path || t.why)}
-        <div class="tool-card">
+        <div class="on-thread tool-card">
           <button
             class="tool-head"
             type="button"
@@ -339,14 +371,14 @@
             disabled={!hasDetails}
             onclick={() => toggleTool(entry.id)}
           >
-            <i aria-hidden="true" class="codicon codicon-{toolIcon(t.kind)}"></i>
+            <i aria-hidden="true" class="codicon codicon-{toolIcon(t.kind, t.words, t.weft)}"></i>
             <span class="tool-title" class:mono={t.kind === "execute" || !!t.command}>
               {t.words || t.title || t.command || "Tool"}
             </span>
             {#if t.status === "failed" || t.status === "rejected"}
               <span class="pill bad">{t.status}</span>
             {:else if t.status === "in_progress" || t.status === "pending"}
-              <span class="pill accent">run</span>
+              <span class="pill accent">Running</span>
             {/if}
             {#if hasDetails}
               <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'} chev"></i>
@@ -373,26 +405,19 @@
           {/if}
         </div>
       {:else if entry.type === "plan" && entry.plan?.length}
-        <div class="plan-card">
+        <div class="on-thread plan-card">
           <div class="msg-label">Plan</div>
           <ul>
             {#each entry.plan as p, i (i)}
               <li class={p.status}>
-                <i
-                  aria-hidden="true"
-                  class="codicon codicon-{p.status === 'completed' || p.status === 'done'
-                    ? 'check'
-                    : p.status === 'in_progress'
-                      ? 'loading codicon-modifier-spin'
-                      : 'circle-outline'}"
-                ></i>
+                <i aria-hidden="true" class="codicon codicon-{planIcon(p.status)}"></i>
                 <span>{p.text}</span>
               </li>
             {/each}
           </ul>
         </div>
       {:else if entry.type === "checks" && entry.checks?.length}
-        <div class="plan-card">
+        <div class="on-thread plan-card">
           <div class="msg-label">Checks</div>
           <ul>
             {#each entry.checks as c, i (i)}
@@ -406,14 +431,14 @@
           </ul>
         </div>
       {:else if entry.type === "note" || entry.type === "goal"}
-        <div class="note-entry">
+        <div class="on-thread note-entry">
           <span class="msg-label">{entry.type === "goal" ? "Goal" : "Note"}</span>
           <span>{entry.text ?? ""}</span>
         </div>
       {/if}
     {/each}
 
-    <!-- Prominent Pending Gates: Approvals & Agent Questions -->
+    <!-- Prominent Pending Gates: borderless --over with 3-line top rule -->
     {#each gates as gate (gateKey(gate))}
       {@const gkey = gateKey(gate)}
       {@const busy = !!submittingGate[gkey]}
@@ -428,7 +453,7 @@
             <StatusDot status="asking" label="Question" />
             <h2>Agent asks</h2>
             {#if q?.multi}
-              <span class="pill">Multi-select</span>
+              <span class="pill">Choose one or more</span>
             {/if}
           </div>
           <p class="gate-question">{q?.text || gate.words || gate.title || "Choose an answer:"}</p>
@@ -446,7 +471,13 @@
                     disabled={!canApprove || busy}
                     onclick={() => toggleOption(gkey, opt.label)}
                   >
-                    <span class="q-num mono">{on ? "✓" : i + 1}</span>
+                    <span class="q-num mono">
+                      {#if on}
+                        <i aria-hidden="true" class="codicon codicon-check"></i>
+                      {:else}
+                        {i + 1}
+                      {/if}
+                    </span>
                     <span class="q-label">{opt.label}</span>
                   </button>
                 {:else}
@@ -508,7 +539,7 @@
           </form>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — approve on your Mac or upgrade device scope.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice}
             <p class="gate-notice">{notice}</p>
@@ -526,7 +557,7 @@
             <StatusDot status={gate.outside ? "broken" : "asking"} label="Approval required" />
             <h2>{actionVerb(gate)}</h2>
             {#if gate.outside}
-              <span class="pill bad outside-badge">OUTSIDE SANDBOX</span>
+              <span class="pill bad">Outside sandbox</span>
             {/if}
           </div>
 
@@ -542,6 +573,9 @@
             </div>
           {/if}
 
+          {#if gate.outside}
+            <p class="gate-meta outside-note"><strong>This leaves the agent's own sandbox.</strong></p>
+          {/if}
           {#if gate.dir}
             <p class="gate-meta">In <code class="mono">{gate.dir}</code></p>
           {/if}
@@ -571,7 +605,7 @@
           </div>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice}
             <p class="gate-notice">{notice}</p>
@@ -602,6 +636,7 @@
   {#if canPrompt}
     <form class="composer" onsubmit={handleSend}>
       <textarea
+        bind:this={composerEl}
         class="composer-input"
         rows="1"
         placeholder="Send a message…"
@@ -616,7 +651,7 @@
         aria-label="Send message"
         disabled={!draft.trim() || sending}
       >
-        <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'send'}"></i>
+        <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
       </button>
     </form>
   {:else}
@@ -632,7 +667,7 @@
     display: flex;
     flex-direction: column;
     height: 100dvh;
-    background: var(--bg);
+    background: var(--panel);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);
     padding-left: var(--safe-l);
@@ -668,7 +703,7 @@
   .status-line {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin-top: 2px;
     font-size: 12px;
     line-height: 15px;
@@ -687,45 +722,63 @@
   .stream {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 12px 20px;
+    padding: 12px 14px 20px 26px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     -webkit-overflow-scrolling: touch;
   }
 
   .empty {
+    margin-left: -12px;
     padding: 36px 16px;
     text-align: center;
     color: var(--ink-3);
   }
 
-  .msg {
-    padding: 11px 13px;
-    border-radius: 0;
+  /* User request: flat --over block with no perimeter border, matching AgentPanel.svelte .request */
+  .request {
+    position: relative;
+    margin: 8px -2px 2px -12px;
+    padding: 10px 12px;
+    background: var(--over);
+    color: var(--ink-hi);
+    box-shadow: 0 0 0 3px var(--panel);
     user-select: text;
     -webkit-user-select: text;
   }
 
-  .user-msg {
-    background: var(--raised);
-    border: 1px solid var(--line-2);
-    border-left: 2px solid var(--ink-hi);
+  .request:first-child {
+    margin-top: 0;
+  }
+
+  /* Agent thread rail: signature 2px --orchil left thread matching AgentPanel.svelte */
+  .on-thread {
+    position: relative;
+  }
+
+  .on-thread::before {
+    position: absolute;
+    left: -12px;
+    top: -6px;
+    bottom: -2px;
+    width: 2px;
+    background: var(--orchil);
+    content: "";
   }
 
   .agent-msg {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 4px 0;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .msg-label {
     font-size: 11px;
-    line-height: 14px;
+    line-height: 15px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     color: var(--ink-3);
-    margin-bottom: 4px;
+    margin-bottom: 3px;
   }
 
   .msg-body {
@@ -744,16 +797,14 @@
   }
 
   .file-tag {
-    font-size: 11.5px;
+    font-size: 12px;
     padding: 2px 6px;
     background: var(--well);
-    border: 1px solid var(--line-2);
     color: var(--ink-2);
   }
 
   .thought-card {
-    border: 1px solid var(--line);
-    background: var(--bg);
+    background: transparent;
   }
 
   .thought-head {
@@ -761,26 +812,30 @@
     align-items: center;
     gap: 7px;
     width: 100%;
-    min-height: 40px;
-    padding: 0 12px;
+    min-height: 44px;
+    padding: 0 4px;
     color: var(--ink-3);
-    font-size: 12.5px;
+    font-size: 13px;
     text-align: left;
   }
 
+  .thought-head i {
+    font-size: 14px;
+  }
+
   .thought-body {
-    padding: 0 12px 10px 30px;
+    padding: 0 4px 8px 22px;
     color: var(--ink-3);
-    font-size: 12.5px;
-    line-height: 18px;
+    font-size: 13px;
+    line-height: 19px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
+    -webkit-user-select: text;
   }
 
   .tool-card {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: transparent;
   }
 
   .tool-head {
@@ -789,7 +844,7 @@
     gap: 8px;
     width: 100%;
     min-height: 44px;
-    padding: 8px 12px;
+    padding: 4px 4px;
     text-align: left;
     color: var(--ink);
   }
@@ -807,34 +862,40 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .tool-title.mono {
+    color: var(--ink-hi);
   }
 
   .tool-cmd {
-    padding: 0 12px 9px 34px;
+    padding: 0 4px 6px 26px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--ink-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .tool-details {
-    border-top: 1px solid var(--line);
     background: var(--well);
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;
+    margin-bottom: 4px;
   }
 
   .tool-pre {
     margin: 0;
     font-size: 12px;
-    line-height: 17px;
+    line-height: 18px;
     color: var(--ink-hi);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
+    -webkit-user-select: text;
     max-height: 240px;
     overflow-y: auto;
   }
@@ -853,13 +914,12 @@
 
   .tool-why {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--ink-2);
   }
 
   .plan-card {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--raised);
     padding: 10px 12px;
   }
 
@@ -880,6 +940,12 @@
     color: var(--ink-2);
   }
 
+  .plan-card li i {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
+  }
+
   .plan-card li.completed,
   .plan-card li.done {
     color: var(--ink-3);
@@ -891,15 +957,15 @@
     gap: 2px;
     padding: 8px 12px;
     background: var(--raised);
-    border: 1px solid var(--line);
     font-size: 13px;
     color: var(--ink-2);
   }
 
-  /* Prominent Approval Card (Over-and-Under 3-line top rule) */
+  /* Prominent Approval Card: borderless --over with 3-line top rule matching ToolCard.svelte */
   .gate-card {
+    margin: 8px -2px 4px -12px;
     background: var(--weld-bar), var(--over);
-    border: 1px solid var(--weld);
+    box-shadow: 0 0 0 3px var(--panel);
     padding: 20px 14px 14px;
     display: flex;
     flex-direction: column;
@@ -908,7 +974,6 @@
 
   .gate-card.outside {
     background: var(--madder-bar), var(--over);
-    border-color: var(--madder);
   }
 
   .gate-head {
@@ -925,12 +990,7 @@
     font-weight: 600;
     color: var(--ink-hi);
     flex: 1;
-    min-width: 140px;
-  }
-
-  .outside-badge {
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    min-width: 120px;
   }
 
   .gate-target {
@@ -955,10 +1015,15 @@
 
   .gate-meta {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 18px;
     color: var(--ink-2);
     overflow-wrap: anywhere;
+  }
+
+  .outside-note strong {
+    color: var(--ink-hi);
+    font-weight: 600;
   }
 
   .gate-actions {
@@ -976,7 +1041,7 @@
   }
 
   .btn-reject {
-    background: var(--panel);
+    background: transparent;
     border-color: var(--ink-hi);
     color: var(--ink-hi);
   }
@@ -989,7 +1054,7 @@
 
   .gate-notice {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--weld);
     font-weight: 500;
   }
@@ -1047,6 +1112,10 @@
     color: var(--ink-2);
   }
 
+  .q-num i {
+    font-size: 14px;
+  }
+
   .q-opt.on .q-num {
     background: var(--blue);
     border-color: var(--blue);
@@ -1074,10 +1143,10 @@
   .live-status {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    margin-left: -12px;
     padding: 10px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line-2);
+    background: var(--raised);
     color: var(--ink-2);
     font-size: 13px;
   }
@@ -1094,9 +1163,9 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
+    margin-left: -12px;
     padding: 10px 12px;
     background: var(--bad);
-    border: 1px solid var(--madder);
     color: var(--ink-hi);
     font-size: 13px;
   }
@@ -1112,7 +1181,7 @@
     background: var(--bad);
     border-top: 1px solid var(--madder);
     color: var(--madder);
-    font-size: 12.5px;
+    font-size: 13px;
     flex: none;
   }
 
@@ -1139,6 +1208,9 @@
     font-size: 16px;
     line-height: 22px;
     resize: none;
+    field-sizing: content;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .composer-input:focus-visible {
@@ -1164,7 +1236,7 @@
     background: var(--panel);
     border-top: 1px solid var(--line);
     color: var(--ink-3);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
     flex: none;
   }

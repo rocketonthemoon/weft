@@ -222,7 +222,7 @@
   {:else}
     <div class="two">
       <nav aria-label="Parts of the settings" bind:this={parted}>
-        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{:else if p === "remote" && remote.badge}<b class="{remote.badge.kind}" class:dot={remote.badge.dot} title={remote.badge.title} aria-label={remote.badge.title}>{remote.badge.text}</b>{/if}</button>{/each}
+        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{:else if p === "remote" && remote.badge}<b class="{remote.badge.kind}" class:dot={remote.badge.dot} title={remote.badge.title}>{#if remote.badge.dot}<span class="sr">{remote.badge.title}</span>{:else}{remote.badge.text}{/if}</b>{/if}</button>{/each}
       </nav>
       <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
@@ -304,8 +304,8 @@
   nav button.on { background: var(--sel); color: var(--ink-hi); }
   nav i { flex: none; font-size: 14px; }
   nav b { flex: none; min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
-  nav b.madder { background: var(--madder); color: var(--on); }
-  nav b.lichen { background: var(--lichen); color: var(--on); }
+  nav b.madder { background: var(--madder); color: var(--panel); }
+  nav b.lichen { background: var(--lichen); color: var(--panel); }
   nav b.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 0; }
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }

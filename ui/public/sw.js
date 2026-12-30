@@ -1,7 +1,16 @@
 // Minimal app-shell service worker for weft remote.
 // NEVER caches /remote/api/*, /remote/ws, /live/*, or /agent/* responses.
-const CACHE_NAME = "weft-remote-shell-v1";
-const SHELL_URLS = ["/", "/remote.html", "/manifest.webmanifest", "/remote-icon.svg"];
+const CACHE_NAME = "weft-remote-shell-v2";
+const SHELL_URLS = [
+  "/",
+  "/remote.html",
+  "/manifest.webmanifest",
+  "/remote-icon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-512-maskable.png",
+];
 
 function isNeverCached(url) {
   return (
@@ -20,6 +29,10 @@ function isShellAsset(url) {
     url.pathname === "/remote.html" ||
     url.pathname === "/manifest.webmanifest" ||
     url.pathname === "/remote-icon.svg" ||
+    url.pathname === "/apple-touch-icon.png" ||
+    url.pathname === "/icon-192.png" ||
+    url.pathname === "/icon-512.png" ||
+    url.pathname === "/icon-512-maskable.png" ||
     url.pathname.startsWith("/assets/")
   );
 }

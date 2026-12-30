@@ -157,13 +157,18 @@ func newTestEnv(t *testing.T) (*Manager, *store.Store, *fakeHost, *time.Time, st
 		},
 		hasGate: true,
 	}
+	pngStub := []byte{0x89, 0x50, 0x4e, 0x47}
 	ui := fstest.MapFS{
-		"remote.html":          {Data: []byte("<html>remote pwa</html>")},
-		"live.html":            {Data: []byte("<html>DESKTOP SECRET</html>")},
-		"manifest.webmanifest": {Data: []byte(`{"name":"weft remote"}`)},
-		"remote-icon.svg":      {Data: []byte(`<svg></svg>`)},
-		"sw.js":                {Data: []byte(`self.addEventListener("fetch", () => {});`)},
-		"assets/app.js":        {Data: []byte("console.log('remote')")},
+		"remote.html":           {Data: []byte("<html>remote pwa</html>")},
+		"live.html":             {Data: []byte("<html>DESKTOP SECRET</html>")},
+		"manifest.webmanifest":  {Data: []byte(`{"name":"weft remote"}`)},
+		"remote-icon.svg":       {Data: []byte(`<svg></svg>`)},
+		"apple-touch-icon.png":  {Data: pngStub},
+		"icon-192.png":          {Data: pngStub},
+		"icon-512.png":          {Data: pngStub},
+		"icon-512-maskable.png": {Data: pngStub},
+		"sw.js":                 {Data: []byte(`self.addEventListener("fetch", () => {});`)},
+		"assets/app.js":         {Data: []byte("console.log('remote')")},
 	}
 	mgr, err := New(Config{
 		Store:    st,
@@ -282,6 +287,10 @@ func TestPWAIsolationNeverServesDesktopUI(t *testing.T) {
 		{"/remote.html", http.StatusOK, "remote pwa"},
 		{"/manifest.webmanifest", http.StatusOK, "weft remote"},
 		{"/remote-icon.svg", http.StatusOK, "<svg>"},
+		{"/apple-touch-icon.png", http.StatusOK, "PNG"},
+		{"/icon-192.png", http.StatusOK, "PNG"},
+		{"/icon-512.png", http.StatusOK, "PNG"},
+		{"/icon-512-maskable.png", http.StatusOK, "PNG"},
 		{"/sw.js", http.StatusOK, "addEventListener"},
 		{"/assets/app.js", http.StatusOK, "remote"},
 		{"/live.html", http.StatusNotFound, ""},

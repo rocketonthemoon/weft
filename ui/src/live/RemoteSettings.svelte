@@ -50,7 +50,7 @@
   const stateLabel = $derived.by(() => {
     if (!s) return remote.loading ? "Checking…" : "Unavailable";
     if (s.locked) return "Locked";
-    if (s.state === "error" || s.error) return "Error";
+    if (s.state === "error" || s.error) return "Couldn't start";
     if (s.running || s.state === "listening") return "Listening";
     return "Off";
   });
@@ -199,7 +199,7 @@
     remote.setEnabled(next, port).then(
       () => {
         portDirty = false;
-        flash(next ? "Remote access enabled." : "Remote access stopped.");
+        flash(next ? "Remote access turned on." : "Remote access turned off.");
       },
       () => {
         el.checked = remote.status?.enabled ?? s.enabled;
@@ -245,7 +245,7 @@
     remote.updatePrefs({ maxDiffLines: parsed }).then(
       () => {
         diffDirty = false;
-        flash(`Max diff lines saved (${parsed}).`);
+        flash(`Diff limit saved (${parsed} lines).`);
       },
       () => {},
     );
@@ -259,7 +259,7 @@
       return;
     }
     remote.updatePrefs({ redactSecrets: true }).then(
-      () => flash("Secret redaction enabled."),
+      () => flash("Secret redaction turned on."),
       () => {
         el.checked = remote.status?.prefs.redactSecrets ?? s.prefs.redactSecrets;
       },
@@ -274,7 +274,7 @@
       return;
     }
     remote.updatePrefs({ allowScreenshots: false }).then(
-      () => flash("Screenshots disabled."),
+      () => flash("Screenshots turned off."),
       () => {
         el.checked = remote.status?.prefs.allowScreenshots ?? s.prefs.allowScreenshots;
       },
@@ -305,7 +305,7 @@
       return;
     }
     remote.decidePair(p.id, true, label, edit.scope).then(
-      () => flash(`${label} trusted.`),
+      () => flash(`${label} approved.`),
       () => {},
     );
   }
@@ -323,56 +323,56 @@
       case "lock":
         return {
           title: "Lock remote access?",
-          body: "Stops the loopback listener immediately, invalidates any active pairing code, and blocks all paired devices until you unlock from Weft on this computer.",
+          body: "Stops remote access right away, cancels any pairing code, and blocks all paired devices until you unlock from weft on this computer.",
           action: "Lock now",
           danger: true,
         };
       case "unlock":
         return {
           title: "Unlock remote access?",
-          body: "Clears the emergency lock. If remote access is enabled, Weft will accept connections from trusted paired devices again.",
+          body: "Clears the lock. If remote access is turned on, trusted paired devices can connect again.",
           action: "Unlock",
           danger: false,
         };
       case "revoke":
         return {
           title: `Revoke ${confirm.device.label}?`,
-          body: `Invalidates the session token for ${maskDeviceId(confirm.device)}. That device will need a new pairing code to reconnect.`,
+          body: `Signs out ${maskDeviceId(confirm.device)} right away. That device will need a new pairing code to connect again.`,
           action: "Revoke device",
           danger: true,
         };
       case "scope":
         return {
           title: `Grant full prompt access to ${confirm.device.label}?`,
-          body: "Full prompt allows this device to start new agent threads and send arbitrary prompts in your open project. Dangerous actions like Always Allow, git trust, settings, and terminal stdin remain blocked remotely.",
+          body: "This device will be able to start new agent threads and send prompts in your open project. Dangerous actions like Always Allow, git trust, settings, and typing into open terminals stay blocked.",
           action: "Grant full prompt",
           danger: false,
         };
       case "trust-prompt":
         return {
-          title: `Trust ${confirm.label} with full prompt access?`,
-          body: "This new device will be able to start new agent threads and send prompts right away. You can downgrade or revoke it at any time.",
-          action: "Trust with full prompt",
+          title: `Approve ${confirm.label} with full prompt access?`,
+          body: "This new device will be able to start new agent threads and send prompts right away. You can lower its access or revoke it at any time.",
+          action: "Approve with full prompt",
           danger: false,
         };
       case "redact-off":
         return {
           title: "Turn off secret redaction?",
-          body: "API keys, tokens, passwords, PEM blocks, and sensitive files in diffs and messages will be sent unredacted to paired devices.",
+          body: "API keys, tokens, passwords, private keys, and sensitive files in diffs and messages will be sent as-is to paired devices.",
           action: "Turn off redaction",
           danger: true,
         };
       case "screenshots-on":
         return {
           title: "Allow remote screenshots?",
-          body: "Paired devices will be able to request PNG captures of the open Weft canvas window. Disable this if your app displays sensitive data.",
+          body: "Paired devices will be able to request pictures of the open weft window. Turn this off if your app shows sensitive data.",
           action: "Allow screenshots",
           danger: false,
         };
       case "clear-audit":
         return {
-          title: "Clear older audit entries?",
-          body: "Removes audit preview rows older than the latest 20 from Weft's database. The append-only log file on disk is kept intact.",
+          title: "Clear older activity entries?",
+          body: "Removes entries older than the latest 20 from this list. The full log file on disk stays as it is.",
           action: "Clear older",
           danger: false,
         };
@@ -403,7 +403,7 @@
           break;
         case "trust-prompt":
           await remote.decidePair(c.pending.id, true, c.label, c.scope);
-          flash(`${c.label} trusted with full prompt access.`);
+          flash(`${c.label} approved with full prompt access.`);
           break;
         case "redact-off":
           await remote.updatePrefs({ redactSecrets: false });
@@ -415,29 +415,45 @@
           break;
         case "clear-audit":
           await remote.clearAudit(20);
-          flash("Older audit entries cleared.");
+          flash("Older activity entries cleared.");
           break;
       }
     } catch {
-      // Displayed via remote.error banner.
+      // Displayed via sticky remote.error bar.
     }
   }
 </script>
 
 <div class="remote">
   <h1>Remote</h1>
-  <p class="lead">Control Weft from your phone over Tailscale without opening any public ports. The remote server binds strictly to loopback and never exposes desktop secrets.</p>
+  <p class="lead">Check in and reply from your phone over Tailscale without opening any public ports. Remote access listens on this computer only.</p>
 
-  {#if remote.error}
-    <div class="banner madder" role="alert">
-      <i aria-hidden="true" class="codicon codicon-error"></i>
-      <span>{remote.error}</span>
-      <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load()}>Retry</button>
+  {#if remote.error || notice || remote.stale}
+    <div class="sticky-bar">
+      {#if remote.error}
+        <div class="banner madder" role="alert">
+          <i aria-hidden="true" class="codicon codicon-error"></i>
+          <span>{remote.error}</span>
+          <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load()}>Retry</button>
+        </div>
+      {:else if remote.stale}
+        <div class="banner warn-bar" role="status">
+          <i aria-hidden="true" class="codicon codicon-warning"></i>
+          <span>Status may be out of date — couldn't reach weft's core.</span>
+          <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load()}>Retry</button>
+        </div>
+      {/if}
+      {#if notice}
+        <div class="toast" role="status">
+          <i aria-hidden="true" class="codicon codicon-check"></i>
+          <span>{notice}</span>
+        </div>
+      {/if}
     </div>
   {/if}
 
   {#if !s && remote.loading}
-    <p class="muted" role="status"><i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i> Loading remote status…</p>
+    <p class="muted" role="status"><i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i> Checking remote status…</p>
   {:else if s}
     <!-- 1. Status Header Strip -->
     <div class="status-strip">
@@ -445,8 +461,7 @@
         <span class="dot {stateTone}" aria-hidden="true"></span>
         <strong class="state-word">{stateLabel}</strong>
         <code class="addr">{loopbackAddr}</code>
-        <span class="loopback-note">Loopback only — no public ports.</span>
-        {#if notice}<span class="inline-notice" role="status">{notice}</span>{/if}
+        <span class="loopback-note">This computer only — no public ports.</span>
       </div>
       <div class="status-actions">
         <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load()} aria-label="Refresh remote status">
@@ -460,7 +475,7 @@
         <i aria-hidden="true" class="codicon codicon-lock"></i>
         <div class="banner-body">
           <strong>Remote access is locked.</strong>
-          <span>{s.lockReason || "All paired devices are blocked and pairing codes were invalidated."}</span>
+          <span>{s.lockReason || "All paired devices are blocked and pairing codes were canceled."}</span>
         </div>
         <button type="button" class="plain danger-btn" disabled={isBusy} onclick={() => (confirm = { kind: "unlock" })}>Unlock</button>
       </div>
@@ -468,13 +483,13 @@
       <div class="banner madder" role="alert">
         <i aria-hidden="true" class="codicon codicon-warning"></i>
         <div class="banner-body">
-          <strong>Listener error</strong>
+          <strong>Couldn't start</strong>
           <span>{s.error}</span>
         </div>
       </div>
     {/if}
 
-    <div class="ts-card">
+    <div class="ts-row">
       <div class="ts-head">
         <div class="ts-title">
           <span class="dot {s.tailscale.running && tailscaleUrl ? 'listening' : s.tailscale.installed ? 'warn' : 'off'}" aria-hidden="true"></span>
@@ -487,7 +502,7 @@
             {:else if s.tailscale.installed}
               Installed, not connected
             {:else}
-              CLI not detected
+              Not installed
             {/if}
           </span>
         </div>
@@ -503,11 +518,11 @@
       {#if !tailscaleUrl}
         <p class="hint">
           {#if !s.tailscale.installed}
-            Install Tailscale on this computer and your phone, then run the command below to expose the loopback server privately on your tailnet.
+            Install Tailscale on this computer and your phone, then run the command below to reach weft privately over your Tailscale network.
           {:else if !s.tailscale.running}
-            Sign in and start Tailscale, then run the command below to serve Weft over HTTPS on your tailnet.
+            Sign in and turn on Tailscale, then run the command below to share weft over HTTPS on your Tailscale network.
           {:else}
-            Run the command below to expose Weft privately via HTTPS on your tailnet:
+            Run the command below to share weft privately over HTTPS on your Tailscale network:
           {/if}
         </p>
       {/if}
@@ -532,13 +547,13 @@
           />
           <span>
             <strong>Enable remote access</strong>
-            <small>{s.locked ? "Unlock remote access above before turning the listener back on." : "Starts an isolated HTTP & WebSocket listener on 127.0.0.1 only."}</small>
+            <small>{s.locked ? "Unlock remote access above before turning it back on." : "Listens on this computer only (127.0.0.1), separate from weft's desktop connection."}</small>
           </span>
         </label>
       </div>
       <div class="row">
-        <label for="remote-port" class="field-lbl">Loopback port</label>
-        <p class="field-about">Between 1024 and 65535 (default {DEFAULT_REMOTE_PORT}). Changing the port restarts the listener if running.</p>
+        <label for="remote-port" class="field-lbl">Port</label>
+        <p id="remote-port-about" class="field-about">Between 1024 and 65535 (default {DEFAULT_REMOTE_PORT}). Saving a new port restarts remote access if it is running.</p>
         <form class="inline-form" onsubmit={savePort}>
           <input
             id="remote-port"
@@ -548,6 +563,8 @@
             max="65535"
             step="1"
             disabled={isBusy}
+            aria-describedby="remote-port-about{portError ? ' remote-port-err' : ''}"
+            aria-invalid={!!portError}
             bind:value={portDraft}
             oninput={() => {
               portDirty = true;
@@ -565,7 +582,7 @@
           />
           <button type="submit" class="plain" disabled={isBusy || (!portDirty && !portError)}>Save port</button>
         </form>
-        {#if portError}<p class="no" role="alert">{portError}</p>{/if}
+        {#if portError}<p id="remote-port-err" class="no" role="alert">{portError}</p>{/if}
       </div>
     </section>
 
@@ -574,7 +591,7 @@
       <div class="sec-head">
         <div>
           <h2 id="remote-pair-h">Pair a device</h2>
-          <p class="field-about">Generate a one-time 8-character code. Every new device still requires explicit trust confirmation here.</p>
+          <p class="field-about">Make a one-time 8-character code. Every new device still waits for your approval here.</p>
         </div>
         {#if !s.pairing}
           <button
@@ -600,7 +617,7 @@
             </span>
           </div>
           <div class="pair-code-row">
-            <code class="pair-code" aria-label="Pairing code {s.pairing.code}">{pairDisplayCode}</code>
+            <code class="pair-code"><span class="sr">Pairing code {s.pairing.code}</span><span aria-hidden="true">{pairDisplayCode}</span></code>
             <div class="pair-btns">
               <button type="button" class="plain" onclick={() => copyText("pair", s.pairing?.code ?? "")}>
                 <i aria-hidden="true" class="codicon codicon-{copied === 'pair' ? 'check' : 'copy'}"></i>{copied === "pair" ? "Copied" : "Copy code"}
@@ -608,16 +625,16 @@
               <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
             </div>
           </div>
-          <p class="field-about pair-note">Enter this code in the Weft Remote app on your phone. It expires after 5 minutes or {maxAtt} failed attempts.</p>
+          <p class="field-about pair-note">Enter this code in weft on your phone. It expires when the timer reaches 0:00 or after {maxAtt} failed attempts.</p>
         </div>
       {/if}
 
       {#each s.pending as p (p.id)}
         {@const edit = pendingEdits[p.id] ?? { label: p.label || "Mobile device", scope: "read" as RemoteScope }}
-        <div class="pending-card" role="region" aria-label="Pending device {p.label || p.id}">
+        <div class="pending-card" role="region" aria-label="Pending device {p.label || maskDeviceId(p)}">
           <div class="pending-head">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
-            <strong>Pending trust request</strong>
+            <strong>Device waiting for approval</strong>
             <span class="pending-id mono">{maskDeviceId(p)}</span>
           </div>
           <div class="pending-meta">
@@ -639,7 +656,7 @@
               />
             </label>
             <label class="pending-field">
-              <span>Initial scope</span>
+              <span>Access</span>
               <span class="picker">
                 <select
                   value={edit.scope}
@@ -668,36 +685,40 @@
         <p class="muted empty-line">No paired devices yet.</p>
       {:else}
         <div class="table-wrap" role="table" aria-label="Paired devices">
-          <div class="t-row t-head" role="row">
-            <span role="columnheader">Device</span>
-            <span role="columnheader">ID</span>
-            <span role="columnheader">Last seen</span>
-            <span role="columnheader">Scope</span>
-            <span role="columnheader" class="sr">Actions</span>
-          </div>
-          {#each s.devices as d (d.id)}
-            <div class="t-row" role="row">
-              <span class="t-label" role="cell"><strong>{d.label}</strong></span>
-              <span class="t-id mono" role="cell" title={d.id}>{maskDeviceId(d)}</span>
-              <span class="t-seen" role="cell">{formatTime(d.lastSeen)}</span>
-              <span class="t-scope" role="cell">
-                <span class="picker">
-                  <select
-                    aria-label="Scope for {d.label}"
-                    value={d.scope}
-                    disabled={isBusy}
-                    onchange={(e) => onScopeSelect(d, e.currentTarget)}
-                  >
-                    {#each SCOPE_ORDER as sc (sc)}<option value={sc}>{SCOPE_LABELS[sc]}</option>{/each}
-                  </select>
-                  <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-                </span>
-              </span>
-              <span class="t-act" role="cell">
-                <button type="button" class="plain danger-btn" disabled={isBusy} onclick={() => (confirm = { kind: "revoke", device: d })}>Revoke</button>
-              </span>
+          <div role="rowgroup">
+            <div class="t-row t-head" role="row">
+              <span role="columnheader">Device</span>
+              <span role="columnheader">ID</span>
+              <span role="columnheader">Last seen</span>
+              <span role="columnheader">Access</span>
+              <span role="columnheader" class="sr">Actions</span>
             </div>
-          {/each}
+          </div>
+          <div role="rowgroup">
+            {#each s.devices as d (d.id)}
+              <div class="t-row" role="row">
+                <span class="t-label" role="cell"><strong>{d.label}</strong></span>
+                <span class="t-id mono" role="cell" title={maskDeviceId(d)}>{maskDeviceId(d)}</span>
+                <span class="t-seen" role="cell">{formatTime(d.lastSeen)}</span>
+                <span class="t-scope" role="cell">
+                  <span class="picker">
+                    <select
+                      aria-label="Access for {d.label}"
+                      value={d.scope}
+                      disabled={isBusy}
+                      onchange={(e) => onScopeSelect(d, e.currentTarget)}
+                    >
+                      {#each SCOPE_ORDER as sc (sc)}<option value={sc}>{SCOPE_LABELS[sc]}</option>{/each}
+                    </select>
+                    <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+                  </span>
+                </span>
+                <span class="t-act" role="cell">
+                  <button type="button" class="plain danger-btn" disabled={isBusy} onclick={() => (confirm = { kind: "revoke", device: d })}>Revoke</button>
+                </span>
+              </div>
+            {/each}
+          </div>
         </div>
       {/if}
     </section>
@@ -715,7 +736,7 @@
           />
           <span>
             <strong>Redact secrets in diffs &amp; messages</strong>
-            <small>Masks API keys, tokens, credentials, and risky config files before leaving this computer. Default on.</small>
+            <small>Hides API keys, tokens, passwords, and sensitive files before anything leaves this computer. On by default.</small>
           </span>
         </label>
       </div>
@@ -729,13 +750,13 @@
           />
           <span>
             <strong>Allow screenshots</strong>
-            <small>Lets paired devices request PNG captures of the open Weft window. Default off.</small>
+            <small>Lets paired devices request pictures of the open weft window. Off by default.</small>
           </span>
         </label>
       </div>
       <div class="row">
         <label for="remote-max-diff" class="field-lbl">Max diff lines</label>
-        <p class="field-about">Truncate remote diff previews after this many lines (20–400, default {DEFAULT_MAX_DIFF_LINES}).</p>
+        <p id="remote-max-diff-about" class="field-about">Cut off remote diff previews after this many lines (20–400, default {DEFAULT_MAX_DIFF_LINES}).</p>
         <form class="inline-form" onsubmit={saveMaxDiff}>
           <input
             id="remote-max-diff"
@@ -745,6 +766,8 @@
             max="400"
             step="1"
             disabled={isBusy}
+            aria-describedby="remote-max-diff-about{diffError ? ' remote-max-diff-err' : ''}"
+            aria-invalid={!!diffError}
             bind:value={diffDraft}
             oninput={() => {
               diffDirty = true;
@@ -762,19 +785,19 @@
           />
           <button type="submit" class="plain" disabled={isBusy || (!diffDirty && !diffError)}>Save limit</button>
         </form>
-        {#if diffError}<p class="no" role="alert">{diffError}</p>{/if}
+        {#if diffError}<p id="remote-max-diff-err" class="no" role="alert">{diffError}</p>{/if}
       </div>
     </section>
 
-    <!-- 6. Audit Log Preview -->
+    <!-- 6. Activity Log Preview -->
     <section class="sec" aria-labelledby="remote-audit-h">
       <div class="sec-head">
         <div>
-          <h2 id="remote-audit-h">Audit log</h2>
-          <p class="field-about">Latest 20 remote events. Full history is appended to <code>logs/remote-audit.jsonl</code>.</p>
+          <h2 id="remote-audit-h">Activity log</h2>
+          <p class="field-about">Latest 20 events. Full history is kept in <code>logs/remote-audit.jsonl</code>.</p>
         </div>
         <div class="audit-btns">
-          <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load()}>
+          <button type="button" class="plain" disabled={isBusy} aria-label="Refresh activity log" onclick={() => remote.load()}>
             <i aria-hidden="true" class="codicon codicon-refresh"></i>Refresh
           </button>
           <button type="button" class="plain" disabled={isBusy || !auditEntries.length} onclick={() => (confirm = { kind: "clear-audit" })}>Clear older</button>
@@ -782,31 +805,42 @@
       </div>
 
       {#if !auditEntries.length}
-        <p class="muted empty-line">No audit entries recorded yet.</p>
+        <p class="muted empty-line">No activity recorded yet.</p>
       {:else}
-        <div class="audit-list" role="table" aria-label="Audit log preview">
-          {#each auditEntries as entry (entry.id)}
-            <div class="audit-row" role="row">
-              <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
-              <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
-              <span class="audit-action mono" role="cell">{entry.action}</span>
-              <span class="audit-target mono" role="cell" title={entry.target}>{entry.target || "—"}</span>
-              <span class="audit-res" role="cell">
-                <span class="tag {resultTone(entry.result)}">{entry.result}</span>
-              </span>
+        <div class="audit-list" role="table" aria-label="Activity log">
+          <div role="rowgroup">
+            <div class="audit-row audit-head" role="row">
+              <span role="columnheader">Time</span>
+              <span role="columnheader">Who</span>
+              <span role="columnheader">Action</span>
+              <span role="columnheader">Target</span>
+              <span role="columnheader">Result</span>
             </div>
-          {/each}
+          </div>
+          <div role="rowgroup">
+            {#each auditEntries as entry (entry.id)}
+              <div class="audit-row" role="row">
+                <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
+                <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
+                <span class="audit-action mono" role="cell" title={entry.action}>{entry.action}</span>
+                <span class="audit-target mono" role="cell" title={entry.target}>{entry.target || "—"}</span>
+                <span class="audit-res" role="cell">
+                  <span class="tag {resultTone(entry.result)}">{entry.result}</span>
+                </span>
+              </div>
+            {/each}
+          </div>
         </div>
       {/if}
     </section>
 
-    <!-- 7. Danger Zone -->
+    <!-- 7. Emergency Lock -->
     <section class="sec danger-zone" aria-labelledby="remote-danger-h">
-      <h2 id="remote-danger-h">Danger zone</h2>
+      <h2 id="remote-danger-h">Emergency lock</h2>
       <div class="danger-row">
         <div>
           <strong>Lock remote access</strong>
-          <p class="field-about">Emergency kill switch: halts the remote server, burns active pairing codes, and blocks all devices until unlocked here.</p>
+          <p class="field-about">Stops remote access right away, cancels any pairing code, and blocks all devices until you unlock here.</p>
         </div>
         <button
           type="button"
@@ -846,6 +880,10 @@
   .mono { font-family: var(--mono); }
   .count { margin-left: 6px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font: 11px/16px var(--mono); font-weight: 500; }
 
+  .sticky-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; background: var(--bg); }
+  .toast { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--lichen); border-radius: 2px; background: var(--raised); color: var(--ink-hi); font-size: 12px; }
+  .toast i { flex: none; font-size: 14px; color: var(--lichen); }
+
   .sec { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
   .sec-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
   .sec-head > div:first-child { flex: 1 1 260px; min-width: 0; }
@@ -864,22 +902,22 @@
   .words { width: 100%; min-width: 0; }
   .picker { position: relative; display: flex; align-items: center; width: 100%; }
   .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
-  .picker select { width: 100%; appearance: none; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .picker select { width: 100%; appearance: none; padding: 0 24px 0 8px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
   .picker select:hover:enabled { border-color: var(--ink-hi); }
-  option { background: var(--over); }
 
-  .plain { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
+  .plain { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; max-width: 100%; min-height: 28px; padding: 3px 10px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); white-space: normal; text-align: left; }
   .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
   .plain:disabled { opacity: 0.5; cursor: default; }
   .plain i { font-size: 14px; }
-  .go { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 0 12px; border: 1px solid var(--blue); border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
-  .go:hover:enabled { background: var(--blue-hover); border-color: var(--blue-hover); }
-  .go:disabled { opacity: 1; border-color: var(--line-2); background: var(--over); color: var(--off); cursor: default; }
+  .go { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 0 13px; border: 0; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
+  .go:hover:enabled { background: var(--blue-hover); }
+  .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .go:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .go i { font-size: 14px; }
   .danger-btn { border-color: var(--madder); color: var(--madder); }
   .danger-btn:hover:enabled { background: var(--bad); border-color: var(--madder); color: var(--ink-hi); }
-  .danger-solid { border-color: var(--madder); background: var(--madder); color: var(--on); font-weight: 600; }
-  .danger-solid:hover:enabled { background: var(--madder); border-color: var(--ink-hi); color: var(--on); }
+  .danger-solid { border-color: var(--madder); background: var(--madder); color: var(--panel); font-weight: 600; }
+  .danger-solid:hover:enabled { background: var(--madder); border-color: var(--ink-hi); color: var(--panel); }
   .danger-solid:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .check-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
@@ -887,8 +925,8 @@
   .check-row strong { display: block; color: var(--ink-hi); font-weight: 600; }
   .check-row small { display: block; margin-top: 2px; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 
-  /* 1. Status header strip */
-  .status-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); }
+  /* 1. Status header strip (flat unboxed rows) */
+  .status-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .status-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
   .status-actions { display: flex; align-items: center; gap: 6px; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 0; background: var(--off); }
@@ -898,17 +936,18 @@
   .state-word { color: var(--ink-hi); font-weight: 600; }
   .addr { padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); color: var(--ink-hi); }
   .loopback-note { font-size: 12px; color: var(--ink-3); }
-  .inline-notice { font-size: 12px; color: var(--lichen); }
 
   .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); }
   .banner.madder { border-color: var(--madder); background: var(--bad); color: var(--ink-hi); }
-  .banner i { flex: none; font-size: 15px; color: var(--madder); }
+  .banner.warn-bar { border-color: var(--weld); background: var(--warn); color: var(--ink-hi); }
+  .banner i { flex: none; font-size: 16px; color: var(--madder); }
+  .banner.warn-bar i { color: var(--weld); }
   .banner > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
   .banner-body { display: flex; flex: 1 1 220px; flex-direction: column; gap: 2px; min-width: 0; }
   .banner-body strong { color: var(--ink-hi); }
   .banner-body span { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 
-  .ts-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); }
+  .ts-row { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
   .ts-head { display: flex; flex-direction: column; gap: 6px; }
   .ts-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
   .ts-title strong { color: var(--ink-hi); }
@@ -922,7 +961,7 @@
   /* 3. Pairing well & Pending Trust */
   .pair-well { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); }
   .pair-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 12px; }
-  .pair-lbl { color: var(--ink-2); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
+  .pair-lbl { color: var(--ink-2); font-weight: 600; font-size: 11px; }
   .pair-meta { display: flex; align-items: center; gap: 6px; color: var(--ink-3); }
   .sep { color: var(--off); }
   .warn-text { color: var(--weld); }
@@ -933,7 +972,7 @@
 
   .pending-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--weld); border-radius: 2px; background: var(--warn); }
   .pending-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-hi); }
-  .pending-head i { color: var(--weld); font-size: 15px; }
+  .pending-head i { color: var(--weld); font-size: 16px; }
   .pending-id { margin-left: auto; font-size: 12px; color: var(--ink-2); }
   .pending-meta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-2); }
   .pending-meta strong { color: var(--ink-hi); font-weight: 600; }
@@ -944,18 +983,19 @@
   /* 4. Paired devices table */
   .table-wrap { border-top: 1px solid var(--line); }
   .t-row { display: grid; grid-template-columns: minmax(110px, 1.4fr) minmax(84px, 0.9fr) minmax(92px, 1fr) 138px auto; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-  .t-head { padding: 6px 0; font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; border-bottom-color: var(--line-2); }
+  .t-head { padding: 6px 0; font-size: 11px; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line-2); }
   .t-label { min-width: 0; overflow-wrap: anywhere; color: var(--ink-hi); }
   .t-id { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .t-seen { font-size: 12px; color: var(--ink-2); }
+  .t-seen { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
   .t-scope { min-width: 0; }
   .t-act { display: flex; justify-content: flex-end; }
 
-  /* 6. Audit log */
+  /* 6. Activity log */
   .audit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
   .audit-list { border: 1px solid var(--line); border-radius: 2px; background: var(--well); }
   .audit-row { display: grid; grid-template-columns: 132px minmax(72px, 0.8fr) minmax(100px, 1fr) minmax(80px, 1.2fr) auto; align-items: center; gap: 6px 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
-  .audit-row:last-child { border-bottom: 0; }
+  .audit-head { font-size: 11px; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line-2); }
+  [role="rowgroup"]:last-child .audit-row:last-child { border-bottom: 0; }
   .audit-ts { color: var(--ink-3); white-space: nowrap; }
   .audit-actor { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-action { color: var(--ink-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -966,9 +1006,9 @@
   .tag.warn { border-color: var(--weld); color: var(--weld); }
   .tag.bad { border-color: var(--madder); color: var(--madder); }
 
-  /* 7. Danger zone */
+  /* 7. Emergency lock (flat unboxed row) */
   .danger-zone { border-top-color: var(--line-2); }
-  .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px; border: 1px solid var(--madder); border-radius: 2px; background: var(--panel); }
+  .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 6px 0 4px; }
   .danger-row > div { flex: 1 1 240px; min-width: 0; }
   .danger-row strong { display: block; color: var(--ink-hi); }
 
@@ -979,7 +1019,7 @@
   @container (max-width: 600px) {
     .pending-controls { grid-template-columns: 1fr; }
     .pending-actions { justify-content: flex-end; }
-    .t-head { display: none; }
+    .t-head, .audit-head { display: none; }
     .t-row { grid-template-columns: 1fr auto; gap: 6px 10px; padding: 10px 0; }
     .t-label { grid-column: 1; }
     .t-act { grid-column: 2; grid-row: 1; }

@@ -220,6 +220,10 @@ func (m *Manager) mountPWA(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote.html", serveExact("remote.html", "text/html; charset=utf-8"))
 	mux.HandleFunc("GET /manifest.webmanifest", serveExact("manifest.webmanifest", "application/manifest+json; charset=utf-8"))
 	mux.HandleFunc("GET /remote-icon.svg", serveExact("remote-icon.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /apple-touch-icon.png", serveExact("apple-touch-icon.png", "image/png"))
+	mux.HandleFunc("GET /icon-192.png", serveExact("icon-192.png", "image/png"))
+	mux.HandleFunc("GET /icon-512.png", serveExact("icon-512.png", "image/png"))
+	mux.HandleFunc("GET /icon-512-maskable.png", serveExact("icon-512-maskable.png", "image/png"))
 	mux.HandleFunc("GET /sw.js", serveExact("sw.js", "application/javascript; charset=utf-8"))
 	if assets, err := fs.Sub(m.cfg.UI, "assets"); err == nil {
 		mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))

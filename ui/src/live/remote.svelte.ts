@@ -160,8 +160,10 @@ export class RemoteStore {
   loading = $state(false);
   busy = $state("");
   error = $state("");
+  stale = $state(false);
 
   #seq = 0;
+  #quietFails = 0;
 
   readonly badge = $derived.by<RemoteBadge | null>(() => {
     const s = this.status;
@@ -186,10 +188,17 @@ export class RemoteStore {
       if (me !== this.#seq) return this.status;
       this.status = next;
       this.error = "";
+      this.#quietFails = 0;
+      this.stale = false;
       return next;
     } catch (e) {
       if (me !== this.#seq) return this.status;
-      if (!quiet) this.error = errMsg(e);
+      if (!quiet) {
+        this.error = errMsg(e);
+      } else {
+        this.#quietFails++;
+        if (this.#quietFails >= 2) this.stale = true;
+      }
       return null;
     } finally {
       if (me === this.#seq && !quiet) this.loading = false;
@@ -205,6 +214,8 @@ export class RemoteStore {
         const next = normalizeStatus(res);
         this.#seq++;
         this.status = next;
+        this.#quietFails = 0;
+        this.stale = false;
         return next;
       }
       const fresh = await this.load(true);

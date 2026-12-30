@@ -432,7 +432,7 @@ export function scopeLabel(scope: RemoteScope): string {
     case "approve":
       return "Approve";
     case "prompt":
-      return "Full";
+      return "Full prompt";
   }
 }
 

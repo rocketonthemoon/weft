@@ -68,13 +68,7 @@
 <div class="pair-shell">
   <header class="brand-bar">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
-        <rect x="0.75" y="0.75" width="22.5" height="22.5" fill="var(--bg)" stroke="var(--line-2)" stroke-width="1.25" />
-        <path d="M8 5v4.5M8 12.5V19M12 5v14M16 5v4.5M16 14.5V19" stroke="var(--off)" stroke-width="1.25" />
-        <path d="M5 8h14" stroke="var(--ink-hi)" stroke-width="1.25" />
-        <path d="M5 12h5.2M13.8 12H19" stroke="var(--orchil)" stroke-width="1.25" />
-        <path d="M5 16h14" stroke="var(--ink-hi)" stroke-width="1.25" />
-      </svg>
+      <img class="mark" src="./remote-icon.svg" width="22" height="22" alt="" />
       <span>weft remote</span>
     </div>
     <span class="conn-pill {conn}">
@@ -90,8 +84,8 @@
           <i aria-hidden="true" class="codicon codicon-lock"></i>
           <h1>Locked</h1>
         </div>
-        <p class="lead">Remote access is locked. Unlock from Weft on your Mac.</p>
-        <p class="sub">All paired sessions and pending approvals are paused until unlocked on the desktop.</p>
+        <p class="lead">Remote access is locked. Unlock from weft on your Mac.</p>
+        <p class="sub">All paired sessions and pending approvals are paused until unlocked on your Mac.</p>
         <button class="btn" type="button" onclick={onretry}>
           <i aria-hidden="true" class="codicon codicon-refresh"></i>
           <span>Check status</span>
@@ -103,7 +97,7 @@
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
           <h1>Waiting for approval</h1>
         </div>
-        <p class="lead">Confirm on your Mac in <strong>Settings → Remote</strong>.</p>
+        <p class="lead">Confirm on your Mac in <strong>Settings › Remote</strong>.</p>
         <div class="meta-row">
           <span>Approval window</span>
           <span class="mono">{timeLeft || "Expiring…"}</span>
@@ -121,7 +115,7 @@
     {:else}
       <section class="panel">
         <h1>Pair this device</h1>
-        <p class="lead">Open <strong>Settings → Remote</strong> in Weft on your Mac and enter the 8-character pairing code.</p>
+        <p class="lead">Open <strong>Settings › Remote</strong> in weft on your Mac and enter the 8-character pairing code.</p>
 
         {#if conn === "offline"}
           <div class="err-box" role="alert">
@@ -131,7 +125,7 @@
         {:else if !pairingOpen}
           <div class="note-box">
             <i aria-hidden="true" class="codicon codicon-info"></i>
-            <span>Pairing is currently closed on your Mac. Start pairing in Settings → Remote first.</span>
+            <span>Pairing is currently closed on your Mac. Start pairing in Settings › Remote first.</span>
           </div>
         {/if}
 
@@ -143,6 +137,7 @@
               class="text-input code-input mono"
               type="text"
               inputmode="text"
+              autocomplete="one-time-code"
               autocapitalize="characters"
               autocorrect="off"
               spellcheck="false"
@@ -227,6 +222,7 @@
   .mark {
     display: block;
     flex: none;
+    border-radius: 2px;
   }
 
   .conn-pill {
@@ -297,7 +293,7 @@
 
   .locked-head i {
     color: var(--madder);
-    font-size: 18px;
+    font-size: 16px;
   }
 
   .waiting-head i {

@@ -596,10 +596,6 @@
         <span class="conn-text">{connLabel}</span>
       </span>
 
-      {#if me}
-        <span class="pill scope-pill">{scopeLabel(me.scope)}</span>
-      {/if}
-
       <button
         class="icon-btn lock-btn"
         type="button"
@@ -693,10 +689,15 @@
     </main>
 
     <footer class="home-foot">
-      <span class="device-label">
-        <i aria-hidden="true" class="codicon codicon-shield"></i>
-        <span>{me?.label || "Paired device"}</span>
-      </span>
+      <div class="foot-left">
+        <span class="device-label">
+          <i aria-hidden="true" class="codicon codicon-shield"></i>
+          <span>{me?.label || "Paired device"}</span>
+        </span>
+        {#if me}
+          <span class="pill scope-pill">{scopeLabel(me.scope)}</span>
+        {/if}
+      </div>
       <button class="btn btn-ghost signout-btn" type="button" onclick={() => (showLogoutConfirm = true)}>
         Sign out
       </button>
@@ -712,7 +713,7 @@
       }}
     >
       {#if !canSwitchProject}
-        <p class="sheet-note">Read-only device — project switching requires Approve or Full scope.</p>
+        <p class="sheet-note">Read-only device — change this device's access in Settings › Remote to switch projects.</p>
       {/if}
 
       {#if pendingSwitch}
@@ -754,7 +755,7 @@
                 <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
                 <div class="proj-row-text">
                   <span class="proj-row-name">{proj.name}</span>
-                  <span class="proj-row-path mono">{proj.folder}</span>
+                  <span class="proj-row-path mono"><bdi>{proj.folder}</bdi></span>
                 </div>
                 {#if proj.running || proj.asking}
                   <StatusDot status={proj.asking ? "asking" : "working"} />
@@ -773,10 +774,10 @@
   {#if showLockConfirm}
     <MobileSheet label="Lock remote access?" onclose={() => (showLockConfirm = false)}>
       <p class="sheet-note">
-        This immediately halts all remote sessions and pending approvals. You can only unlock from Weft on your Mac.
+        This immediately stops all remote sessions and pending approvals. You can only unlock from weft on your Mac.
       </p>
       <div class="sheet-actions">
-        <button class="btn" type="button" onclick={() => (showLockConfirm = false)}>Cancel</button>
+        <button class="btn" data-first type="button" onclick={() => (showLockConfirm = false)}>Cancel</button>
         <button class="btn btn-danger" type="button" onclick={handleConfirmLock}>Lock now</button>
       </div>
     </MobileSheet>
@@ -788,7 +789,7 @@
         This clears the session on this browser. You will need a new pairing code from your Mac to reconnect.
       </p>
       <div class="sheet-actions">
-        <button class="btn" type="button" onclick={() => (showLogoutConfirm = false)}>Cancel</button>
+        <button class="btn" data-first type="button" onclick={() => (showLogoutConfirm = false)}>Cancel</button>
         <button class="btn btn-danger" type="button" onclick={handleConfirmLogout}>Sign out</button>
       </div>
     </MobileSheet>
@@ -942,11 +943,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 14px;
+    padding: 4px 10px 4px 14px;
     background: var(--warn);
     border-bottom: 1px solid var(--weld);
     color: var(--weld);
-    font-size: 12.5px;
+    font-size: 13px;
     flex: none;
   }
 
@@ -956,8 +957,8 @@
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 2px;
-    min-height: 32px;
-    padding: 0 4px;
+    min-height: 44px;
+    padding: 0 8px;
   }
 
   .gates-banner {
@@ -970,7 +971,7 @@
     background: var(--warn);
     border-bottom: 1px solid var(--weld);
     color: var(--ink-hi);
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 600;
     text-align: left;
     flex: none;
@@ -988,11 +989,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 14px;
+    padding: 4px 10px 4px 14px;
     background: var(--bad);
     border-bottom: 1px solid var(--madder);
     color: var(--ink-hi);
-    font-size: 12.5px;
+    font-size: 13px;
     flex: none;
   }
 
@@ -1018,10 +1019,8 @@
 
   .list-head h2 {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     color: var(--ink-3);
   }
 
@@ -1123,11 +1122,18 @@
     flex: none;
   }
 
+  .foot-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
   .device-label {
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--ink-3);
     min-width: 0;
     overflow: hidden;
@@ -1144,7 +1150,7 @@
   .sheet-note {
     margin: 0 0 14px;
     color: var(--ink-2);
-    font-size: 13.5px;
+    font-size: 14px;
     line-height: 20px;
   }
 
@@ -1222,11 +1228,13 @@
   }
 
   .proj-row-path {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--ink-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    direction: rtl;
+    text-align: left;
   }
 
   .new-form {
