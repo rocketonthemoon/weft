@@ -216,12 +216,13 @@ func (sy *staticSyncer) syncTree(projectDir, moduleDir string) int {
 						return nil
 					}
 				}
-				if dErr == nil && !sInfo.ModTime().After(dInfo.ModTime()) && sInfo.Size() == dInfo.Size() {
+				if dErr == nil && sInfo.Size() == dInfo.Size() {
 					if sInfo.Size() > 512<<10 {
-						sy.recordSnap(dest, fileSnap{srcMod: sInfo.ModTime(), srcSize: sInfo.Size(), dstMod: dInfo.ModTime(), dstSize: dInfo.Size()})
-						continue
-					}
-					if existing, err := sy.read(root, filepath.FromSlash(dest)); err == nil && bytes.Equal(existing, data) {
+						if !sInfo.ModTime().After(dInfo.ModTime()) {
+							sy.recordSnap(dest, fileSnap{srcMod: sInfo.ModTime(), srcSize: sInfo.Size(), dstMod: dInfo.ModTime(), dstSize: dInfo.Size()})
+							continue
+						}
+					} else if existing, err := sy.read(root, filepath.FromSlash(dest)); err == nil && bytes.Equal(existing, data) {
 						sy.recordSnap(dest, fileSnap{srcMod: sInfo.ModTime(), srcSize: sInfo.Size(), dstMod: dInfo.ModTime(), dstSize: dInfo.Size()})
 						continue
 					}
