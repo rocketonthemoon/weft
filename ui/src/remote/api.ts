@@ -500,7 +500,7 @@ export const setThreadAccess = (id: string, access: "ask" | "risky") =>
   });
 
 export const createThread = (
-  payload: { agentId?: string; text: string; images?: RemoteImageInput[]; files?: string[] },
+  payload: { agentId?: string; text?: string; images?: RemoteImageInput[]; files?: string[] },
   idempotencyKey?: string,
 ) =>
   request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", {

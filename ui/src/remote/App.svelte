@@ -417,6 +417,11 @@
         const list = [...remoteState.threads];
         const prev = idx >= 0 ? list[idx] : undefined;
         const merged: RemoteThreadSummary = prev ? { ...prev, ...t } : t;
+        // Always replace queue & transient flags so cleared values never stay stuck from an older summary.
+        merged.queue = Array.isArray(t.queue) ? t.queue : [];
+        merged.focus = t.focus ?? "";
+        merged.problem = t.problem ?? "";
+        merged.stopping = !!t.stopping;
         // Preserve parent subagent counts when WS thread updates omit them.
         if (prev) {
           if (t.childCount === undefined && prev.childCount !== undefined) merged.childCount = prev.childCount;
@@ -925,12 +930,12 @@
   async function handleCreateThread(e: SubmitEvent) {
     e.preventDefault();
     const text = newThreadText.trim();
-    if (!canPrompt || !text || newThreadBusy) return;
+    if (!canPrompt || newThreadBusy) return;
     newThreadBusy = true;
     newThreadError = "";
     try {
       const res = await createThread(
-        { text, ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
+        { ...(text ? { text } : {}), ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
         newThreadKey,
       );
       newThreadText = "";
@@ -1576,13 +1581,13 @@
             {/each}
           </div>
         {/if}
-        <label for="new-thread-prompt">Prompt</label>
+        <label for="new-thread-prompt">Prompt (optional)</label>
         <textarea
           id="new-thread-prompt"
           data-first
           class="text-input new-textarea"
           rows="4"
-          placeholder="What should the agent do?"
+          placeholder="Optional — leave blank to pick model or files first"
           bind:value={newThreadText}
           oninput={() => {
             if (!newThreadText.trim()) newThreadKey = newIdempotencyKey();
@@ -1596,7 +1601,7 @@
           <button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
             Cancel
           </button>
-          <button class="btn btn-primary" type="submit" disabled={!newThreadText.trim() || newThreadBusy}>
+          <button class="btn btn-primary" type="submit" disabled={newThreadBusy}>
             {newThreadBusy ? "Starting…" : "Start thread"}
           </button>
         </div>

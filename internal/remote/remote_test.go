@@ -667,6 +667,9 @@ func TestCSRFAndScopes(t *testing.T) {
 	}
 
 	// Prompt scope can create and send threads.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/new", promptTok, map[string]string{"agentId": "a1"}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("blank /thread/new = %d %s", rr.Code, rr.Body.String())
+	}
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/new", promptTok, map[string]string{"text": "build feature"}, nil); rr.Code != http.StatusOK {
 		t.Fatalf("prompt /thread/new = %d %s", rr.Code, rr.Body.String())
 	}
@@ -1623,13 +1626,19 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 1, "send": true}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
 		t.Fatalf("missing CSRF /thread/queue = %d, want 403", rr.Code)
 	}
-	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 0, "send": true}, nil); rr.Code != http.StatusBadRequest {
-		t.Fatalf("invalid waiting id /thread/queue = %d, want 400", rr.Code)
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": -1, "send": true}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("negative waiting id /thread/queue = %d, want 400", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 0, "send": false}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("remove waiting=0 /thread/queue = %d, want 400", rr.Code)
 	}
 
 	// Send with now: true forwards interrupt flag.
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", promptTok, map[string]any{"id": "t1", "text": "stop that", "now": true}, nil); rr.Code != http.StatusOK {
 		t.Fatalf("send now=true = %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 0, "send": true}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("queue send all = %d: %s", rr.Code, rr.Body.String())
 	}
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 7, "send": true}, nil); rr.Code != http.StatusOK {
 		t.Fatalf("queue send = %d: %s", rr.Code, rr.Body.String())
@@ -1641,7 +1650,7 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 	fake.mu.Lock()
 	got := strings.Join(fake.sentPrompts, "|")
 	fake.mu.Unlock()
-	for _, want := range []string{"t1:stop that[now]", "queue:t1:7:send", "queue:t1:8:take"} {
+	for _, want := range []string{"t1:stop that[now]", "queue:t1:0:send", "queue:t1:7:send", "queue:t1:8:take"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in sentPrompts %q", want, got)
 		}

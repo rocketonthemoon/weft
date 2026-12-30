@@ -351,7 +351,7 @@ func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
 
 func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
 	if len(q) == 0 {
-		return nil
+		return []agent.Waiting{}
 	}
 	out := make([]agent.Waiting, 0, len(q))
 	for _, w := range q {

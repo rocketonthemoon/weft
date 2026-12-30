@@ -2407,10 +2407,6 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
-		return
-	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(in.ClientMsgID)
@@ -2502,10 +2498,6 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
-		return
-	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(in.ClientMsgID)
@@ -2568,7 +2560,7 @@ func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
 		Waiting int    `json:"waiting"`
 		Send    bool   `json:"send"`
 	}
-	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting <= 0 {
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting < 0 || (!in.Send && in.Waiting == 0) {
 		writeErr(w, http.StatusBadRequest, "Missing thread id or waiting id.")
 		return
 	}
@@ -2578,7 +2570,9 @@ func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := "remove"
-	if in.Send {
+	if in.Send && in.Waiting == 0 {
+		action = "send_all"
+	} else if in.Send {
 		action = "send"
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "ok", fmt.Sprintf("waiting=%d action=%s", in.Waiting, action))

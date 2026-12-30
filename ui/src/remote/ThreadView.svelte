@@ -1778,11 +1778,12 @@
   }
 
   async function handleQueueAction(waitingId: number, send: boolean) {
-    if (!canPrompt || queueBusy[waitingId]) return;
+    if (!canPrompt || queueBusy[waitingId] || queueBusy[0]) return;
     queueBusy = { ...queueBusy, [waitingId]: true };
     sendError = "";
     try {
       await queueThreadAction(thread.id, waitingId, send);
+      if (waitingId === 0) queueExpanded = false;
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1792,6 +1793,9 @@
       if (err instanceof ApiError && err.status === 401) {
         onunauthorized?.();
         return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
       }
       sendError = err instanceof Error ? err.message : "Could not update queued message.";
     } finally {
@@ -2830,6 +2834,20 @@
                 <i aria-hidden="true" class="codicon codicon-chevron-{queueExpanded ? 'down' : 'up'}"></i>
               </small>
             </button>
+            {#if canPrompt}
+              <div class="queue-actions">
+                <button
+                  class="btn queue-btn"
+                  type="button"
+                  aria-label="Send all queued messages"
+                  title={isWorking ? "Stops the agent, and sends all" : "Sends all"}
+                  disabled={!!thread.stopping || !!queueBusy[0]}
+                  onclick={() => handleQueueAction(0, true)}
+                >
+                  {queueBusy[0] ? "Sending…" : "Send all"}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
         {#if qn === 1 || queueExpanded}

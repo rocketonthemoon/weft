@@ -296,7 +296,7 @@ type ThreadSummary struct {
 	Access         string          `json:"access,omitempty"`
 	Options        []agent.Option  `json:"options,omitempty"`
 	Stopping       bool            `json:"stopping,omitempty"`
-	Queue          []agent.Waiting `json:"queue,omitempty"`
+	Queue          []agent.Waiting `json:"queue"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
