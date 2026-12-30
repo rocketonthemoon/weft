@@ -48,9 +48,56 @@ export function look(area) {
     }
     return (document.title || "").trim().slice(0, 80);
   })();
+  // More of its context, kept short: where it stands among its siblings, which route and tab are shown, what an svg is
+  // painted with, and the style sheet rules that win, with the custom properties they use.
+  const extra = [];
+  const kin = best.parentElement ? [...best.parentElement.children].filter((c) => c.localName === best.localName) : [];
+  if (kin.length > 1) extra.push(`nth-of-type ${kin.indexOf(best) + 1} of ${kin.length}`);
+  const route = `${location.hash}${location.search}`.slice(0, 80);
+  if (route) extra.push(`route ${route}`);
+  const current = best.closest("[aria-current]")?.getAttribute("aria-current");
+  if (current && current !== "false") extra.push(`aria-current=${current}`);
+  if (best.getAttribute("aria-selected") === "true") extra.push("selected tab");
+  const svg = best.localName === "svg" ? best : best.closest("svg") ?? best.querySelector("svg");
+  if (svg) {
+    const paint = svg.contains(best) ? best : svg.querySelector("path, circle, rect, line, polyline, polygon, ellipse") ?? svg;
+    const ps = getComputedStyle(paint);
+    extra.push(`svg ${[svg.getAttribute("viewBox") && `viewBox="${svg.getAttribute("viewBox").slice(0, 30)}"`, ps.fill && `fill ${ps.fill.slice(0, 30)}`, ps.stroke && ps.stroke !== "none" && `stroke ${ps.stroke.slice(0, 30)}`].filter(Boolean).join(" ")}`);
+  }
+  try {
+    const weight = (sel) => (sel.match(/#[\w-]+/g)?.length ?? 0) * 1e6 + (sel.match(/\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:)[\w-]+/g)?.length ?? 0) * 1e3 + (sel.match(/(?:^|[\s>+~(])[a-z][\w-]*/gi)?.length ?? 0);
+    const hits = [];
+    let seen = 0;
+    const read = (list) => {
+      for (const r of list) {
+        if (++seen > 4000) return;
+        if (r instanceof CSSStyleRule) {
+          let w = -1;
+          for (const sel of r.selectorText.split(",")) try { if (best.matches(sel.trim())) w = Math.max(w, weight(sel)); } catch { /* ::before and the like */ }
+          if (w >= 0) hits.push({ r, w, order: hits.length });
+        } else if (r.cssRules && (!(r instanceof CSSMediaRule) || matchMedia(r.conditionText).matches)) read(r.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) try { read(sheet.cssRules); } catch { /* a sheet of another site */ }
+    const winners = new Map();
+    const tokens = new Map();
+    for (const prop of ["color", "background-color", "font-size", "border-radius", "padding", "width"]) {
+      let top;
+      for (const h of hits) if (h.r.style.getPropertyValue(prop) && (!top || h.w >= top.w)) top = h;
+      if (!top) continue;
+      winners.set(top.r.selectorText.slice(0, 60), 1);
+      for (const [, name] of top.r.style.getPropertyValue(prop).matchAll(/var\((--[\w-]+)/g)) tokens.set(name, getComputedStyle(best).getPropertyValue(name).trim().slice(0, 24));
+    }
+    if (winners.size) extra.push(`rule ${[...winners.keys()].slice(0, 3).join(" | ")}`);
+    if (tokens.size) extra.push(`vars ${[...tokens].slice(0, 6).map(([k, v]) => (v ? `${k}=${v}` : k)).join(" ")}`);
+  } catch {
+    // a page that does not let its rules be read
+  }
+
   let element = path.join(" > ") || "the whole page";
   if (same > 1) element += ` (one of ${same} alike)`;
   if (styleBits.length) element += ` [${styleBits.join(", ")}]`;
+  if (extra.length) element += ` {${extra.join("; ").slice(0, 400)}}`;
   if (text) element += `, with the text "${text}"`;
   if (viewHeading && viewHeading !== text) element += `, in view "${viewHeading}"`;
 

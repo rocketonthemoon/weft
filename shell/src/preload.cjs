@@ -1773,6 +1773,8 @@ function editor(say) {
       if (!view) view = (document.title || "").trim().slice(0, 80);
       let desc = path.join(" > ") || el.localName;
       if (bits.length) desc += ` [${bits.join(", ")}]`;
+      const extra = context(el, cs);
+      if (extra.length) desc += ` {${extra.join("; ").slice(0, 400)}}`;
       if (text) desc += `, with the text "${text}"`;
       if (view && view !== text) desc += `, in view "${view}"`;
       return {
@@ -1836,6 +1838,40 @@ function editor(say) {
       return [...found].slice(0, 80).map(([name, v]) => ({ name, value: v }));
     },
   };
+
+  /** More of what an element is, kept short: its place among siblings, route and tab, what an svg is painted with, the rules that win. */
+  function context(el, cs) {
+    const extra = [];
+    const kin = el.parentElement ? [...el.parentElement.children].filter((c) => c.localName === el.localName) : [];
+    if (kin.length > 1) extra.push(`nth-of-type ${kin.indexOf(el) + 1} of ${kin.length}`);
+    const route = `${location.hash}${location.search}`.slice(0, 80);
+    if (route) extra.push(`route ${route}`);
+    const current = el.closest("[aria-current]")?.getAttribute("aria-current");
+    if (current && current !== "false") extra.push(`aria-current=${current}`);
+    if (el.getAttribute("aria-selected") === "true") extra.push("selected tab");
+    const svg = el.localName === "svg" ? el : el.closest("svg") ?? el.querySelector("svg");
+    if (svg) {
+      const ps = getComputedStyle(svg.contains(el) ? el : svg.querySelector("path, circle, rect, line, polyline, polygon, ellipse") ?? svg);
+      const box = svg.getAttribute("viewBox");
+      extra.push(`svg ${[box && `viewBox="${box.slice(0, 30)}"`, ps.fill && `fill ${ps.fill.slice(0, 30)}`, ps.stroke && ps.stroke !== "none" && `stroke ${ps.stroke.slice(0, 30)}`].filter(Boolean).join(" ")}`);
+    }
+    try {
+      const all = ruling(el);
+      const winners = new Set();
+      const tokens = new Map();
+      for (const p of ["color", "background-color", "font-size", "border-radius", "padding", "width"]) {
+        const rule = decides(el, p, all);
+        if (!rule || rule.inline) continue;
+        winners.add(rule.selector.slice(0, 60));
+        for (const [, name] of rule.declared.matchAll(/var\((--[\w-]+)/g)) tokens.set(name, cs.getPropertyValue(name).trim().slice(0, 24));
+      }
+      if (winners.size) extra.push(`rule ${[...winners].slice(0, 3).join(" | ")}`);
+      if (tokens.size) extra.push(`vars ${[...tokens].slice(0, 6).map(([k, v]) => (v ? `${k}=${v}` : k)).join(" ")}`);
+    } catch {
+      // a page that does not let its rules be read
+    }
+    return extra;
+  }
 
   function value(s, p) {
     const sides = (a, b = "") => ["top", "right", "bottom", "left"].map((x) => `${a}-${x}${b}`);

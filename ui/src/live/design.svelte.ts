@@ -321,7 +321,9 @@ export class Design {
     if (this.look) this.look = { ...this.look, values: { ...this.look.values, [property]: want.value }, tried: [...this.look.tried, property] };
     const asks = (why: string, others = 0) => this.#wait({ want, was, why, others, selector: rule?.selector ?? before?.selector ?? "" });
     if (this.scope === "one" && this.same.length > 1) return asks("One line of code makes all of them. An exception for this one needs the agent.");
-    if (at.from.sure !== "exact") return asks(at.from.sure === "likely" ? "weft is not sure enough where this is in the code." : "weft can't tell where this is in the code.");
+    // Where it is only likely, a rule of a style sheet is still found by its selector, and weft changes that.
+    const byRule = at.from.sure === "likely" && !words && !!rule && !rule.inline && !!rule.selector;
+    if (at.from.sure !== "exact" && !byRule) return asks(at.from.sure === "likely" ? "weft is not sure enough where this is in the code." : "weft can't tell where this is in the code.");
     this.saving = { state: "saving" };
     let pages = 0; // others that change with it
     let others = rule?.others ?? before?.others ?? 0;

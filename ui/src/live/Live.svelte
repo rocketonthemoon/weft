@@ -63,6 +63,8 @@
   import Thumb from "./Thumb.svelte";
   import { Threads } from "./threads.svelte.ts";
   import { Search, type OnPage } from "./search.svelte.ts";
+  import TurnOverlay from "./TurnOverlay.svelte";
+  import { modes as turnModes, TurnShots } from "./turnshots.svelte.ts";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
@@ -396,6 +398,9 @@
     health = "fine";
     changesReady = false;
     asked = null;
+    turnShots.clear();
+    ghost = { on: false, file: "", board: "", boards: [], opacity: 0.4, url: "" };
+    ghostSeq++;
   };
   const say = (text: string, brief = false, acts?: Bar["acts"]) => {
     if (brief) {
@@ -504,7 +509,7 @@
     return `${what ? `${what} on ` : ""}the artboard “${board?.dataset.board ?? ""}” of the design ${draw.path}`;
   }
   let askedPart = { text: "", data: "" }; // what the last question about a design put into the message
-  async function askOfDesign(text: string, whole = false) {
+  async function askOfDesign(text: string, whole = false, more?: string) {
     if (code.dirty.some((t) => t.path === draw.path)) await code.save(draw.path); // the agent reads the file
     const chosen = draw.chosen;
     const list = whole ? [chosen[0].closest<HTMLElement>("[data-board]")!] : chosen;
@@ -519,10 +524,19 @@
     const boardName = draw.chosen[0]?.closest<HTMLElement>("[data-board]")?.dataset.board;
     if (data) draft.images.push({ data, mime: "image/png", name: draw.path.split("/").at(-1), page: boardName || undefined });
     if (!draft.files.includes(draw.path)) draft.files.push(draw.path);
+    if (more) draft.more = more;
     draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${text}`;
     openSide("agent");
     await tick();
     agentPanel?.focus();
+  }
+  async function buildFromDesign() {
+    const spec = draw.spec();
+    await askOfDesign(
+      `Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. Use the attached design packet for colours, fonts, sizes, spacing and layout dimensions.`,
+      true,
+      spec || undefined,
+    );
   }
   const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
   /** A picture of a part of the design, as it is on the canvas. */
@@ -950,6 +964,69 @@
   let newer = $state(""); // a version of weft
   const tell = (title: string, body: string, thread = "") => { if (chosenSettings.now["notifications.enabled"]) core.shell?.notify({ title, body, thread }); };
   // While weft is not in front, the person hears when something needs them.
+  const turnShots = new TurnShots();
+  let wasWorking: Record<string, boolean> = {};
+  let ghost = $state<{ on: boolean; file: string; board: string; boards: string[]; opacity: number; url: string }>({ on: false, file: "", board: "", boards: [], opacity: 0.4, url: "" });
+  let ghostSeq = 0;
+
+  /** Captures a live frame headlessly so turn snapshots never disturb the canvas zoom or scroll. */
+  async function turnPic(name: string): Promise<string | null> {
+    if (!name || !core.shell?.capturePage) return null;
+    const f = canvas.frames.find((x) => x.name === name);
+    const r = await core.shell.capturePage({ name, ...(f?.address ? { url: f.address } : {}) }).catch(() => null);
+    return r?.is ?? null;
+  }
+
+  async function sendRegression() {
+    const pair = turnShots.pair;
+    if (!pair) return;
+    const d = await turnShots.diffPicture();
+    if (!d) return;
+    const box = d.box ? ` around (${d.box.x},${d.box.y} ${d.box.width}x${d.box.height}px)` : "";
+    const msg = d.changed
+      ? `On ${pair.path}, the last turn changed ${d.changed.toLocaleString()} pixels${box} (highlighted in red in the attached diff image). Please inspect and fix the visual regression while keeping the requested change.`
+      : `On ${pair.path}, please double-check the visual diff attached from the last turn.`;
+    draft.images.push({ data: d.data, mime: "image/png", name: `diff-${pair.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "page"}.png`, page: pair.path });
+    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${msg}`;
+    openSide("agent");
+    await tick();
+    agentPanel?.focus();
+  }
+
+  async function loadGhost(file = ghost.file, board = ghost.board) {
+    const p = project;
+    const seq = ++ghostSeq;
+    if (!p || !file || !core.shell?.draw) {
+      if (seq === ghostSeq) ghost = { ...ghost, url: "" };
+      return;
+    }
+    const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
+    if (seq !== ghostSeq || !f?.text) return;
+    const metas = listArtboards(f.text);
+    const names = metas.map((m) => m.name);
+    const chosenName = names.includes(board) ? board : (names[0] ?? "");
+    const all = chosenName ? await artboards(f.text, file, p.id).catch(() => []) : [];
+    const target = all.find((x) => x.path === chosenName) ?? all[0];
+    if (seq !== ghostSeq) return;
+    if (!target) {
+      ghost = { ...ghost, file, board: chosenName, boards: names, url: "" };
+      return;
+    }
+    const png = await core.shell.draw(target.html, target.path, 1).catch(() => null);
+    if (seq !== ghostSeq) return;
+    ghost = { ...ghost, file, board: chosenName, boards: names, url: png ? `data:image/png;base64,${png}` : "" };
+  }
+
+  async function toggleGhost() {
+    if (ghost.on) {
+      ghost = { ...ghost, on: false };
+      return;
+    }
+    const file = ghost.file && designs.includes(ghost.file) ? ghost.file : (designs[0] ?? "");
+    ghost = { ...ghost, on: true, file };
+    if (file) await loadGhost(file, ghost.board);
+  }
+
   let before: Record<string, string> = {};
   let turns: Record<string, number> = {};
   const heard: Record<string, number> = {}; // of each thread, the turns that the person knows are done
@@ -959,6 +1036,27 @@
     const done = agents.threads.filter((t) => t.status === "idle" && t.turns > (heard[t.id] ?? Infinity));
     for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
+    const nextWorking: Record<string, boolean> = {};
+    for (const t of agents.threads) {
+      const activeWork = t.status === "working";
+      nextWorking[t.id] = activeWork;
+      if (activeWork && !wasWorking[t.id]) {
+        const snapFrame = untrack(() => front);
+        const snapPath = untrack(() => shown(snapFrame));
+        if (snapFrame && !untrack(() => draw.path)) {
+          turnPic(snapFrame).then((data) => { if (data) turnShots.begin(t.id, snapFrame, snapPath, data); });
+        }
+      }
+    }
+    wasWorking = nextWorking;
+    if (ended.length) {
+      for (const t of ended) {
+        const snapFrame = untrack(() => front);
+        if (snapFrame && !untrack(() => draw.path)) {
+          setTimeout(() => { turnPic(snapFrame).then((data) => { if (data) turnShots.finish(t.id, data); }); }, 350);
+        }
+      }
+    }
     if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(false, ended.flatMap((t) => t.files.map((f) => f.path))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
@@ -2710,6 +2808,8 @@
       {@render where()}
       {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span class="cname">{checkPill.name}</span>{#if checkPill.status}<span class="cstate">{checkPill.status}</span>{/if}</button>{/if}
       <span class="space"></span>
+      {#if turnShots.pair}<button class="overlay-btn" aria-pressed={turnShots.on} title="Compare before and after the last turn" onclick={() => (turnShots.on = !turnShots.on)}><i aria-hidden="true" class="codicon codicon-diff"></i><span>Compare</span></button>{/if}
+      {#if designs.length && canvas.artboards.length}<button class="overlay-btn" aria-pressed={ghost.on} title="Overlay a .weft artboard over the page" onclick={() => toggleGhost().catch(fail)}><i aria-hidden="true" class="codicon codicon-layers"></i><span>Ghost</span></button>{/if}
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
       <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
@@ -2748,6 +2848,32 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="start" inert={appHidden} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
           <Home {projects} {about} agent={agents.agent?.name ?? ""} agents={agents.list.length} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
+        </div>
+      {/if}
+      {#if !home && !draw.path && ((turnShots.on && turnShots.pair) || ghost.on)}
+        <div class="overlay-strip" inert={appHidden} onpointerdown={(e) => e.stopPropagation()} onwheel={(e) => e.stopPropagation()}>
+          {#if turnShots.on && turnShots.pair}
+            <div class="seg" role="group" aria-label="Turn comparison mode">
+              {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
+            </div>
+            {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" bind:value={turnShots.split} />{/if}
+            {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual diff" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
+            <button class="send-back" onclick={() => sendRegression().catch(fail)}>Send regression back</button>
+            <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+          {/if}
+          {#if ghost.on}
+            {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
+            <select aria-label="Design file" value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
+              {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
+            </select>
+            {#if ghost.boards.length > 1}
+              <select aria-label="Artboard" value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
+                {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
+              </select>
+            {/if}
+            <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
+            <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => (ghost = { ...ghost, on: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+          {/if}
         </div>
       {/if}
       {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path && !(project && (!approved || proposed || editing))}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
@@ -2807,6 +2933,17 @@
               <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{calledOf(o)}</span>
             {/if}
           {/if}
+        {/if}
+        {#if !taking && turnShots.on && turnShots.pair}
+          {@const a = place(turnShots.pair.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
+              <TurnOverlay pair={turnShots.pair} mode={turnShots.mode} split={turnShots.split} onchanged={(n) => (turnShots.changed = n)} />
+            </div>
+          {/if}
+        {/if}
+        {#if !taking && ghost.on && ghost.url && activeBoard}
+          <img class="ghost" src={ghost.url} alt="" draggable="false" aria-hidden="true" style:left="{activeBoard.x}px" style:top="{activeBoard.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" style:opacity={ghost.opacity} />
         {/if}
         {#if !taking}{#each canvas.frames as f (f.name)}
           {@const a = artboardsById.get(f.artboard)}
@@ -2877,7 +3014,7 @@
             }} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />{/key}
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
-      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
+      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => buildFromDesign().catch(fail)} /></div>
       {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.look, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
     </div>
@@ -2988,6 +3125,23 @@
   .check-pill .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
   @container (max-width: 560px) { .check-pill:not(.bad) { display: none; } .check-pill.bad .cname { display: none; } }
+  .overlay-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; font-size: 12px; color: var(--ink); }
+  .overlay-btn:hover, .overlay-btn[aria-pressed="true"] { background: var(--hover-2); color: var(--ink-hi); }
+  .overlay-btn[aria-pressed="true"] { outline: 1px solid var(--edge); }
+  @container (max-width: 480px) { .overlay-btn span { display: none; } }
+  .overlay-strip { position: absolute; left: 50%; top: 10px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100% - 24px); padding: 4px 6px; transform: translateX(-50%); border: 1px solid var(--line-2); border-radius: 4px; background: var(--over); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); font-size: 12px; }
+  .overlay-strip .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 2px; overflow: hidden; }
+  .overlay-strip .seg button { height: 22px; padding: 0 8px; color: var(--ink); }
+  .overlay-strip .seg button:hover { background: var(--hover-2); }
+  .overlay-strip .seg button[aria-pressed="true"] { background: var(--blue); color: var(--on); font-weight: 600; }
+  .overlay-strip .slider { width: 76px; accent-color: var(--blue); }
+  .overlay-strip .px-count { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .overlay-strip .send-back { height: 22px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); white-space: nowrap; }
+  .overlay-strip .send-back:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .overlay-strip select { height: 22px; max-width: 150px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; }
+  .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .overlay-strip .sep { width: 1px; height: 16px; background: var(--line-2); }
+  .ghost { position: absolute; object-fit: contain; object-position: top left; pointer-events: none; }
   .space { flex: 1; }
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }

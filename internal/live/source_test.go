@@ -130,3 +130,54 @@ func TestDynamicTemplateSource(t *testing.T) {
 		t.Fatalf("got %+v, want likely app.js:2", places)
 	}
 }
+
+func TestLikelyDirectCSSEdit(t *testing.T) {
+	dir := t.TempDir()
+	css := ".lib-item { border-radius: 12px; }\n"
+	file(t, filepath.Join(dir, "index.html"), "<!doctype html>\n<link rel=stylesheet href=styles.css>\n<div id=\"root\"></div>\n")
+	file(t, filepath.Join(dir, "app.js"), "const row = () => `\n  <div class=\"lib-item\">Discover Weekly</div>\n`;\n")
+	file(t, filepath.Join(dir, "styles.css"), css)
+	s, _ := server(t)
+	open := post2(t, s, dir)
+	q := "?project=" + strconv.FormatInt(open.Project.ID, 10)
+	nodes := []map[string]any{
+		{"up": -1, "tag": "body", "kids": []string{"div"}},
+		{"up": 0, "tag": "div", "attrs": map[string]string{"id": "root"}, "kids": []string{"div"}},
+		{"up": 1, "tag": "div", "classes": []string{"lib-item"}, "text": "Discover Weekly"},
+	}
+	var places []place
+	ask(t, s, "POST", "/live/source"+q, map[string]any{"page": "/", "nodes": nodes, "ask": []int{2}}, &places, http.StatusOK)
+	if len(places) != 1 || places[0].Sure != source.Likely {
+		t.Fatalf("got %+v, want a likely place", places)
+	}
+	want := map[string]any{"property": "border-radius", "value": "24px", "selector": ".lib-item", "declared": "12px"}
+	edit := func(w map[string]any) map[string]any { return map[string]any{"page": "/", "nodes": nodes, "want": w} }
+	var done struct {
+		ID   int
+		File string
+		Line int
+		No   string
+	}
+	ask(t, s, "POST", "/live/edit"+q, edit(want), &done, http.StatusOK)
+	if got, _ := os.ReadFile(filepath.Join(dir, "styles.css")); string(got) != ".lib-item { border-radius: 24px; }\n" || done.File != "styles.css" || done.Line != 1 || done.ID == 0 || done.No != "" {
+		t.Fatalf("%s %+v", got, done)
+	}
+	ask(t, s, "POST", "/live/edit/undo"+q, map[string]int{"id": done.ID}, nil, http.StatusOK)
+	if got, _ := os.ReadFile(filepath.Join(dir, "styles.css")); string(got) != css {
+		t.Fatalf("not taken back: %s", got)
+	}
+
+	// Anything but a rule of a style sheet stays with the agent, and so does a rule that other elements share.
+	for name, w := range map[string]map[string]any{
+		"inline": {"property": "border-radius", "value": "24px", "inline": true, "selector": ".lib-item"},
+		"words":  {"property": "words", "value": "Daily Mix"},
+		"bare":   {"property": "border-radius", "value": "24px"},
+		"shared": {"property": "border-radius", "value": "24px", "selector": ".lib-item", "others": 3},
+	} {
+		done.No, done.ID = "", 0
+		ask(t, s, "POST", "/live/edit"+q, edit(w), &done, http.StatusOK)
+		if got, _ := os.ReadFile(filepath.Join(dir, "styles.css")); string(got) != css || done.No == "" || done.ID != 0 {
+			t.Fatalf("%s: %s %+v", name, got, done)
+		}
+	}
+}

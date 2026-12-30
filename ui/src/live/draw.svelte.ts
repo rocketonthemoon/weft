@@ -710,6 +710,43 @@ export class Draw {
   }
   css(e: Element) { return this.#frame!.contentWindow!.getComputedStyle(e); }
   isBoard(e: Element) { return e.hasAttribute("data-board"); }
+  /**
+   * The design of an artboard as a packet of values that can be built from in an app: its colours, fonts, sizes, spacing and the
+   * size and place of its parts. Short on purpose: the values are counted, and the rarest are left out.
+   */
+  spec(board: El | undefined = this.chosen[0]?.closest<El>("[data-board]") ?? this.boards[0]): string {
+    if (!board) return "";
+    const count = (m: Map<string, number>, v: string) => { if (v) m.set(v, (m.get(v) ?? 0) + 1); };
+    const top = (m: Map<string, number>, n: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
+    const [fills, inks, lines, fonts, sizes, spacing, radii, rows] = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>(), new Map<string, number>(), new Map<string, number>(), new Map<string, number>(), new Map<string, number>(), [] as string[]];
+    const all = [board, ...board.querySelectorAll<El>("*")].filter((e) => !e.closest("svg, style, script, template") || e.localName === "svg").slice(0, 600);
+    const place = (e: El) => { let [x, y] = [0, 0]; for (let o: Element | null = e; o && o !== board; o = (o as El).offsetParent) { x += (o as El).offsetLeft; y += (o as El).offsetTop; } return [Math.round(x), Math.round(y)]; };
+    for (const e of all) {
+      const c = this.css(e);
+      if (c.display === "none") continue;
+      const fill = hex(c.backgroundColor);
+      if (fill !== "transparent") count(fills, fill);
+      if (this.isText(e)) {
+        count(inks, hex(c.color));
+        count(fonts, `${c.fontFamily.split(",")[0].replace(/["']/g, "").trim()} ${c.fontWeight}`);
+        count(sizes, `${round(parseFloat(c.fontSize))}px/${c.lineHeight === "normal" ? "normal" : `${round(parseFloat(c.lineHeight))}px`}`);
+      }
+      if (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") count(lines, `${hex(c.borderTopColor)} ${round(parseFloat(c.borderTopWidth))}px`);
+      for (const p of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "rowGap", "columnGap"] as const) if (parseFloat(c[p]) > 0) count(spacing, px(parseFloat(c[p])));
+      if (parseFloat(c.borderTopLeftRadius) > 0) count(radii, c.borderTopLeftRadius);
+      if (e !== board && rows.length < 24 && (e.parentElement === board || (e.parentElement?.parentElement === board && this.isFrame(e)))) {
+        const [x, y] = place(e);
+        rows.push(`- ${this.label(e).slice(0, 40)} <${e.localName}>: ${e.offsetWidth}x${e.offsetHeight} at ${x},${y}${/flex|grid/.test(c.display) ? `, ${c.display}${c.flexDirection === "column" ? " column" : ""}${parseFloat(c.rowGap) ? ` gap ${c.rowGap}` : ""}` : ""}`);
+      }
+    }
+    const list = (m: Map<string, number>, n: number) => top(m, n).map(([v, k]) => `${v}${k > 1 ? ` ×${k}` : ""}`).join(", ") || "none";
+    return [
+      `Design of the artboard “${board.dataset.board ?? ""}” of ${this.path}: ${board.offsetWidth}x${board.offsetHeight}px.`,
+      `Fills: ${list(fills, 10)}`, `Text colours: ${list(inks, 8)}`, `Lines: ${list(lines, 6)}`,
+      `Fonts: ${list(fonts, 6)}`, `Text sizes and line heights: ${list(sizes, 10)}`, `Spacing (padding, gaps): ${list(spacing, 12)}`, `Corner radii: ${list(radii, 6)}`,
+      `Layout (size and place on the artboard):`, ...rows,
+    ].join("\n");
+  }
   isText(e: Element) { return e.namespaceURI === "http://www.w3.org/1999/xhtml" && !e.matches("input, textarea, select, img, video, canvas") && !!e.textContent?.trim() && [...e.children].every((c) => c.localName === "br"); }
   /** Free: it stands where it is put. Others stand in a row or a column. */
   isFree(e: Element) { return /absolute|fixed/.test(this.css(e).position); }

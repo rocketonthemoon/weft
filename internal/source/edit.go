@@ -74,6 +74,24 @@ func (x *Index) Plan(tag *Tag, w Want) (Edit, error) {
 	return x.addDeclaration(tag, w, value)
 }
 
+// Rule changes the one declaration of the style sheet rule that decides the property now. It is for elements whose place in
+// the code is only likely: the rule is found by its selector, so the tag, if there is one, is only a hint. The rule must
+// be in one file of the project, and styles no others, or weft leaves it to the agent.
+func (x *Index) Rule(tag *Tag, w Want) (Edit, error) {
+	value, err := w.value()
+	if err != nil {
+		return Edit{}, err
+	}
+	if w.Inline || w.Selector == "" || w.Property == "words" {
+		return Edit{}, No{Why: "weft is not sure enough where this is in the code."}
+	}
+	e, err := x.declared(tag, w, value)
+	if err == errElsewhere {
+		err = No{Why: "The rule “" + short60(w.Selector) + "” is not in a file of this project."}
+	}
+	return e, err
+}
+
 var (
 	length   = regexp.MustCompile(`^-?\d+(?:\.\d+)?(?:px|rem|em|%|vh|vw|ch)?$`)
 	hex      = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
@@ -381,8 +399,10 @@ func (x *Index) declared(tag *Tag, w Want, value string) (Edit, error) {
 	}
 	// Vue and Svelte mark the styles that belong to one component. The outermost tag of a component in Vue also has
 	// the mark of the one around it, so there it stays open.
-	if i := slices.Index(files, tag.File); i >= 0 && len(files) > 1 && marked.MatchString(w.Selector) && tag.Up != nil && (tag.Up.Name != "template" || tag.Up.Up != nil) {
-		found, files = found[i:i+1], files[i:i+1]
+	if tag != nil {
+		if i := slices.Index(files, tag.File); i >= 0 && len(files) > 1 && marked.MatchString(w.Selector) && tag.Up != nil && (tag.Up.Name != "template" || tag.Up.Up != nil) {
+			found, files = found[i:i+1], files[i:i+1]
+		}
 	}
 	switch {
 	case len(found) == 0:

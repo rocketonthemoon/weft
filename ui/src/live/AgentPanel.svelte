@@ -330,6 +330,10 @@
     }
   }
 
+  const safeSignInUrl = (s?: string) => {
+    const u = s ? URL.parse(s) : null;
+    return u && (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+  };
   const signIn = (way: string) => (/^(sign|log)[ -]?in\b/i.test(way) ? way : `Sign in: ${way}`);
   let sure = $state(""); // the thread whose bin was pressed
   const open = (x: Thread) => (x.files.length === 1 ? "1 file" : `${x.files.length} files`);
@@ -549,10 +553,11 @@
       {:else}{#if sought}<p class="note">{wrong && !words.trim() ? "No step failed." : "No step has that in it."}</p>{/if}
       {/each}
       {#if t?.signing}
-        <div class="trouble"><strong>Sign in to {agentName(t.agent)}</strong>
-          {#if t.signing === "browser"}<span>The page is open in your browser. When you are done there, weft goes on by itself.</span>
+        {@const authUrl = safeSignInUrl(t.signInUrl)}
+        <div class="trouble"><strong>Sign in to {agentName(t.agent)}{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>
+          {#if t.signing === "browser"}<span>{authUrl ? "A sign-in page was detected. Open it in your browser; when you are done there, weft goes on by itself." : "No sign-in link was returned yet. Finish sign-in in the browser window if one opened, or sign in in the terminal below."}</span>
             <div class="chips">
-              {#if t.signInUrl}<button class="go" onclick={() => shell?.openWeb?.(t.signInUrl!).catch(onerror)}>Open sign-in page</button>{/if}
+              {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
               {#if onterminal}<button class="choose" onclick={async () => { await act("signin", { way: "" }); onterminal?.(); }}>Sign in in terminal</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "" })}>Cancel</button>
@@ -589,9 +594,11 @@
             <button class="choose" onclick={onsettings}>Agent settings</button>
           </div></div>
       {:else if t?.status === "signin"}
-        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+        {@const authUrl = safeSignInUrl(t.signInUrl)}
+        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+          {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
-          {#if !t.ways?.length}<span>Sign in using the terminal below, then retry.</span>{/if}
+          {#if !t.ways?.length && !authUrl}<span>No sign-in link was provided. Sign in using the terminal below, then retry.</span>{/if}
           <div class="chips">
             <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
             {#if onterminal}<button class="choose" onclick={onterminal}>Open terminal to sign in</button>{/if}
@@ -799,7 +806,8 @@
   .quick-opt .qnum { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: -1px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   .quick-opt span:last-child { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
   .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .trouble strong { color: var(--ink-hi); font-weight: 600; }
+  .trouble strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-hi); font-weight: 600; }
+  .auth-badge { padding: 1px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--panel); color: var(--ink-2); font-size: 10px; font-weight: 500; line-height: 14px; }
   .choose { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
