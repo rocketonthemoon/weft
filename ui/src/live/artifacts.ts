@@ -44,8 +44,8 @@ function parseExplicitBlock(lang: string, raw: string): { title: string; body: s
       return null;
     }
   }
-  const fm = trimmed.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  if (fm) {
+  const fm = trimmed.match(/^(?:---\r?\n)?([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  if (fm && fm[1].trim().split(/\r?\n/).every((l) => !l.trim() || /^[a-zA-Z_][a-zA-Z0-9_-]*:\s*/.test(l))) {
     const meta = fm[1];
     const body = fm[2].trim();
     if (!body) return null;

@@ -19,9 +19,9 @@
   const alertMeta: Record<AlertKind, { label: string; icon: string }> = {
     note: { label: "Note", icon: "info" },
     tip: { label: "Tip", icon: "lightbulb" },
-    important: { label: "Important", icon: "megaphone" },
+    important: { label: "Important", icon: "bell" },
     warning: { label: "Warning", icon: "warning" },
-    caution: { label: "Caution", icon: "stop" },
+    caution: { label: "Caution", icon: "error" },
   };
 
   async function copyCode(key: string, body: string) {
