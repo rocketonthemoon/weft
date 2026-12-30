@@ -366,3 +366,214 @@ func TestAnEarlierCheckHoldsUpNothing(t *testing.T) {
 		t.Error("what the person stopped runs again, only because they write")
 	}
 }
+
+func TestWriteFailedFirstErrorAndDedup(t *testing.T) {
+	t.Run("first error hoisted above preamble", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"=== RUN   TestOne",
+			"--- PASS: TestOne (0.00s)",
+			"=== RUN   TestTwo",
+			"    two_test.go:12: expected 42, got 7",
+			"--- FAIL: TestTwo (0.01s)",
+			"FAIL",
+		}, "\n")
+		var b strings.Builder
+		writeFailed(&b, []Check{{Name: "Tests", Command: "go test ./...", Output: raw}})
+		got := b.String()
+		firstLine := strings.Index(got, "two_test.go:12: expected 42, got 7")
+		omitted := strings.Index(got, "3 earlier lines omitted")
+		if firstLine < 0 || omitted < 0 || firstLine > omitted {
+			t.Fatalf("expected first error before omitted note, got:\n%s", got)
+		}
+		if strings.Contains(got, "TestOne") {
+			t.Errorf("preamble should have been omitted:\n%s", got)
+		}
+	})
+
+	t.Run("dedup repeated single-line frames", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"Error: stack overflow",
+			"  at recurse (app.js:10:5)",
+			"  at recurse (app.js:10:5)",
+			"  at recurse (app.js:10:5)",
+			"  at recurse (app.js:10:5)",
+		}, "\n")
+		got := FormatFailed([]Check{{Name: "Unit", Output: raw}})
+		if strings.Count(got, "at recurse (app.js:10:5)") != 1 {
+			t.Errorf("expected single frame, got:\n%s", got)
+		}
+		if !strings.Contains(got, "repeated 3 more times") {
+			t.Errorf("expected repeat summary, got:\n%s", got)
+		}
+	})
+
+	t.Run("dedup repeated go frame pairs", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"panic: stack overflow",
+			"main.recurse(0x1)",
+			"\t/app/main.go:10 +0x25",
+			"main.recurse(0x1)",
+			"\t/app/main.go:10 +0x25",
+			"main.recurse(0x1)",
+			"\t/app/main.go:10 +0x25",
+		}, "\n")
+		got := FormatFailed([]Check{{Name: "Go", Output: raw}})
+		if strings.Count(got, "main.recurse(0x1)") != 1 {
+			t.Errorf("expected single Go frame pair, got:\n%s", got)
+		}
+		if !strings.Contains(got, "repeated 2 more times") {
+			t.Errorf("expected repeat summary, got:\n%s", got)
+		}
+	})
+
+	t.Run("first error survives middle truncation", func(t *testing.T) {
+		preamble := strings.Repeat("info: building module ok\n", 300)
+		tail := strings.Repeat("cleanup step done\n", 300)
+		raw := preamble + "Error: real root cause here\n" + tail + "FAIL\n"
+		got := FormatFailed([]Check{{Name: "Build", Output: raw}})
+		if !strings.Contains(got, "Error: real root cause here") {
+			t.Fatalf("first error was lost to truncation:\n%s", got)
+		}
+	})
+
+	t.Run("plain short output unchanged", func(t *testing.T) {
+		got := FormatFailed([]Check{{Name: "Types", Output: "broken"}})
+		if got != "Types:\nbroken" {
+			t.Errorf("unexpected output: %q", got)
+		}
+	})
+}
+
+func TestChecksRunBaselineAndGreenSkip(t *testing.T) {
+	t.Run("green check_run skips redundant post-turn check", func(t *testing.T) {
+		p := newProof(t, "ok", "")
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		before := p.m.treeNow(t.Context())
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		th.before = before
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		p.put("other.txt", "changed")
+		p.must(p.m.look(th))
+
+		n := p.runs.Load()
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), nil, true)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckPassed {
+			t.Fatalf("expected passed check, got %+v", res)
+		}
+		if p.runs.Load() != n+1 {
+			t.Fatalf("expected 1 check run, got %d", p.runs.Load()-n)
+		}
+
+		// End-of-turn checkAfter sees the exact same snapshot and skips re-running.
+		p.must(p.m.look(th))
+		p.m.mu.Lock()
+		th.unchecked = true
+		ran := p.m.checkAfter(th)
+		passed, unchecked := th.passed, th.unchecked
+		p.m.mu.Unlock()
+		if ran || !passed || unchecked {
+			t.Errorf("expected skip (ran=%v passed=%v unchecked=%v)", ran, passed, unchecked)
+		}
+		if p.runs.Load() != n+1 {
+			t.Errorf("check ran redundantly: %d", p.runs.Load()-n)
+		}
+	})
+
+	t.Run("subset check_run does not skip post-turn check", func(t *testing.T) {
+		p := newProof(t, "ok", "")
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), []string{"Types"}, false)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckPassed {
+			t.Fatalf("unexpected results: %+v", res)
+		}
+		p.m.mu.Lock()
+		green := th.greenTree
+		p.m.mu.Unlock()
+		if green != "" {
+			t.Errorf("subset run must not set greenTree, got %q", green)
+		}
+	})
+
+	t.Run("changed file after green check_run triggers post-turn check", func(t *testing.T) {
+		p := newProof(t, "ok", "")
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		before := p.m.treeNow(t.Context())
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		th.before = before
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), nil, true)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckPassed {
+			t.Fatalf("unexpected results: %+v", res)
+		}
+
+		// Edit a file after check_run succeeded.
+		p.put("other.txt", "after")
+		p.must(p.m.look(th))
+		p.m.mu.Lock()
+		th.unchecked = true
+		ran := p.m.checkAfter(th)
+		p.m.mu.Unlock()
+		if !ran {
+			t.Error("expected post-turn check to run after workspace changed")
+		}
+		p.until(Idle)
+	})
+
+	t.Run("RunChecks reuses CheckBefore baseline", func(t *testing.T) {
+		p := newProof(t, "old fault", "")
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		before := p.m.treeNow(t.Context())
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		th.before = before
+		th.base = before
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), nil, true)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckBefore {
+			t.Fatalf("expected CheckBefore, got %+v", res)
+		}
+		p.m.mu.Lock()
+		green := th.greenTree
+		p.m.mu.Unlock()
+		if green != "" {
+			t.Errorf("CheckBefore must not set greenTree, got %q", green)
+		}
+	})
+}
