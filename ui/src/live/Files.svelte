@@ -8,11 +8,11 @@
   import { settings } from "./settings.svelte.ts";
   import Sheet from "./Sheet.svelte";
 
-  let { code, kinds, project, folder = "", drawn, fresh, onopen, ongoto, onwrote, onerror, onnote, onreveal }: {
+  let { code, kinds, project, folder = "", drawn, fresh, onopen, ongoto, onwrote, onerror, onnote, onreveal, ongone }: {
     code: Code; kinds: Map<string, string>; onopen: (path: string) => void; ongoto: () => void;
     onnote: (s: string, brief?: boolean) => void; onwrote: () => void; project: string; folder?: string;
     drawn: string /* the design on the canvas */; fresh: unknown; onerror: (e: unknown) => void;
-    onreveal?: (path: string) => void;
+    onreveal?: (path: string) => void; ongone?: (n: number) => void;
   } = $props();
 
   interface Item { name: string; dir?: boolean; ignored?: boolean }
@@ -35,24 +35,19 @@
       if (!dir) onerror(e);
     }
   }
-  // What was deleted here and can come back.
-  let gone = $state.raw<{ path: string; sum: string }[]>([]);
-  let all = $state(false);
   let goneTurn = 0;
+  let alive = true;
+  $effect(() => () => { alive = false; });
   const again = async () => {
-    const n = ++goneTurn;
-    code.past<{ path: string; sum: string }[]>("history/gone", {}).then((l) => { if (n === goneTurn) gone = l; }, (e) => { if (n === goneTurn) onerror(e); });
+    if (ongone) {
+      const n = ++goneTurn;
+      const p = project;
+      code.past<{ path: string; sum: string }[]>("history/gone", {}).then((l) => {
+        if (alive && p === project && n === goneTurn) ongone(l.length);
+      }, () => {});
+    }
     await Promise.all([...open].filter(([, is]) => is).map(([d]) => read(d)));
   };
-  async function bring(f: { path: string; sum: string }) {
-    try {
-      await code.past("history/bring", f);
-      onwrote();
-      again();
-    } catch (e) {
-      onerror(e);
-    }
-  }
   $effect(() => {
     void fresh;
     untrack(() => { again(); });
@@ -707,7 +702,7 @@
 </div>
 {#if known.get("")?.length === 0}<p>This folder is empty. Make a file with the button above, or ask your agent.</p>{/if}
 {#if sure}<Sheet label={sure.paths.length > 1 ? `Delete ${sure.paths.length} items?` : `Delete ${base(sure.paths[0])}?`} wide={380} onclose={cancelSure}>
-  <p class="ask">{sure.paths.length > 1 ? (sure.dirCount ? "Selected files and folders (including everything inside them)" : "Selected files") : sure.singleDir ? "All that is in this folder is deleted, too. Files" : "It"} can be brought back in Files, under “Deleted in weft”.</p>
+  <p class="ask">{sure.paths.length > 1 ? (sure.dirCount ? "Selected files and folders (including everything inside them)" : "Selected files") : sure.singleDir ? "All that is in this folder is deleted, too. Files" : "It"} can be brought back in Trash.</p>
   <div class="ask"><label><input type="checkbox" checked={!asks} onchange={(e) => (asks = !e.currentTarget.checked)} />Don't ask again</label>
     <button class="second" onclick={cancelSure}>Cancel</button><button class="go" data-first onclick={yes}>Delete</button></div></Sheet>{/if}
 {#if menu}
@@ -716,11 +711,6 @@
   <div class="menu" role="menu" tabindex="-1" aria-label={menu.path || project} style:left="{menu.x}px" style:top="{menu.y}px" use:setupMenu onkeydown={menuKey}>
     {#each what as [label, keys, fn] (label)}<button role="menuitem" onclick={() => pick(fn)}><span>{label}</span>{#if keys}<small>{keys}</small>{/if}</button>{/each}
   </div>
-{/if}
-{#if gone.length}
-  <h3>Deleted in weft</h3>
-  {#each gone.slice(0, all ? 200 : 5) as f (f.path)}<div class="row was" title={f.path}><i aria-hidden="true" class="codicon codicon-trash leaf"></i><span>{f.path}</span><button onclick={() => bring(f)} aria-label="Bring {f.path} back">Bring back</button></div>{/each}
-  {#if gone.length > 5 && !all}<button class="rest" onclick={() => (all = true)}>Show {Math.min(gone.length, 200) - 5} more{gone.length > 200 ? ` (first 200 of ${gone.length})` : ""}</button>{/if}
 {/if}
 
 <style>
@@ -745,12 +735,6 @@
   .note button:not(.icon):hover:enabled { text-decoration: underline; }
   .note button:disabled { opacity: 0.5; cursor: default; }
   .note .shut { width: 20px; height: 20px; }
-  h3 { margin: 12px 0 0; padding: 0 12px; font-size: 13px; font-weight: 600; line-height: 34px; color: var(--ink-hi); }
-  .row.was { height: 26px; padding-left: 12px; cursor: default; }
-  .was span { flex: 1; color: var(--ink-3); text-decoration: line-through; }
-  .was button, .rest { flex: none; height: 22px; padding: 0 8px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
-  .was button:hover, .rest:hover { text-decoration: underline; }
-  .rest { margin-left: 4px; }
   p.ask { margin: 0 0 16px; padding: 0; }
   div.ask { display: flex; align-items: center; gap: 8px; }
   .ask label { display: flex; flex: 1; align-items: center; gap: 6px; }

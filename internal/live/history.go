@@ -114,6 +114,41 @@ func (s *Server) historyRoutes() {
 		}
 		return struct{}{}, ss.book.Trim(ctx, in.Most)
 	})
+	inProject(s, "/live/history/forget", func(ctx context.Context, ss *session, in struct {
+		Path string `json:"path"`
+	}) (any, error) {
+		norm := strings.ReplaceAll(in.Path, "\\", "/")
+		if in.Path == "" || strings.HasPrefix(norm, "/") || filepath.IsAbs(in.Path) {
+			return nil, httpError{http.StatusBadRequest, "weft can't open that."}
+		}
+		rest := norm
+		for strings.HasPrefix(rest, "../") {
+			rest = rest[3:]
+		}
+		if slices.Contains(strings.Split(rest, "/"), "..") {
+			return nil, httpError{http.StatusBadRequest, "weft can't open that."}
+		}
+		name, err := s.historyPath(ss, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := ss.book.Forget(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		n := 0
+		if ok {
+			n = 1
+		}
+		return map[string]int{"removed": n}, nil
+	})
+	inProject(s, "/live/history/empty-trash", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
+		n, err := ss.book.EmptyTrash(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"removed": n}, nil
+	})
 	inProject(s, "/live/history/clear", func(ctx context.Context, ss *session, _ struct{}) (any, error) {
 		ss.written = 0
 		return struct{}{}, ss.book.Clear(ctx)

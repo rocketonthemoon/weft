@@ -681,11 +681,11 @@
       </div>
     {/if}
     {#if team.length}
-      <section class="team" aria-label="Team">
+      <section class="team" aria-label="Subagents">
         <button class="team-sum" aria-expanded={teamExpanded} onclick={() => (teamChoice = !teamExpanded)}>
           <i aria-hidden="true" class="codicon codicon-chevron-{teamExpanded ? 'down' : 'right'}"></i>
           {#if teamAsks}<State is="asks" />{:else if teamWorking}<State is="working" />{/if}
-          <strong>Team</strong>
+          <strong>Subagents</strong>
           <small>{team.length}{#if teamAsks} · <span class="calls">{teamAsks} asking</span>{:else if teamWorking} · {teamWorking} working{/if}</small>
         </button>
         {#if teamShown.length}
