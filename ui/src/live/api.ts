@@ -76,6 +76,7 @@ export interface WeftShell {
   capturePage?(opts: { url?: string; name?: string; viewport?: { width: number; height: number }; fullPage?: boolean; selector?: string; rect?: Rect; scale?: number }): Promise<{ is?: string; no?: string } | null>;
   still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that
   capture(rect: Rect): Promise<string | null>;
+  captureWindow?(): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
   hands(what: "act" | "run" | "log" | "errors" | "diff-picture" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;

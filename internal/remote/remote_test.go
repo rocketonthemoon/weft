@@ -118,6 +118,29 @@ func (f *fakeHost) RefreshQuota(_ context.Context, id string, _ bool) (ThreadUsa
 	}, nil
 }
 
+func (f *fakeHost) SetThreadOption(_ context.Context, id, option, value string, _ bool) (ThreadSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return ThreadSummary{
+		ID:     id,
+		Status: "idle",
+		Options: []agent.Option{{
+			ID:       option,
+			Name:     "Model",
+			Category: "model",
+			Value:    value,
+			Values:   []agent.OptionValue{{Value: value, Name: value}},
+		}},
+	}, nil
+}
+
+func (f *fakeHost) SetThreadAccess(_ context.Context, id, access string, _ bool) (ThreadSummary, error) {
+	if access == agent.Full {
+		return ThreadSummary{}, ErrForbiddenAction
+	}
+	return ThreadSummary{ID: id, Status: "idle", Access: access}, nil
+}
+
 func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1399,5 +1422,59 @@ func TestThreadUsageRoute(t *testing.T) {
 	}
 	if !out.Told || out.Thread.ID != "t1" || out.Thread.Size != 200000 || out.Thread.Quota == nil || len(out.Thread.Quota.Pools) != 1 {
 		t.Fatalf("unexpected usage payload: %+v", out)
+	}
+}
+
+func TestThreadOptionAndAccessRoutes(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	approveTok, _ := pairAndApprove(t, mgr, ScopeApprove, "approver")
+	promptTok, _ := pairAndApprove(t, mgr, ScopePrompt, "prompter")
+
+	// Read scope cannot mutate option or access.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/option", readTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/option = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", readTok, map[string]string{"id": "t1", "access": "ask"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/access = %d, want 403", rr.Code)
+	}
+
+	// CSRF required.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/option", approveTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/option = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": "ask"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/access = %d, want 403", rr.Code)
+	}
+
+	// full access is hard-denied even for ScopePrompt.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", promptTok, map[string]string{"id": "t1", "access": "full"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("prompt /thread/access full = %d, want 403", rr.Code)
+	}
+
+	// Invalid access -> 400.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": "yolo"}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid /thread/access = %d, want 400", rr.Code)
+	}
+
+	// Valid ask/risky and option succeed for ScopeApprove and return updated ThreadSummary.
+	for _, acc := range []string{"ask", "risky"} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": acc}, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("approve /thread/access %s = %d: %s", acc, rr.Code, rr.Body.String())
+		}
+		var sum ThreadSummary
+		if err := json.Unmarshal(rr.Body.Bytes(), &sum); err != nil || sum.Access != acc {
+			t.Fatalf("unexpected access summary: %+v err=%v", sum, err)
+		}
+	}
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/option", approveTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet-4"}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("approve /thread/option = %d: %s", rr.Code, rr.Body.String())
+	}
+	var sum ThreadSummary
+	if err := json.Unmarshal(rr.Body.Bytes(), &sum); err != nil || len(sum.Options) != 1 || sum.Options[0].Value != "sonnet-4" {
+		t.Fatalf("unexpected option summary: %+v err=%v", sum, err)
 	}
 }

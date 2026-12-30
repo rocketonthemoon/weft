@@ -4,7 +4,9 @@
   import { left, many, resets, stands } from "../live/usage.ts";
   import {
     ApiError,
+    newIdempotencyKey,
     refreshThreadUsage,
+    sendThreadMessage,
     type Meter,
     type RemoteThreadSummary,
   } from "./api.ts";
@@ -13,19 +15,24 @@
   let {
     thread,
     openRequest = 0,
+    canPrompt = false,
     onupdated,
+    onownUsageSent,
     onlocked,
     onunauthorized,
   }: {
     thread: RemoteThreadSummary | null;
     openRequest?: number;
+    canPrompt?: boolean;
     onupdated?: (next: RemoteThreadSummary) => void;
+    onownUsageSent?: () => void;
     onlocked?: () => void;
     onunauthorized?: () => void;
   } = $props();
 
   let open = $state(false);
   let loading = $state(false);
+  let sendingOwn = $state(false);
   let untold = $state(false);
   let errMsg = $state("");
   let now = $state(Date.now());
@@ -33,6 +40,12 @@
   const quota = $derived(thread?.quota);
   const pools = $derived(
     (quota?.pools ?? []).filter((p) => (p.meters?.length ?? 0) > 0 || p.description || p.state),
+  );
+  const agentLabel = $derived(thread?.agent || "This agent");
+  const hasOwnUsageCmd = $derived(
+    (thread?.commands ?? []).some(
+      (c) => c.name.trim().replace(/^\/+/, "").toLowerCase() === "usage",
+    ),
   );
   const hasContext = $derived((thread?.size ?? 0) > 0);
   const contextPct = $derived(
@@ -106,11 +119,28 @@
     return "normal";
   }
 
+  // Reset transient state if the active thread switches while Usage sheet is open or loading.
+  let prevThreadId = "";
+  $effect(() => {
+    const id = thread?.id ?? "";
+    if (prevThreadId && prevThreadId !== id) {
+      untrack(() => {
+        open = false;
+        loading = false;
+        sendingOwn = false;
+        untold = false;
+        errMsg = "";
+      });
+    }
+    prevThreadId = id;
+  });
+
   function openSheet() {
     now = Date.now();
     errMsg = "";
     untold = false;
     open = true;
+    void refresh();
   }
 
   let lastOpenReq = 0;
@@ -120,22 +150,24 @@
       lastOpenReq = req;
       untrack(() => {
         openSheet();
-        void refresh();
       });
     }
   });
 
   async function refresh() {
-    if (!thread?.id || loading) return;
+    const targetId = thread?.id;
+    if (!targetId || loading) return;
     loading = true;
     errMsg = "";
     untold = false;
     now = Date.now();
     try {
-      const res = await refreshThreadUsage(thread.id);
+      const res = await refreshThreadUsage(targetId);
+      if (thread?.id !== targetId) return;
       if (!res.told) untold = true;
       if (res.thread) onupdated?.(res.thread);
     } catch (err) {
+      if (thread?.id !== targetId) return;
       if (err instanceof ApiError && err.status === 423) {
         open = false;
         onlocked?.();
@@ -148,7 +180,35 @@
       }
       errMsg = err instanceof Error ? err.message : "Could not check usage.";
     } finally {
-      loading = false;
+      if (thread?.id === targetId) loading = false;
+    }
+  }
+
+  async function askOwnUsage() {
+    const targetId = thread?.id;
+    if (!targetId || !canPrompt || sendingOwn) return;
+    sendingOwn = true;
+    errMsg = "";
+    try {
+      await sendThreadMessage(targetId, "/usage", undefined, newIdempotencyKey());
+      if (thread?.id !== targetId) return;
+      open = false;
+      onownUsageSent?.();
+    } catch (err) {
+      if (thread?.id !== targetId) return;
+      if (err instanceof ApiError && err.status === 423) {
+        open = false;
+        onlocked?.();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        open = false;
+        onunauthorized?.();
+        return;
+      }
+      errMsg = err instanceof Error ? err.message : "Could not send /usage.";
+    } finally {
+      if (thread?.id === targetId) sendingOwn = false;
     }
   }
 </script>
@@ -156,7 +216,9 @@
 <button
   class="usage-btn {headline.tone}"
   type="button"
-  aria-label={headline.pct !== null ? `Usage: ${headline.pct}%` : "Usage"}
+  aria-label={headline.pct !== null
+    ? `Usage: ${headline.pct}%${headline.tone === "over" ? " (exceeded)" : headline.tone === "warn" ? " (warning)" : ""}`
+    : "Usage"}
   aria-haspopup="dialog"
   title={headline.pct !== null ? `Usage: ${headline.pct}%` : "Usage"}
   onclick={openSheet}
@@ -182,7 +244,7 @@
 </button>
 
 {#if open}
-  <MobileSheet label="Usage" onclose={() => (open = false)}>
+  <MobileSheet label="Usage" subtitle={thread?.agent || ""} onclose={() => (open = false)}>
     {#snippet headerActions()}
       <button
         class="icon-btn"
@@ -209,8 +271,24 @@
 
       {#if errMsg}
         <p class="usage-err" role="alert">{errMsg}</p>
-      {:else if untold}
-        <p class="usage-note" role="status">This agent does not report plan limits.</p>
+      {:else if loading && !pools.length}
+        <p class="usage-note" role="status">Checking usage…</p>
+      {:else if untold || !pools.length}
+        <div class="usage-untold" role="status">
+          <p class="usage-note">
+            {agentLabel} doesn't tell weft what is left of your plan. You can see it at your provider.
+          </p>
+          {#if hasOwnUsageCmd && canPrompt}
+            <button
+              class="btn usage-own-btn"
+              type="button"
+              disabled={sendingOwn}
+              onclick={askOwnUsage}
+            >
+              Ask it with its own command, /usage
+            </button>
+          {/if}
+        </div>
       {/if}
 
       {#if hasContext && contextPct !== null && thread?.size}
@@ -238,7 +316,7 @@
         </section>
       {/if}
 
-      {#if pools.length > 0}
+      {#if pools.length > 0 && !untold}
         <section class="usage-sec" aria-label="Plan limits">
           <h3 class="usage-h">Plan limits</h3>
           {#each pools as p (p.poolId)}
@@ -282,10 +360,6 @@
             </div>
           {/each}
         </section>
-      {/if}
-
-      {#if !hasContext && !pools.length && !errMsg && !untold}
-        <p class="usage-empty">This agent hasn't reported usage yet.</p>
       {/if}
     </div>
   </MobileSheet>
@@ -361,12 +435,27 @@
     font-size: 13px;
   }
 
-  .usage-note,
-  .usage-empty {
+  .usage-note {
     margin: 0;
     color: var(--ink-3);
     font-size: 13px;
     line-height: 19px;
+  }
+
+  .usage-untold {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .usage-own-btn {
+    white-space: normal;
+    text-align: left;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 500;
   }
 
   .usage-sec {

@@ -291,6 +291,7 @@ var deniedRemoteCommands = map[string]bool{
 	"remote":   true,
 	"agents":   true,
 	"cost":     true,
+	"goal":     true, // desktop-only loop control, matches HIDDEN_AGENT_COMMANDS in ThreadView.svelte
 }
 
 func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
@@ -319,6 +320,31 @@ func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
 	return out
 }
 
+func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
+	if len(opts) == 0 {
+		return nil
+	}
+	out := make([]agent.Option, 0, len(opts))
+	for _, o := range opts {
+		name, _ := remote.RedactText(o.Name, redact)
+		vals := make([]agent.OptionValue, 0, len(o.Values))
+		for _, v := range o.Values {
+			vn, _ := remote.RedactText(v.Name, redact)
+			va, _ := remote.RedactText(v.About, redact)
+			vals = append(vals, agent.OptionValue{Value: v.Value, Name: vn, About: va})
+		}
+		out = append(out, agent.Option{
+			ID:       o.ID,
+			Name:     name,
+			Category: o.Category,
+			Value:    o.Value,
+			Values:   vals,
+			Asks:     o.Asks,
+		})
+	}
+	return out
+}
+
 func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
@@ -342,6 +368,8 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 		Size:           t.Size,
 		Quota:          sanitizeQuota(t.Quota, redact),
 		Commands:       sanitizeCommands(t.Commands, redact),
+		Access:         t.Access,
+		Options:        sanitizeOptions(t.Options, redact),
 	}
 }
 
@@ -875,6 +903,107 @@ func (h remoteHost) RefreshQuota(ctx context.Context, id string, redact bool) (r
 	}, nil
 }
 
+var forbiddenModeValues = map[string]bool{
+	"bypasspermissions":            true,
+	"full":                         true,
+	"full-access":                  true,
+	"full_access":                  true,
+	"yolo":                         true,
+	"dontask":                      true,
+	"dangerously-skip-permissions": true,
+}
+
+func isForbiddenModeValue(category, optionID, value string) bool {
+	if !strings.EqualFold(category, "mode") && !strings.EqualFold(optionID, "mode") {
+		return false
+	}
+	norm := strings.ToLower(strings.TrimSpace(value))
+	return forbiddenModeValues[norm]
+}
+
+func (h remoteHost) SetThreadOption(ctx context.Context, id, option, value string, redact bool) (remote.ThreadSummary, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	head, _, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	found := false
+	category := ""
+	for _, o := range head.Options {
+		if o.ID != option {
+			continue
+		}
+		category = o.Category
+		for _, v := range o.Values {
+			if v.Value == value {
+				found = true
+				break
+			}
+		}
+		break
+	}
+	if !found {
+		return remote.ThreadSummary{}, errors.New("unknown option or value for this thread")
+	}
+	if isForbiddenModeValue(category, option, value) {
+		return remote.ThreadSummary{}, remote.ErrForbiddenAction
+	}
+	if err := ss.threads.SetOption(ctx, id, option, value); err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remoteThreadSummary(head, pending, redact), nil
+}
+
+func (h remoteHost) SetThreadAccess(ctx context.Context, id, access string, redact bool) (remote.ThreadSummary, error) {
+	if access == agent.Full {
+		return remote.ThreadSummary{}, remote.ErrForbiddenAction
+	}
+	if access != agent.AskAlways && access != agent.AskRisky {
+		return remote.ThreadSummary{}, errors.New("access must be ask or risky")
+	}
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	if err := ss.threads.SetAccess(ctx, id, access); err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remoteThreadSummary(head, pending, redact), nil
+}
+
 func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment, files []string) (remote.ThreadSummary, error) {
 	ss, err := h.currentSession()
 	if err != nil {
@@ -1170,7 +1299,7 @@ func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var got seen
-	err = h.s.askWindow(sctx, ss, "", "remote", "picture", onPage{}, &got)
+	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got)
 	if err != nil {
 		if errors.Is(err, noWindow) {
 			return nil, remote.ErrNoWindow

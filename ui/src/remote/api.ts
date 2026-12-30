@@ -113,6 +113,21 @@ export interface RemoteCommand {
   hint?: string;
 }
 
+export interface RemoteOptionValue {
+  value: string;
+  name: string;
+  about?: string;
+}
+
+export interface RemoteOption {
+  id: string;
+  name: string;
+  category?: string;
+  value: string;
+  values: RemoteOptionValue[];
+  asks?: string;
+}
+
 export interface RemoteThreadSummary {
   id: string;
   agent?: string;
@@ -136,6 +151,8 @@ export interface RemoteThreadSummary {
   size?: number;
   quota?: Quota;
   commands?: RemoteCommand[];
+  access?: string;
+  options?: RemoteOption[];
 }
 
 export interface ThreadUsageResponse {
@@ -447,6 +464,18 @@ export const refreshThreadUsage = (id: string) =>
   request<ThreadUsageResponse>("POST", "/remote/api/thread/usage", {
     body: { id },
     timeoutMs: 35000,
+  });
+
+export const setThreadOption = (id: string, option: string, value: string) =>
+  request<RemoteThreadSummary>("POST", "/remote/api/thread/option", {
+    body: { id, option, value },
+    timeoutMs: 15000,
+  });
+
+export const setThreadAccess = (id: string, access: "ask" | "risky") =>
+  request<RemoteThreadSummary>("POST", "/remote/api/thread/access", {
+    body: { id, access },
+    timeoutMs: 15000,
   });
 
 export const createThread = (

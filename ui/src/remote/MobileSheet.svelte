@@ -4,11 +4,13 @@
 
   let {
     label,
+    subtitle = "",
     headerActions,
     onclose,
     children,
   }: {
     label: string;
+    subtitle?: string;
     headerActions?: Snippet;
     onclose: () => void;
     children: Snippet;
@@ -17,7 +19,10 @@
   function setup(node: HTMLDialogElement) {
     const before = document.activeElement as HTMLElement | null;
     node.showModal();
-    const first = node.querySelector<HTMLElement>(":checked, [data-first], button:not(:disabled)");
+    const first =
+      node.querySelector<HTMLElement>(":checked, [data-first]") ??
+      node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
+      node.querySelector<HTMLElement>("button:not(:disabled)");
     first?.focus();
     return {
       destroy() {
@@ -51,7 +56,12 @@
 >
   <div class="sheet-body">
     <div class="sheet-head">
-      <h2>{label}</h2>
+      <div class="sheet-title">
+        <h2>{label}</h2>
+        {#if subtitle}
+          <span class="sheet-sub" title={subtitle}>{subtitle}</span>
+        {/if}
+      </div>
       {#if headerActions}
         {@render headerActions()}
       {/if}
@@ -102,15 +112,30 @@
     flex: none;
   }
 
-  h2 {
+  .sheet-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
     flex: 1;
     min-width: 0;
+  }
+
+  h2 {
+    flex: none;
     margin: 0;
     font-size: 15px;
     line-height: 22px;
     font-weight: 600;
     color: var(--ink-hi);
-    overflow-wrap: anywhere;
+  }
+
+  .sheet-sub {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--ink-3);
   }
 
   .sheet-content {

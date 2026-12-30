@@ -1037,6 +1037,14 @@ ipcMain.handle("capture", async (e, rect) => {
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
 
+// A picture of the entire weft desktop window (used by remote access).
+ipcMain.handle("capture-window", async (e) => {
+  if (!fromWeft(e) || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
+  let image = await win.webContents.capturePage();
+  if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
+  return image.isEmpty() ? null : image.toPNG().toString("base64");
+});
+
 const captureScale = (v) => (Number.isFinite(Number(v)) && Number(v) >= 2 ? 2 : 1);
 async function handleCapturePage(opts, fallbackUrl) {
   const raw = opts && typeof opts === "object" ? opts : {};

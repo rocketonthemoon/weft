@@ -993,6 +993,8 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
 	mux.HandleFunc("POST /remote/api/thread/usage", m.handleThreadUsage)
+	mux.HandleFunc("POST /remote/api/thread/option", m.handleThreadOption)
+	mux.HandleFunc("POST /remote/api/thread/access", m.handleThreadAccess)
 	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
@@ -1614,6 +1616,77 @@ func (m *Manager) handleThreadUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/usage", in.ID, "ok", fmt.Sprintf("told=%t", res.Told))
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (m *Manager) handleThreadOption(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Option string `json:"option"`
+		Value  string `json:"value"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.Option) == "" || in.Value == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id, option, or value.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	sum, err := m.cfg.Host.SetThreadOption(r.Context(), strings.TrimSpace(in.ID), strings.TrimSpace(in.Option), in.Value, redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/option", in.ID, "error", err.Error())
+		if errors.Is(err, ErrForbiddenAction) {
+			writeErr(w, http.StatusForbidden, "This option cannot be changed over remote access.")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/option", in.ID, "ok", in.Option+"="+in.Value)
+	writeJSON(w, http.StatusOK, sum)
+}
+
+func (m *Manager) handleThreadAccess(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Access string `json:"access"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id or access mode.")
+		return
+	}
+	access := strings.TrimSpace(in.Access)
+	if access == "full" {
+		m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "denied", "full")
+		writeErr(w, http.StatusForbidden, "Full access cannot be enabled over remote access.")
+		return
+	}
+	if access != "ask" && access != "risky" {
+		writeErr(w, http.StatusBadRequest, "Access must be ask or risky.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	sum, err := m.cfg.Host.SetThreadAccess(r.Context(), strings.TrimSpace(in.ID), access, redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "error", err.Error())
+		if errors.Is(err, ErrForbiddenAction) {
+			writeErr(w, http.StatusForbidden, "Full access cannot be enabled over remote access.")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "ok", access)
+	writeJSON(w, http.StatusOK, sum)
 }
 
 // MaxPromptFiles caps how many project file references can be attached per remote prompt.

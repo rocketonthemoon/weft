@@ -274,6 +274,8 @@ type ThreadSummary struct {
 	Size           int64           `json:"size,omitempty"`
 	Quota          *agent.Quota    `json:"quota,omitempty"`
 	Commands       []agent.Command `json:"commands,omitempty"`
+	Access         string          `json:"access,omitempty"`
+	Options        []agent.Option  `json:"options,omitempty"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
@@ -457,6 +459,8 @@ type Host interface {
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
 	RefreshQuota(ctx context.Context, id string, redact bool) (ThreadUsageResponse, error)
+	SetThreadOption(ctx context.Context, id, option, value string, redact bool) (ThreadSummary, error)
+	SetThreadAccess(ctx context.Context, id, access string, redact bool) (ThreadSummary, error)
 	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
 	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)

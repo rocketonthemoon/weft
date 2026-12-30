@@ -115,7 +115,8 @@
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
   );
   const homeUsageThread = $derived(
-    remoteState.threads.find((t) => (t.quota?.pools?.length ?? 0) > 0 || (t.size ?? 0) > 0) ??
+    remoteState.threads.find((t) => (t.quota?.pools?.length ?? 0) > 0) ??
+      remoteState.threads.find((t) => (t.size ?? 0) > 0) ??
       remoteState.threads[0] ??
       null,
   );
@@ -450,12 +451,14 @@
           (screen === "thread" || screen === "diffs") &&
           (!tid || tid === activeThreadId)
         ) {
-          if (entriesRefreshTimer !== null) window.clearTimeout(entriesRefreshTimer);
-          const targetId = activeThreadId;
-          entriesRefreshTimer = window.setTimeout(() => {
-            entriesRefreshTimer = null;
-            if (activeThreadId === targetId) void loadThread(targetId, true);
-          }, 120);
+          // Fixed-window throttle so streaming text updates continuously instead of stalling.
+          if (entriesRefreshTimer === null) {
+            const targetId = activeThreadId;
+            entriesRefreshTimer = window.setTimeout(() => {
+              entriesRefreshTimer = null;
+              if (activeThreadId === targetId) void loadThread(targetId, true);
+            }, 120);
+          }
         }
         return;
       }
@@ -1079,7 +1082,11 @@
 
       <UsageButton
         thread={homeUsageThread}
+        {canPrompt}
         onupdated={mergeThreadSummary}
+        onownUsageSent={() => {
+          if (homeUsageThread) void openThread(homeUsageThread.id);
+        }}
         onlocked={() => wipeSessionState("locked")}
         onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
       />

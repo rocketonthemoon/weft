@@ -7,6 +7,8 @@
     listFiles,
     scopeLabel,
     sendThreadMessage,
+    setThreadAccess,
+    setThreadOption,
     stopThread,
     uploadExternalFile,
     type ConnState,
@@ -16,6 +18,7 @@
     type RemoteFileItem,
     type RemoteGate,
     type RemoteImageInput,
+    type RemoteOption,
     type RemoteScope,
     type RemoteThreadSummary,
     type SubagentSummary,
@@ -109,9 +112,17 @@
   let cameraInputEl = $state<HTMLInputElement>();
   let plusBtnEl = $state<HTMLButtonElement>();
   let plusMenuEl = $state<HTMLElement>();
+  let modelBtnEl = $state<HTMLButtonElement>();
+  let modelMenuEl = $state<HTMLElement>();
+  let guardBtnEl = $state<HTMLButtonElement>();
+  let guardMenuEl = $state<HTMLElement>();
+  let slashMenuEl = $state<HTMLElement>();
   let showPlusMenu = $state(false);
+  let showModelMenu = $state(false);
+  let showGuardMenu = $state(false);
+  let optionBusy = $state(false);
+  let optionError = $state("");
   let showAgentSheet = $state(false);
-  let showGuardSheet = $state(false);
   let usageOpenReq = $state(0);
   let slashDismissed = $state(false);
   let slashIndex = $state(0);
@@ -212,6 +223,121 @@
     return !!ag.isDefault;
   }
 
+  const cleanOptName = (s: string) => s.replace(/ \(recommended\)$/i, "");
+  const optValueLabel = (o: RemoteOption, val: string) =>
+    cleanOptName(o.values.find((v) => v.value === val)?.name ?? val);
+
+  const threadOptions = $derived(thread.options ?? []);
+  const modelOption = $derived(
+    threadOptions.find((o) => o.category === "model") ??
+      threadOptions.find((o) => /model/i.test(o.id) || /model/i.test(o.name)) ??
+      null,
+  );
+  const effortOption = $derived(
+    threadOptions.find((o) => o.category === "thought_level") ??
+      threadOptions.find((o) => /effort|think/i.test(o.id) || /effort|think/i.test(o.name)) ??
+      null,
+  );
+  const modeOption = $derived(
+    threadOptions.find((o) => o.category === "mode") ?? null,
+  );
+  const modelUnpicked = $derived(!!modelOption && !modelOption.value);
+  const modelChipLabel = $derived(
+    modelOption
+      ? modelOption.value
+        ? optValueLabel(modelOption, modelOption.value)
+        : "Choose model"
+      : activeAgentLabel,
+  );
+  const effortChipLabel = $derived(
+    effortOption && !modelUnpicked && effortOption.value
+      ? optValueLabel(effortOption, effortOption.value)
+      : "",
+  );
+  const currentAccess = $derived(
+    thread.access === "ask" || thread.access === "full" ? thread.access : "risky",
+  );
+  const guardIcon = $derived(
+    currentAccess === "ask"
+      ? "lock"
+      : currentAccess === "full"
+        ? "shield-alert"
+        : "shield",
+  );
+  const contextFullPct = $derived(
+    (thread.size ?? 0) > 0 && thread.size
+      ? Math.min(100, Math.max(0, Math.round(((thread.used ?? 0) / thread.size) * 100)))
+      : null,
+  );
+
+  async function pickOptionValue(optionId: string, value: string) {
+    if (optionBusy) return;
+    optionBusy = true;
+    optionError = "";
+    try {
+      const updated = await setThreadOption(thread.id, optionId, value);
+      if (updated) onthreadUpdated?.(updated);
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
+      optionError = err instanceof Error ? err.message : "Could not change option.";
+    } finally {
+      optionBusy = false;
+    }
+  }
+
+  async function pickAccessMode(access: "ask" | "risky") {
+    if (optionBusy) return;
+    optionBusy = true;
+    optionError = "";
+    try {
+      const updated = await setThreadAccess(thread.id, access);
+      if (updated) onthreadUpdated?.(updated);
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
+      optionError = err instanceof Error ? err.message : "Could not change access.";
+    } finally {
+      optionBusy = false;
+    }
+  }
+
+  const ACCESS_WAYS: { id: "ask" | "risky" | "full"; name: string; icon: string; about: string; disabled?: boolean }[] = [
+    {
+      id: "ask",
+      name: "Ask always",
+      icon: "lock",
+      about: "Before everything except looking, also files and commands",
+    },
+    {
+      id: "risky",
+      name: "Ask for risky",
+      icon: "shield",
+      about: "Before weft pushes, uses a terminal, or changes settings",
+    },
+    {
+      id: "full",
+      name: "Full access",
+      icon: "shield-alert",
+      about: "Desktop only — enable in weft on this computer.",
+      disabled: true,
+    },
+  ];
+
   const HIDDEN_AGENT_COMMANDS = new Set([
     "goal",
     "usage",
@@ -265,7 +391,13 @@
     return [...prefix, ...sub];
   });
   const slashOpen = $derived(
-    !!slashMatch && !slashDismissed && !showPlusMenu && !drawerOpen && filteredCommands.length > 0,
+    !!slashMatch &&
+      !slashDismissed &&
+      !showPlusMenu &&
+      !showModelMenu &&
+      !showGuardMenu &&
+      !drawerOpen &&
+      filteredCommands.length > 0,
   );
 
   // Reset slash highlight index when query changes.
@@ -340,8 +472,10 @@
         openTools = {};
         openThoughts = {};
         showPlusMenu = false;
+        showModelMenu = false;
+        showGuardMenu = false;
         showAgentSheet = false;
-        showGuardSheet = false;
+        optionError = "";
         slashDismissed = false;
         slashIndex = 0;
         closeFilePicker();
@@ -357,8 +491,9 @@
     if (drawerOpen) {
       untrack(() => {
         showPlusMenu = false;
+        showModelMenu = false;
+        showGuardMenu = false;
         showAgentSheet = false;
-        showGuardSheet = false;
       });
     }
   });
@@ -981,16 +1116,26 @@
     }
   }
 
+  function scrollActiveSlashItem() {
+    queueMicrotask(() => {
+      slashMenuEl
+        ?.querySelector<HTMLElement>(".slash-item.active")
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function handleComposerKey(e: KeyboardEvent) {
     if (slashOpen) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         slashIndex = (slashIndex + 1) % filteredCommands.length;
+        scrollActiveSlashItem();
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
         slashIndex = (slashIndex - 1 + filteredCommands.length) % filteredCommands.length;
+        scrollActiveSlashItem();
         return;
       }
       if (e.key === "Escape") {
@@ -999,7 +1144,21 @@
         slashDismissed = true;
         return;
       }
-      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      if (e.key === "Tab") {
+        const picked = filteredCommands[slashIndex];
+        if (picked) {
+          e.preventDefault();
+          const next = picked.builtin ? `/${picked.name}` : `/${picked.name} `;
+          onDraftChange?.(next);
+          if (!picked.builtin) slashDismissed = true;
+          queueMicrotask(() => {
+            composerEl?.focus();
+            composerEl?.setSelectionRange(next.length, next.length);
+          });
+          return;
+        }
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
         const picked = filteredCommands[slashIndex];
         if (picked) {
           e.preventDefault();
@@ -1085,6 +1244,8 @@
       closePlusMenu(true);
       return;
     }
+    showModelMenu = false;
+    showGuardMenu = false;
     showPlusMenu = true;
     queueMicrotask(() => {
       enabledPlusMenuItems()[0]?.focus();
@@ -1098,6 +1259,12 @@
         plusBtnEl?.focus();
       });
     }
+  }
+
+  function closeComposerPopovers() {
+    showPlusMenu = false;
+    showModelMenu = false;
+    showGuardMenu = false;
   }
 
   function handlePlusMenuKey(e: KeyboardEvent) {
@@ -1125,11 +1292,99 @@
     }
   }
 
+  function enabledMenuItems(el: HTMLElement | undefined): HTMLButtonElement[] {
+    if (!el) return [];
+    return Array.from(
+      el.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+      ),
+    );
+  }
+
+  function closeModelMenu(restoreFocus = false) {
+    showModelMenu = false;
+    if (restoreFocus) queueMicrotask(() => modelBtnEl?.focus());
+  }
+
+  function closeGuardMenu(restoreFocus = false) {
+    showGuardMenu = false;
+    if (restoreFocus) queueMicrotask(() => guardBtnEl?.focus());
+  }
+
+  function toggleModelMenu() {
+    if (showModelMenu) {
+      closeModelMenu(true);
+      return;
+    }
+    showPlusMenu = false;
+    showGuardMenu = false;
+    showModelMenu = true;
+    queueMicrotask(() => {
+      const target =
+        modelMenuEl?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ??
+        enabledMenuItems(modelMenuEl)[0];
+      target?.focus();
+    });
+  }
+
+  function toggleGuardMenu() {
+    if (showGuardMenu) {
+      closeGuardMenu(true);
+      return;
+    }
+    showPlusMenu = false;
+    showModelMenu = false;
+    showGuardMenu = true;
+    queueMicrotask(() => {
+      const target =
+        guardMenuEl?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ??
+        enabledMenuItems(guardMenuEl)[0];
+      target?.focus();
+    });
+  }
+
+  function handlePopMenuKey(
+    e: KeyboardEvent,
+    menuEl: HTMLElement | undefined,
+    closeFn: (restoreFocus?: boolean) => void,
+  ) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeFn(true);
+      return;
+    }
+    const items = enabledMenuItems(menuEl);
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(idx + 1) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  }
+
   function handleWindowKey(e: KeyboardEvent) {
     if (drawerOpen) return;
-    if (showPlusMenu && e.key === "Escape") {
-      e.preventDefault();
-      closePlusMenu(true);
+    if (e.key === "Escape") {
+      if (showPlusMenu) {
+        e.preventDefault();
+        closePlusMenu(true);
+      } else if (showModelMenu) {
+        e.preventDefault();
+        closeModelMenu(true);
+      } else if (showGuardMenu) {
+        e.preventDefault();
+        closeGuardMenu(true);
+      }
     }
   }
 
@@ -1214,7 +1469,9 @@
     <UsageButton
       {thread}
       openRequest={usageOpenReq}
+      {canPrompt}
       onupdated={onthreadUpdated}
+      onownUsageSent={onrefresh}
       {onlocked}
       {onunauthorized}
     />
@@ -1759,6 +2016,21 @@
       </div>
     {/if}
 
+    {#if optionError}
+      <div class="attach-err option-err" role="alert">
+        <i aria-hidden="true" class="codicon codicon-warning"></i>
+        <span class="option-err-text">{optionError}</span>
+        <button
+          class="icon-btn option-err-rm"
+          type="button"
+          aria-label="Dismiss error"
+          onclick={() => (optionError = "")}
+        >
+          <i aria-hidden="true" class="codicon codicon-close"></i>
+        </button>
+      </div>
+    {/if}
+
     <form class="composer" onsubmit={handleSend}>
       <input
         bind:this={cameraInputEl}
@@ -1789,6 +2061,7 @@
       <div class="composer-box">
         {#if slashOpen}
           <div
+            bind:this={slashMenuEl}
             class="slash-menu"
             role="listbox"
             aria-label="Slash commands"
@@ -1932,7 +2205,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder="Ask, @ for files, / for commands"
+          placeholder="Ask for a change. @ adds context, / shows commands"
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -1955,36 +2228,27 @@
             >
               <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : showPlusMenu ? 'close' : 'add'}"></i>
             </button>
-            <button
-              class="agent-chip-btn"
-              type="button"
-              aria-label="Agent: {activeAgentLabel}"
-              aria-haspopup="dialog"
-              title="Agent: {activeAgentLabel}"
-              onclick={() => {
-                closePlusMenu();
-                showAgentSheet = true;
-              }}
-            >
-              <i aria-hidden="true" class="codicon codicon-hubot"></i>
-              <span class="agent-chip-label">{activeAgentLabel}</span>
-              <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-            </button>
+            {#if contextFullPct !== null}
+              <button
+                class="icon-btn ctx-ring-btn"
+                class:warn={contextFullPct >= 80 && contextFullPct < 95}
+                class:over={contextFullPct >= 95}
+                type="button"
+                aria-label="Context {contextFullPct}% full{contextFullPct >= 95 ? ' (critical)' : contextFullPct >= 80 ? ' (warning)' : ''}"
+                title="Context {contextFullPct}% full"
+                onclick={() => {
+                  closeComposerPopovers();
+                  usageOpenReq++;
+                }}
+              >
+                <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6" />
+                  <circle class="in" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="{contextFullPct} 100" />
+                </svg>
+              </button>
+            {/if}
           </div>
           <div class="composer-right">
-            <button
-              class="icon-btn guard-btn"
-              type="button"
-              aria-label="Remote access: {scopeLabel(scope)}"
-              aria-haspopup="dialog"
-              title="Remote access: {scopeLabel(scope)}"
-              onclick={() => {
-                closePlusMenu();
-                showGuardSheet = true;
-              }}
-            >
-              <i aria-hidden="true" class="codicon codicon-shield"></i>
-            </button>
             <button
               class="btn btn-primary send-btn"
               type="submit"
@@ -1996,14 +2260,259 @@
           </div>
         </div>
       </div>
+
+      <div class="composer-set">
+        {#if showModelMenu || showGuardMenu}
+          <button
+            class="plus-backdrop"
+            type="button"
+            tabindex="-1"
+            aria-label="Close menu"
+            onclick={() => {
+              if (showModelMenu) closeModelMenu(true);
+              if (showGuardMenu) closeGuardMenu(true);
+            }}
+          ></button>
+        {/if}
+
+        <div class="set-models">
+          <button
+            bind:this={modelBtnEl}
+            class="set-opt"
+            class:warn={modelUnpicked}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={showModelMenu}
+            disabled={optionBusy}
+            onclick={toggleModelMenu}
+          >
+            <span class="set-opt-label">{modelChipLabel}</span>
+            {#if effortChipLabel}
+              <span class="set-opt-eff">{effortChipLabel}</span>
+            {/if}
+            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+          </button>
+
+          {#if showModelMenu}
+            <div
+              bind:this={modelMenuEl}
+              class="pop-menu model-pop"
+              role="menu"
+              tabindex="-1"
+              aria-label={modelOption?.name || "Model"}
+              onkeydown={(e) => handlePopMenuKey(e, modelMenuEl, closeModelMenu)}
+            >
+              {#if modelOption}
+                <p class="pop-hdr">{modelOption.name}</p>
+                {#each modelOption.values as v (v.value)}
+                  {@const active = !modelUnpicked && v.value === modelOption.value}
+                  <button
+                    class="pop-item"
+                    class:checked={active}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    disabled={optionBusy}
+                    onclick={() => {
+                      showModelMenu = false;
+                      void pickOptionValue(modelOption.id, v.value);
+                    }}
+                  >
+                    <span class="pop-text">
+                      <span class="pop-name">{cleanOptName(v.name)}</span>
+                      {#if v.about}<span class="pop-about">{v.about}</span>{/if}
+                    </span>
+                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                  </button>
+                {/each}
+              {/if}
+
+              {#if effortOption && effortOption.values.length > 0}
+                <p class="pop-hdr pop-hdr-sep">{effortOption.name}</p>
+                {#each effortOption.values as ev (ev.value)}
+                  {@const active = ev.value === effortOption.value}
+                  <button
+                    class="pop-item"
+                    class:checked={active}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    disabled={optionBusy}
+                    onclick={() => {
+                      showModelMenu = false;
+                      void pickOptionValue(effortOption.id, ev.value);
+                    }}
+                  >
+                    <span class="pop-text">
+                      <span class="pop-name">{cleanOptName(ev.name)}</span>
+                      {#if ev.about}<span class="pop-about">{ev.about}</span>{/if}
+                    </span>
+                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                  </button>
+                {/each}
+              {/if}
+
+              {#if !modelOption && !effortOption}
+                <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
+              {/if}
+
+              <button
+                class="pop-item pop-last"
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  showModelMenu = false;
+                  showAgentSheet = true;
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot pop-lead"></i>
+                <span class="pop-text">
+                  <span class="pop-name">Switch agent (new thread)…</span>
+                </span>
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        {@render guardControl()}
+      </div>
     </form>
   {:else}
-    <footer class="scope-footer">
-      <i aria-hidden="true" class="codicon codicon-{scope === 'approve' ? 'shield' : 'eye'}"></i>
-      <span>{scope === "approve" ? "Approve only" : "Read-only"}</span>
+    {#if optionError}
+      <div class="attach-err option-err" role="alert">
+        <i aria-hidden="true" class="codicon codicon-warning"></i>
+        <span class="option-err-text">{optionError}</span>
+        <button
+          class="icon-btn option-err-rm"
+          type="button"
+          aria-label="Dismiss error"
+          onclick={() => (optionError = "")}
+        >
+          <i aria-hidden="true" class="codicon codicon-close"></i>
+        </button>
+      </div>
+    {/if}
+    <footer class="scope-footer" class:with-guard={canApprove}>
+      {#if showGuardMenu && canApprove}
+        <button
+          class="plus-backdrop"
+          type="button"
+          tabindex="-1"
+          aria-label="Close menu"
+          onclick={() => closeGuardMenu(true)}
+        ></button>
+      {/if}
+      <span class="scope-meta">
+        <i aria-hidden="true" class="codicon codicon-{scope === 'approve' ? 'shield' : 'eye'}"></i>
+        <span>{scope === "approve" ? "Approve only" : "Read-only"}</span>
+      </span>
+      {#if canApprove}
+        {@render guardControl()}
+      {/if}
     </footer>
   {/if}
 </div>
+
+{#snippet guardControl()}
+  <div class="set-guard">
+    <button
+      bind:this={guardBtnEl}
+      class="set-opt set-guard-btn"
+      class:warn={currentAccess === "full"}
+      type="button"
+      aria-label="When you are asked first: {currentAccess === 'ask' ? 'Ask always' : currentAccess === 'full' ? 'Full access' : 'Ask for risky'}"
+      aria-haspopup="menu"
+      aria-expanded={showGuardMenu}
+      disabled={optionBusy}
+      onclick={toggleGuardMenu}
+    >
+      <i aria-hidden="true" class="codicon codicon-{guardIcon}"></i>
+    </button>
+
+    {#if showGuardMenu}
+      <div
+        bind:this={guardMenuEl}
+        class="pop-menu guard-pop"
+        role="menu"
+        tabindex="-1"
+        aria-label="When you are asked first"
+        onkeydown={(e) => handlePopMenuKey(e, guardMenuEl, closeGuardMenu)}
+      >
+        <p class="pop-hdr">In weft</p>
+        {#each ACCESS_WAYS as w (w.id)}
+          {@const active = w.id === currentAccess}
+          <button
+            class="pop-item"
+            class:checked={active}
+            class:warn-item={w.id === "full" && active}
+            type="button"
+            role="menuitemradio"
+            aria-checked={active}
+            disabled={w.disabled || optionBusy}
+            onclick={() => {
+              if (w.disabled) return;
+              closeGuardMenu(true);
+              void pickAccessMode(w.id as "ask" | "risky");
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-{w.icon} pop-lead"></i>
+            <span class="pop-text">
+              <span class="pop-name">{w.name}</span>
+              <span class="pop-about">{w.about}</span>
+            </span>
+            <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+          </button>
+        {/each}
+
+        {#if modeOption && modeOption.values.length > 0}
+          <p class="pop-hdr pop-hdr-sep" class:warn={currentAccess === "full"}>
+            {currentAccess === "full"
+              ? `${activeAgentLabel} itself. weft says yes for you now`
+              : `${activeAgentLabel} itself, for its own files and commands`}
+          </p>
+          {#each modeOption.values as mv (mv.value)}
+            {@const active = mv.value === modeOption.value}
+            <button
+              class="pop-item"
+              class:checked={active}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              disabled={optionBusy}
+              onclick={() => {
+                closeGuardMenu(true);
+                void pickOptionValue(modeOption.id, mv.value);
+              }}
+            >
+              <span class="pop-text">
+                <span class="pop-name">{cleanOptName(mv.name)}</span>
+                {#if mv.about}<span class="pop-about">{mv.about}</span>{/if}
+              </span>
+              <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+            </button>
+          {/each}
+        {/if}
+
+        {#if onlockRequest}
+          <button
+            class="pop-item pop-last"
+            type="button"
+            role="menuitem"
+            onclick={() => {
+              showGuardMenu = false;
+              onlockRequest();
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-lock pop-lead"></i>
+            <span class="pop-text">
+              <span class="pop-name">Lock remote access</span>
+            </span>
+          </button>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 {#if showFilePicker}
   <MobileSheet label="Project files" onclose={closeFilePicker}>
@@ -2093,36 +2602,6 @@
       {/if}
       <div class="meta-actions">
         <button class="btn" type="button" onclick={() => (showAgentSheet = false)}>Close</button>
-      </div>
-    </div>
-  </MobileSheet>
-{/if}
-
-{#if showGuardSheet}
-  <MobileSheet label="Remote access" onclose={() => (showGuardSheet = false)}>
-    <div class="meta-sheet">
-      <div class="guard-status">
-        <i aria-hidden="true" class="codicon codicon-shield"></i>
-        <span class="guard-label">This device</span>
-        <span class="pill">{scopeLabel(scope)}</span>
-      </div>
-      <p class="meta-note">
-        Access is controlled in Settings › Remote on this computer.
-      </p>
-      <div class="meta-actions">
-        <button class="btn" type="button" onclick={() => (showGuardSheet = false)}>Close</button>
-        {#if onlockRequest}
-          <button
-            class="btn btn-danger"
-            type="button"
-            onclick={() => {
-              showGuardSheet = false;
-              onlockRequest();
-            }}
-          >
-            Lock now
-          </button>
-        {/if}
       </div>
     </div>
   </MobileSheet>
@@ -3026,6 +3505,11 @@
       padding: 2px 0;
     }
 
+    .pop-menu {
+      max-height: calc(100dvh - 140px - var(--safe-t) - var(--safe-b));
+      padding: 2px 4px;
+    }
+
     .plus-sep {
       margin: 2px 0;
     }
@@ -3213,15 +3697,261 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    border: 1px solid var(--edge-2);
+    border: 1px solid var(--edge);
     border-radius: 2px;
-    background: var(--field);
+    background: var(--well);
   }
 
   .composer-box:focus-within {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    border-color: var(--ink-hi);
+  }
+
+  .ctx-ring-btn circle {
+    fill: none;
+    stroke: var(--edge);
+    stroke-width: 2;
+  }
+
+  .ctx-ring-btn .in {
+    stroke: var(--ink-hi);
+    transform: rotate(-90deg);
+    transform-origin: center;
+    transition: stroke-dasharray 300ms;
+  }
+
+  .ctx-ring-btn.warn .in {
+    stroke: var(--weld);
+  }
+
+  .ctx-ring-btn.over .in {
+    stroke: var(--madder);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ctx-ring-btn .in {
+      transition: none;
+    }
+  }
+
+  .composer-set {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  .set-models {
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .set-guard {
+    flex: none;
+  }
+
+  .set-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    background: var(--field);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .set-opt:hover:enabled {
+    background: var(--raised);
+    border-color: var(--ink-hi);
+    color: var(--ink-hi);
+  }
+
+  .set-opt[aria-expanded="true"] {
+    background: var(--over);
+    border-color: var(--ink-hi);
+    color: var(--ink-hi);
+  }
+
+  .set-opt.warn,
+  .set-opt.warn:hover:enabled {
+    border-color: var(--weld);
+    color: var(--weld);
+  }
+
+  .set-opt:disabled {
+    border-color: var(--edge-off);
+    color: var(--off);
+  }
+
+  .set-opt-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .set-opt-eff {
+    flex: none;
+    color: var(--ink-3);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .set-opt > i {
+    flex: none;
+    font-size: 14px;
+  }
+
+  .set-guard-btn {
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+
+  .pop-menu {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    z-index: 31;
+    width: min(310px, calc(100vw - 16px));
+    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px;
+    background: var(--over);
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 0 0 3px var(--panel);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .model-pop {
+    left: 0;
+  }
+
+  .guard-pop {
+    right: 0;
+  }
+
+  .pop-hdr {
+    flex: none;
+    margin: 0;
+    padding: 6px 8px 3px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .pop-hdr-sep {
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-2);
+  }
+
+  .pop-hdr.warn {
+    color: var(--weld);
+  }
+
+  .pop-empty {
+    flex: none;
+    margin: 0;
+    padding: 8px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .pop-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    flex: none;
+    min-height: 44px;
+    padding: 8px;
+    border-radius: 2px;
+    text-align: left;
+    white-space: normal;
+    color: var(--ink);
+  }
+
+  .pop-item:hover:enabled,
+  .pop-item:active:enabled,
+  .pop-item:focus-visible {
+    background: var(--hover-2);
+    color: var(--ink-hi);
+    --ink-3: var(--ink-2);
+  }
+
+  .pop-item.checked {
+    color: var(--ink-hi);
+  }
+
+  .pop-item:disabled,
+  .pop-item:disabled .pop-about,
+  .pop-item:disabled .pop-lead {
+    color: var(--off);
+  }
+
+  .pop-item.warn-item,
+  .pop-item.warn-item .pop-lead,
+  .pop-item.warn-item .pop-check {
+    color: var(--weld);
+  }
+
+  .pop-lead,
+  .pop-check {
+    flex: none;
+    width: 16px;
+    font-size: 14px;
+    line-height: 18px;
+    margin-top: 1px;
+    color: var(--ink-3);
+  }
+
+  .pop-item.checked .pop-lead,
+  .pop-item.checked .pop-check {
+    color: var(--ink-hi);
+  }
+
+  .pop-check.off {
+    visibility: hidden;
+  }
+
+  .pop-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .pop-name {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+  }
+
+  .pop-about {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--ink-3);
+  }
+
+  .pop-last {
+    margin-top: 4px;
+    padding-top: 9px;
+    border-top: 1px solid var(--line-2);
+    border-radius: 0;
+    align-items: center;
   }
 
   .composer-actions {
@@ -3238,6 +3968,7 @@
     gap: 4px;
     flex: 1;
     min-width: 0;
+    margin-left: -4px;
   }
 
   .composer-right {
@@ -3476,6 +4207,7 @@
   .slash-item:active:enabled,
   .slash-item.active {
     background: var(--hover-2);
+    --ink-3: var(--ink-2);
   }
 
   .slash-top {
@@ -3503,7 +4235,7 @@
   .slash-about {
     font-size: 12px;
     line-height: 16px;
-    color: var(--ink-2);
+    color: var(--ink-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3721,7 +4453,26 @@
     flex: none;
   }
 
+  .option-err {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    padding-right: 4px;
+    align-items: center;
+  }
+
+  .option-err-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .option-err-rm {
+    width: 44px;
+    height: 44px;
+    color: var(--madder);
+  }
+
   .scope-footer {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3734,5 +4485,16 @@
     font-size: 13px;
     font-weight: 500;
     flex: none;
+  }
+
+  .scope-footer.with-guard {
+    justify-content: space-between;
+    padding: 6px 8px max(8px, var(--safe-b)) 14px;
+  }
+
+  .scope-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

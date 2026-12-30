@@ -126,6 +126,10 @@
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
+    async captureWindow() {
+      if (!core.shell?.captureWindow) return null;
+      return core.shell.captureWindow();
+    },
     async capturePage(name, opts) {
       if (!core.shell?.capturePage) return null;
       const frame = canvas.frames.find((f) => f.name === name);

@@ -70,3 +70,19 @@ func TestRemoteRedactToolDiffs(t *testing.T) {
 		t.Fatalf("expected JSON to include redacted:true, got %s", b)
 	}
 }
+
+func TestRemoteForbiddenModeValues(t *testing.T) {
+	for _, val := range []string{"bypassPermissions", "full", "full-access", "full_access", "yolo", "dontAsk", "dangerously-skip-permissions"} {
+		if !isForbiddenModeValue("mode", "mode", val) {
+			t.Fatalf("expected mode %q to be forbidden", val)
+		}
+	}
+	for _, val := range []string{"default", "acceptEdits", "plan"} {
+		if isForbiddenModeValue("mode", "mode", val) {
+			t.Fatalf("expected mode %q to be allowed", val)
+		}
+	}
+	if isForbiddenModeValue("model", "model", "full") {
+		t.Fatal("non-mode option should not be blocked by mode filter")
+	}
+}

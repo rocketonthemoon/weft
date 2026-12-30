@@ -127,6 +127,7 @@ if (window === window.top) {
       web: (what, id, m) => ipcRenderer.invoke("web", what, id, m),
       still: (on) => ipcRenderer.invoke("still", on),
       capture: (rect) => ipcRenderer.invoke("capture", rect),
+      captureWindow: () => ipcRenderer.invoke("capture-window"),
       capturePage: (opts) => ipcRenderer.invoke("capture-page", opts),
       export: (job) => ipcRenderer.invoke("export", job),
       draw: (html, name, scale) => ipcRenderer.invoke("draw", html, name, scale),
