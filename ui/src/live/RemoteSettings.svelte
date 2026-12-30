@@ -1048,8 +1048,8 @@
             <button
               type="button"
               class="plain"
-              disabled={isBusy || s.audit.length <= 20}
-              title={s.audit.length <= 20 ? "Nothing older than the latest 20 entries" : "Clear entries older than the latest 20"}
+              disabled={isBusy || !(s.hasOlderAudit ?? s.audit.length > 20)}
+              title={!(s.hasOlderAudit ?? s.audit.length > 20) ? "Nothing older than the latest 20 entries" : "Clear entries older than the latest 20"}
               onclick={() => (confirm = { kind: "clear-audit" })}
             >Clear older</button>
           </div>
@@ -1220,8 +1220,8 @@
   .ts-url { font: 12px/18px var(--mono); color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; user-select: text; }
   .ts-url:hover { text-decoration-color: var(--ink-hi); }
   .hint { font-size: 12px; color: var(--ink-3); }
-  .cmd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .cmd { flex: 1 1 240px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); color: var(--ink-hi); overflow-x: auto; white-space: nowrap; }
+  .cmd-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .cmd { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); color: var(--ink-hi); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 
   /* 3. Pairing well & Pending Trust */
   .pair-well { padding: 14px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); }

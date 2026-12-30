@@ -12,6 +12,7 @@
     getThreadImageUrl,
     getThreadReferencedImageUrl,
     listFiles,
+    newIdempotencyKey,
     probeFileTooLarge,
     queueThreadAction,
     refreshThreadUsage,
@@ -46,12 +47,22 @@
   const DOC_MD_RE = /\.(md|markdown)$/i;
   const DOC_PDF_RE = /\.pdf$/i;
   const DOC_DOCX_RE = /\.docx$/i;
-  const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const ALLOWED_MIMES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+  ]);
   const EXT_MIME_MAP: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     webp: "image/webp",
+    heic: "image/heic",
+    heif: "image/heif",
+    avif: "image/avif",
   };
 
   let {
@@ -71,7 +82,9 @@
     idempotencyKey = "",
     onDraftChange,
     onAttachmentsChange,
+    onAppendAttachments,
     onFilesChange,
+    onAppendFiles,
     onRotateIdempotencyKey,
     onback,
     ondiffs,
@@ -102,10 +115,12 @@
     attachments?: PendingAttachment[];
     files?: string[];
     idempotencyKey?: string;
-    onDraftChange?: (text: string) => void;
-    onAttachmentsChange?: (list: PendingAttachment[]) => void;
-    onFilesChange?: (list: string[]) => void;
-    onRotateIdempotencyKey?: () => void;
+    onDraftChange?: (threadId: string, text: string) => void;
+    onAttachmentsChange?: (threadId: string, list: PendingAttachment[]) => void;
+    onAppendAttachments?: (threadId: string, added: PendingAttachment[]) => void;
+    onFilesChange?: (threadId: string, list: string[]) => void;
+    onAppendFiles?: (threadId: string, added: string[]) => void;
+    onRotateIdempotencyKey?: (threadId: string) => void;
     onback: () => void;
     ondiffs: (filePath?: string) => void;
     onopenDrawer?: () => void;
@@ -160,6 +175,8 @@
   let failedImages = $state<Record<string, boolean>>({});
   let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
   let lightboxZoom = $state(false);
+  let lightboxError = $state("");
+  let lightboxDownloadUrl = $state("");
   interface DocSheetState {
     kind: "md" | "pdf" | "docx" | "image" | "file";
     name: string;
@@ -167,6 +184,7 @@
     apiPath: string;
     threadId?: string;
     loading?: boolean;
+    probing?: boolean;
     error?: string;
     text?: string;
     size?: number;
@@ -414,16 +432,21 @@
           path: cleaned,
           apiPath: target.apiPath,
           threadId: target.threadId,
+          probing: true,
           downloadUrl: dlUrl,
         };
         void probeFileTooLarge(viewUrl).then((res) => {
-          if (!res) return;
           if (docSheet?.kind === "pdf" && docSheet.path === cleaned) {
             docSheet = {
               ...docSheet,
-              tooLarge: true,
-              size: res.size,
-              downloadUrl: res.downloadUrl || dlUrl,
+              probing: false,
+              ...(res
+                ? {
+                    tooLarge: true,
+                    size: res.size,
+                    downloadUrl: res.downloadUrl || dlUrl,
+                  }
+                : {}),
             };
           }
         });
@@ -479,36 +502,46 @@
 
   function openLightbox(url: string, name: string, fallbackPath?: string) {
     lightboxZoom = false;
+    lightboxError = "";
+    lightboxDownloadUrl = "";
     lightbox = { url, name, fallbackPath };
   }
 
   function closeLightbox() {
     lightbox = null;
     lightboxZoom = false;
+    lightboxError = "";
+    lightboxDownloadUrl = "";
   }
 
   async function handleLightboxError() {
     const url = lightbox?.url;
     const fb = lightbox?.fallbackPath;
-    if (!fb || !url) return;
+    if (!url) return;
     const tooLarge = await probeFileTooLarge(url);
+    if (lightbox?.url !== url) return;
     if (tooLarge) {
       const dlUrl =
         tooLarge.downloadUrl || `${url}${url.includes("?") ? "&" : "?"}download=1`;
-      closeLightbox();
-      docSheet = {
-        kind: "image",
-        name: baseName(fb),
-        path: fb,
-        apiPath: fb,
-        size: tooLarge.size,
-        tooLarge: true,
-        downloadUrl: dlUrl,
-      };
+      if (fb) {
+        closeLightbox();
+        docSheet = {
+          kind: "image",
+          name: baseName(fb),
+          path: fb,
+          apiPath: fb,
+          size: tooLarge.size,
+          tooLarge: true,
+          downloadUrl: dlUrl,
+        };
+        return;
+      }
+      lightboxError = "This image is larger than 10 MB — download it to view on your device.";
+      lightboxDownloadUrl = dlUrl;
       return;
     }
-    closeLightbox();
-    void copyPathWithNotice(fb, `Could not preview — copied ${baseName(fb)}`);
+    lightboxError = "Could not load this image.";
+    lightboxDownloadUrl = `${url}${url.includes("?") ? "&" : "?"}download=1`;
   }
 
   function setupLightbox(node: HTMLDialogElement) {
@@ -544,13 +577,36 @@
   const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
   let sending = $state(false);
   let sendError = $state("");
+  let sendFailed = $state(false);
+  let nowIdempotencyKey = "";
   let stopping = $state(false);
   let subagentsOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
+  let lastGateCount = 0;
+  let streamNearBottom = $state(true);
 
+  function updateStreamNearBottom() {
+    if (!streamEl) return;
+    streamNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
+  }
+
+  function scrollStreamToBottom(smooth = false) {
+    if (!streamEl) return;
+    if (smooth) {
+      streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
+    } else {
+      streamEl.scrollTop = streamEl.scrollHeight;
+    }
+    streamNearBottom = true;
+  }
+
+  const isStarting = $derived(thread.status === "starting");
   const isWorking = $derived(
-    thread.status === "working" || thread.status === "starting" || thread.status === "checking",
+    thread.status === "working" || thread.status === "checking",
+  );
+  const queueReady = $derived(
+    thread.status !== "starting" && thread.status !== "signin",
   );
   const canApprove = $derived(scope === "approve" || scope === "prompt");
   const canPrompt = $derived(scope === "prompt");
@@ -559,6 +615,7 @@
   );
   const queuedMessages = $derived(thread.queue ?? []);
   let queueBusy = $state<Record<number, boolean>>({});
+  const anyQueueBusy = $derived(Object.values(queueBusy).some(Boolean));
   let queueExpanded = $state(false);
   $effect(() => {
     if (queuedMessages.length <= 1) queueExpanded = false;
@@ -578,11 +635,12 @@
   );
 
   async function sendQuickChoice(opt: string) {
+    const targetId = thread.id;
     if (!canPrompt || sendingQuick || sending) return;
     sendingQuick = true;
     sendError = "";
     try {
-      await sendThreadMessage(thread.id, opt);
+      await sendThreadMessage(targetId, opt);
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -593,9 +651,14 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not send reply.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not send reply.";
+      }
     } finally {
-      sendingQuick = false;
+      if (thread.id === targetId) sendingQuick = false;
     }
   }
 
@@ -649,7 +712,9 @@
 
   function agentLabel(id?: string): string {
     if (!id) return "";
-    return agents.find((a) => a.id === id || a.name === id)?.name || id;
+    const found = agents.find((a) => a.id === id || a.name === id);
+    if (found) return found.name;
+    return agents.length > 0 ? "Removed agent" : id;
   }
 
   const activeAgentLabel = $derived.by(() => {
@@ -710,11 +775,12 @@
   );
 
   async function pickOptionValue(optionId: string, value: string) {
+    const targetId = thread.id;
     if (optionBusy) return;
     optionBusy = true;
     optionError = "";
     try {
-      const updated = await setThreadOption(thread.id, optionId, value);
+      const updated = await setThreadOption(targetId, optionId, value);
       if (updated) onthreadUpdated?.(updated);
       onrefresh();
     } catch (err) {
@@ -726,18 +792,24 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not change option.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not change option.";
+      }
     } finally {
-      optionBusy = false;
+      if (thread.id === targetId) optionBusy = false;
     }
   }
 
   async function pickAccessMode(access: "ask" | "risky") {
+    const targetId = thread.id;
     if (optionBusy) return;
     optionBusy = true;
     optionError = "";
     try {
-      const updated = await setThreadAccess(thread.id, access);
+      const updated = await setThreadAccess(targetId, access);
       if (updated) onthreadUpdated?.(updated);
       onrefresh();
     } catch (err) {
@@ -749,18 +821,24 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not change access.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not change access.";
+      }
     } finally {
-      optionBusy = false;
+      if (thread.id === targetId) optionBusy = false;
     }
   }
 
   async function loadModelsForThread() {
-    if (loadModelsBusy) return;
+    const targetId = thread.id;
+    if (loadModelsBusy || thread.status === "starting") return;
     loadModelsBusy = true;
     optionError = "";
     try {
-      const res = await refreshThreadUsage(thread.id);
+      const res = await refreshThreadUsage(targetId);
       if (res?.thread) onthreadUpdated?.(res.thread);
       onrefresh();
     } catch (err) {
@@ -774,9 +852,14 @@
         onunauthorized?.();
         return;
       }
-      optionError = err instanceof Error ? err.message : "Could not load models.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        optionError = err instanceof Error ? err.message : "Could not load models.";
+      }
     } finally {
-      loadModelsBusy = false;
+      if (thread.id === targetId) loadModelsBusy = false;
     }
   }
 
@@ -995,7 +1078,14 @@
     };
   });
 
+  function rotateComposerKeys(targetId: string) {
+    nowIdempotencyKey = "";
+    sendFailed = false;
+    onRotateIdempotencyKey?.(targetId);
+  }
+
   function selectAtFile(item: RemoteFileItem) {
+    const targetId = thread.id;
     if (!files.includes(item.path)) {
       if (files.length >= MAX_FILES) {
         attachError = `You can attach up to ${MAX_FILES} files per message.`;
@@ -1004,7 +1094,8 @@
         return;
       }
       attachError = "";
-      onFilesChange?.([...files, item.path]);
+      onFilesChange?.(targetId, [...files, item.path]);
+      rotateComposerKeys(targetId);
     }
     const caret = Math.min(draftCaret, draft.length);
     const before = draft.slice(0, caret);
@@ -1021,7 +1112,7 @@
     }
     atDismissed = true;
     clearAtFetch();
-    onDraftChange?.(nextDraft);
+    onDraftChange?.(targetId, nextDraft);
     draftCaret = nextCaret;
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1041,26 +1132,27 @@
   });
 
   function runBuiltinCommand(name: string): boolean {
+    const targetId = thread.id;
     if (name === "usage") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       usageOpenReq++;
       return true;
     }
     if (name === "diffs") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       ondiffs();
       return true;
     }
     if (name === "files") {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       openFilePicker();
       return true;
     }
     if (name === "new" && onnewThreadWithAgent) {
-      onDraftChange?.("");
+      onDraftChange?.(targetId, "");
       slashDismissed = false;
       const defaultId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
       onnewThreadWithAgent(defaultId);
@@ -1070,9 +1162,12 @@
   }
 
   function selectSlashCommand(cmd: SlashCommandItem) {
+    const targetId = thread.id;
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
     const next = `/${cmd.name} `;
-    onDraftChange?.(next);
+    onDraftChange?.(targetId, next);
+    nowIdempotencyKey = "";
+    if (sendFailed) rotateComposerKeys(targetId);
     slashDismissed = true;
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1081,11 +1176,14 @@
   }
 
   function openSlashPickerFromMenu() {
+    const targetId = thread.id;
     closePlusMenu();
     slashDismissed = false;
     slashIndex = 0;
     if (!draft.startsWith("/")) {
-      onDraftChange?.("/");
+      onDraftChange?.(targetId, "/");
+      nowIdempotencyKey = "";
+      if (sendFailed) rotateComposerKeys(targetId);
     }
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1103,6 +1201,15 @@
         attachError = "";
         fileError = "";
         sendError = "";
+        sendFailed = false;
+        nowIdempotencyKey = "";
+        queueBusy = {};
+        stoppingChild = {};
+        sending = false;
+        sendingQuick = false;
+        stopping = false;
+        optionBusy = false;
+        loadModelsBusy = false;
         openTools = {};
         openThoughts = {};
         showPlusMenu = false;
@@ -1119,6 +1226,8 @@
         clearAtFetch();
         failedImages = {};
         lightbox = null;
+        lightboxError = "";
+        lightboxDownloadUrl = "";
         closeDocSheet();
         copyNotice = "";
         queueExpanded = false;
@@ -1126,6 +1235,8 @@
         closeFilePicker();
         subagentsOpen = false;
         lastCount = 0;
+        lastGateCount = 0;
+        streamNearBottom = true;
       });
     }
     prevThreadId = id;
@@ -1143,18 +1254,24 @@
     }
   });
 
-  // Auto-scroll when new entries or gates arrive and user is already near bottom.
+  // Auto-scroll when a new gate arrives, or when new entries arrive near the bottom.
   $effect(() => {
-    const count = entries.length + gates.length;
-    if (streamEl && count > lastCount) {
-      const nearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
-      if (lastCount === 0 || nearBottom) {
-        queueMicrotask(() => {
-          if (streamEl) streamEl.scrollTop = streamEl.scrollHeight;
-        });
+    const gateCount = gates.length;
+    const count = entries.length + gateCount;
+    if (streamEl) {
+      if (gateCount > lastGateCount) {
+        queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
+      } else if (count > lastCount) {
+        const nearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
+        if (lastCount === 0 || nearBottom) {
+          queueMicrotask(() => scrollStreamToBottom(false));
+        } else {
+          streamNearBottom = false;
+        }
       }
     }
     lastCount = count;
+    lastGateCount = gateCount;
   });
 
   // Fallback auto-grow for browsers without CSS field-sizing: content.
@@ -1279,7 +1396,7 @@
     }
     const mime = resolveImageMime(file);
     if (!ALLOWED_MIMES.has(mime)) {
-      throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, or WebP.`);
+      throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, WebP, HEIC, or AVIF.`);
     }
     if (file.size > MAX_RAW_BYTES) {
       throw new Error(`"${file.name || "Image"}" is larger than 8 MB.`);
@@ -1292,7 +1409,17 @@
     const canvas = document.createElement("canvas");
     let jpgCanvas: HTMLCanvasElement | null = null;
     try {
-      const img = await loadImageFromUrl(srcUrl);
+      let img: HTMLImageElement;
+      try {
+        img = await loadImageFromUrl(srcUrl);
+      } catch (decodeErr) {
+        if (mime === "image/heic" || mime === "image/heif" || mime === "image/avif") {
+          throw new Error(
+            `This browser can't convert "${file.name || "image"}" (${mime.split("/")[1].toUpperCase()}). Switch your camera to JPEG/Most Compatible or share as PNG/JPEG.`,
+          );
+        }
+        throw decodeErr;
+      }
       const natW = img.naturalWidth || img.width;
       const natH = img.naturalHeight || img.height;
       if (!natW || !natH) throw new Error(`Could not read dimensions for "${file.name || "image"}".`);
@@ -1376,6 +1503,7 @@
       attachError = `Only the first ${remaining} ${remaining === 1 ? "photo was" : "photos were"} added (max ${MAX_IMAGES}).`;
     }
 
+    const targetId = thread.id;
     attachBusy = true;
     const added: PendingAttachment[] = [];
     const errors: string[] = [];
@@ -1388,26 +1516,37 @@
           errors.push(err instanceof Error ? err.message : "Could not attach photo.");
         }
       }
-      if (added.length) onAttachmentsChange?.([...attachments, ...added]);
-      if (errors.length) attachError = errors[0];
+      if (added.length) {
+        if (onAppendAttachments) onAppendAttachments(targetId, added);
+        else onAttachmentsChange?.(targetId, [...attachments, ...added]);
+        if (thread.id === targetId) {
+          nowIdempotencyKey = "";
+          sendFailed = false;
+        }
+      }
+      if (errors.length && thread.id === targetId) {
+        attachError = errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`;
+      }
     } finally {
-      attachBusy = false;
+      if (thread.id === targetId) attachBusy = false;
     }
   }
 
   function removeAttachment(id: string) {
+    const targetId = thread.id;
     const target = attachments.find((a) => a.id === id);
     if (target) URL.revokeObjectURL(target.previewUrl);
     const next = attachments.filter((a) => a.id !== id);
-    onAttachmentsChange?.(next);
+    onAttachmentsChange?.(targetId, next);
     if (next.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
-    if (!next.length && !draft.trim() && !files.length) onRotateIdempotencyKey?.();
+    rotateComposerKeys(targetId);
   }
 
   function openFilePicker() {
     showFilePicker = true;
     fileQuery = "";
     fileError = "";
+    fileResults = [];
     void fetchFileResults("");
   }
 
@@ -1459,9 +1598,11 @@
   }
 
   function togglePickedFile(filePath: string) {
+    const targetId = thread.id;
     if (files.includes(filePath)) {
-      onFilesChange?.(files.filter((f) => f !== filePath));
+      onFilesChange?.(targetId, files.filter((f) => f !== filePath));
       if (fileError.includes("files per message")) fileError = "";
+      rotateComposerKeys(targetId);
       return;
     }
     if (files.length >= MAX_FILES) {
@@ -1469,12 +1610,15 @@
       return;
     }
     fileError = "";
-    onFilesChange?.([...files, filePath]);
+    onFilesChange?.(targetId, [...files, filePath]);
+    rotateComposerKeys(targetId);
   }
 
   function removePickedFile(filePath: string) {
-    onFilesChange?.(files.filter((f) => f !== filePath));
+    const targetId = thread.id;
+    onFilesChange?.(targetId, files.filter((f) => f !== filePath));
     if (fileError.includes("files per message")) fileError = "";
+    rotateComposerKeys(targetId);
   }
 
   async function fileToBase64(file: File): Promise<string> {
@@ -1488,11 +1632,29 @@
     return btoa(bin);
   }
 
+  let composerHeightPx = $state(0);
+
+  function observeComposerHeight(node: HTMLElement) {
+    const update = () => {
+      composerHeightPx = Math.ceil(node.getBoundingClientRect().height);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(node);
+    return {
+      destroy() {
+        ro.disconnect();
+      },
+    };
+  }
+
   async function handleExternalFilesPicked(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const picked = Array.from(input.files ?? []);
     input.value = "";
     if (!picked.length) return;
+    const targetId = thread.id;
     attachError = "";
     uploadBusy = true;
     const addedPaths: string[] = [];
@@ -1501,7 +1663,10 @@
     try {
       let remaining = MAX_FILES - files.length;
       for (const f of picked) {
-        if (/^image\/(png|jpeg|webp)$/i.test(f.type)) {
+        const isAllowedImage =
+          /^image\/(png|jpeg|webp|heic|heif|avif)$/i.test(f.type) ||
+          (!f.type && /\.(png|jpe?g|webp|heic|heif|avif)$/i.test(f.name));
+        if (isAllowedImage) {
           imageFiles.push(f);
           continue;
         }
@@ -1520,7 +1685,7 @@
         try {
           const data = await fileToBase64(f);
           const uploaded = await uploadExternalFile(f.name, data);
-          if (!files.includes(uploaded.path) && !addedPaths.includes(uploaded.path)) {
+          if (!addedPaths.includes(uploaded.path)) {
             addedPaths.push(uploaded.path);
             remaining--;
           }
@@ -1538,8 +1703,15 @@
           errors.push(err instanceof Error ? err.message : `Could not upload "${f.name}".`);
         }
       }
-      if (addedPaths.length) onFilesChange?.([...files, ...addedPaths]);
-      if (imageFiles.length) {
+      if (addedPaths.length) {
+        if (onAppendFiles) onAppendFiles(targetId, addedPaths);
+        else onFilesChange?.(targetId, [...files, ...addedPaths]);
+        if (thread.id === targetId) {
+          nowIdempotencyKey = "";
+          sendFailed = false;
+        }
+      }
+      if (imageFiles.length && thread.id === targetId) {
         // Route PNG/JPEG/WebP straight into the photo pipeline with inline preview.
         const dt = new DataTransfer();
         for (const img of imageFiles) dt.items.add(img);
@@ -1548,9 +1720,11 @@
           fileInputEl.dispatchEvent(new Event("change"));
         }
       }
-      if (errors.length) attachError = errors[0];
+      if (errors.length && thread.id === targetId) {
+        attachError = errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`;
+      }
     } finally {
-      uploadBusy = false;
+      if (thread.id === targetId) uploadBusy = false;
     }
   }
 
@@ -1560,14 +1734,20 @@
   }
 
   function handleDraftInput(e: Event) {
+    const targetId = thread.id;
     const el = e.currentTarget as HTMLTextAreaElement;
     const val = el.value;
     draftCaret = el.selectionStart ?? val.length;
     slashDismissed = false;
     slashHintDismissed = false;
     atDismissed = false;
-    onDraftChange?.(val);
-    if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
+    onDraftChange?.(targetId, val);
+    nowIdempotencyKey = "";
+    if (!val.trim() && !attachments.length && !files.length) {
+      rotateComposerKeys(targetId);
+    } else if (sendFailed) {
+      rotateComposerKeys(targetId);
+    }
   }
 
   // Stable key per gate (not ephemeral nonce) so double-taps/rerenders keep lock & notice intact.
@@ -1627,6 +1807,7 @@
     gate: RemoteGate,
     payload: { nonce?: string; choice?: string; text?: string; selected?: string[] },
   ) {
+    const targetId = thread.id;
     const key = gateKey(gate);
     const nonce = payload.nonce || gate.nonce || gate.choices?.find((c) => c.nonce)?.nonce || "";
     if (!canApprove || submittingGate[key]) return;
@@ -1644,7 +1825,13 @@
         text: payload.text,
         selected: payload.selected,
       });
-      gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+      if (thread.id === targetId) {
+        const { [key]: _sel, ...restSel } = gateSelected;
+        const { [key]: _txt, ...restTxt } = gateText;
+        gateSelected = restSel;
+        gateText = restTxt;
+        gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+      }
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1656,9 +1843,11 @@
         return;
       }
       if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.status === 410)) {
-        gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+        if (thread.id === targetId) {
+          gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+        }
         onrefresh();
-      } else {
+      } else if (thread.id === targetId) {
         gateNotice = {
           ...gateNotice,
           [key]: {
@@ -1668,16 +1857,19 @@
         };
       }
     } finally {
-      submittingGate = { ...submittingGate, [key]: false };
+      if (thread.id === targetId) {
+        submittingGate = { ...submittingGate, [key]: false };
+      }
     }
   }
 
   async function handleStop() {
+    const targetId = thread.id;
     if (!canApprove || stopping) return;
     stopping = true;
     sendError = "";
     try {
-      await stopThread(thread.id);
+      await stopThread(targetId);
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1688,13 +1880,19 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not stop thread.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not stop thread.";
+      }
     } finally {
-      stopping = false;
+      if (thread.id === targetId) stopping = false;
     }
   }
 
   async function handleStopChild(childId: string) {
+    const targetId = thread.id;
     if (!canApprove || stoppingChild[childId]) return;
     stoppingChild = { ...stoppingChild, [childId]: true };
     sendError = "";
@@ -1714,16 +1912,26 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not stop subagent.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not stop subagent.";
+      }
     } finally {
-      stoppingChild = { ...stoppingChild, [childId]: false };
+      if (thread.id === targetId) {
+        stoppingChild = { ...stoppingChild, [childId]: false };
+      }
     }
   }
 
   async function sendComposerMessage(now = false) {
+    const targetId = thread.id;
     const text = draft.trim();
+    const sentAttachments = [...attachments];
+    const sentFiles = [...files];
     if (!canSend) return;
-    if (!attachments.length && !files.length) {
+    if (!sentAttachments.length && !sentFiles.length) {
       const dblBuiltin = text.match(/^\/\/(usage|diffs|files|new)$/i);
       if (dblBuiltin && !slashHintDismissed) {
         slashHintDismissed = false;
@@ -1734,28 +1942,35 @@
     }
     sending = true;
     sendError = "";
-    const images: RemoteImageInput[] = attachments.map((a) => ({
+    sendFailed = false;
+    const images: RemoteImageInput[] = sentAttachments.map((a) => ({
       data: a.data,
       mime: a.mime,
       name: a.name,
     }));
-    // Include interrupt/queue intent in idempotency key? Keep distinct key for now=true retries.
-    const key = now ? undefined : idempotencyKey || undefined;
+    // Use a dedicated idempotency key per now=true attempt (distinct from queue key).
+    const key = now
+      ? (nowIdempotencyKey ||= newIdempotencyKey())
+      : idempotencyKey || undefined;
     try {
       await sendThreadMessage(
-        thread.id,
+        targetId,
         text,
         images.length ? images : undefined,
         key,
-        files.length ? files : undefined,
+        sentFiles.length ? sentFiles : undefined,
         now,
       );
-      for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
-      onDraftChange?.("");
-      onAttachmentsChange?.([]);
-      onFilesChange?.([]);
-      onRotateIdempotencyKey?.();
-      attachError = "";
+      for (const a of sentAttachments) URL.revokeObjectURL(a.previewUrl);
+      onDraftChange?.(targetId, "");
+      onAttachmentsChange?.(targetId, []);
+      onFilesChange?.(targetId, []);
+      onRotateIdempotencyKey?.(targetId);
+      if (thread.id === targetId) {
+        nowIdempotencyKey = "";
+        sendFailed = false;
+        attachError = "";
+      }
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1766,9 +1981,15 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not send message.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendFailed = true;
+        sendError = err instanceof Error ? err.message : "Could not send message.";
+      }
     } finally {
-      sending = false;
+      if (thread.id === targetId) sending = false;
     }
   }
 
@@ -1778,11 +1999,13 @@
   }
 
   async function handleQueueAction(waitingId: number, send: boolean) {
-    if (!canPrompt || queueBusy[waitingId]) return;
+    const targetId = thread.id;
+    if (!canPrompt || queueBusy[waitingId] || queueBusy[0] || (waitingId === 0 && anyQueueBusy)) return;
     queueBusy = { ...queueBusy, [waitingId]: true };
     sendError = "";
     try {
-      await queueThreadAction(thread.id, waitingId, send);
+      await queueThreadAction(targetId, waitingId, send);
+      if (waitingId === 0 && thread.id === targetId) queueExpanded = false;
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1793,9 +2016,16 @@
         onunauthorized?.();
         return;
       }
-      sendError = err instanceof Error ? err.message : "Could not update queued message.";
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh();
+      }
+      if (thread.id === targetId) {
+        sendError = err instanceof Error ? err.message : "Could not update queued message.";
+      }
     } finally {
-      queueBusy = { ...queueBusy, [waitingId]: false };
+      if (thread.id === targetId) {
+        queueBusy = { ...queueBusy, [waitingId]: false };
+      }
     }
   }
 
@@ -1870,7 +2100,9 @@
         if (picked) {
           e.preventDefault();
           const next = picked.builtin ? `/${picked.name}` : `/${picked.name} `;
-          onDraftChange?.(next);
+          onDraftChange?.(thread.id, next);
+          nowIdempotencyKey = "";
+          if (sendFailed) rotateComposerKeys(thread.id);
           if (!picked.builtin) slashDismissed = true;
           queueMicrotask(() => {
             composerEl?.focus();
@@ -2159,7 +2391,11 @@
 
 <svelte:window onkeydown={handleWindowKey} />
 
-<div class="thread-view" inert={drawerOpen ? true : undefined}>
+<div
+  class="thread-view"
+  inert={drawerOpen ? true : undefined}
+  style:--composer-h={composerHeightPx ? `${composerHeightPx}px` : undefined}
+>
   <header class="top-bar">
     {#if onopenDrawer}
       <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
@@ -2184,6 +2420,7 @@
       {canPrompt}
       onupdated={onthreadUpdated}
       onownUsageSent={onrefresh}
+      {onrefresh}
       {onlocked}
       {onunauthorized}
     />
@@ -2223,7 +2460,7 @@
     </button>
   {/if}
 
-  <main class="stream" bind:this={streamEl}>
+  <main class="stream" bind:this={streamEl} onscroll={updateStreamNearBottom}>
     {#if threadError}
       <div class="thread-err-card" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -2652,7 +2889,12 @@
       {/if}
     {/each}
 
-    {#if isWorking}
+    {#if isStarting}
+      <div class="live-status" aria-live="polite">
+        <StatusDot status="starting" label="Starting" />
+        <span class="live-text">Starting {activeAgentLabel}…</span>
+      </div>
+    {:else if isWorking}
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
         <span class="live-text" title={liveStep}>{liveStep}</span>
@@ -2724,6 +2966,18 @@
         </ul>
       {/if}
     </section>
+  {/if}
+
+  {#if gates.length > 0 && !streamNearBottom}
+    <button
+      class="gate-jump"
+      type="button"
+      onclick={() => scrollStreamToBottom(true)}
+    >
+      <StatusDot status={gates.some((g) => g.outside) ? "broken" : "asking"} label="Pending" />
+      <span>Needs your answer</span>
+      <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
+    </button>
   {/if}
 
   {#if copyNotice}
@@ -2810,15 +3064,29 @@
 
     {#if queuedMessages.length > 0}
       {@const qn = queuedMessages.length}
+      {@const waitsSignIn = thread.status === "signin"}
+      {@const keptCount = queuedMessages.filter((q) => q.kept).length}
+      {@const allKept = keptCount === qn}
+      {@const queueStateText = (q: (typeof queuedMessages)[number]) =>
+        q.kept
+          ? "Not sent"
+          : waitsSignIn
+            ? "Sent once you sign in"
+            : q.given
+              ? "Read at the next step"
+              : "Sent when done"}
       <div class="queue" role="group" aria-label="Messages that wait">
         {#if qn > 1}
           {@const top = queuedMessages[qn - 1]}
+          {@const pileText = waitsSignIn && !allKept
+            ? `${qn - keptCount} sent once you sign in${keptCount ? `, ${keptCount} not sent` : ""}`
+            : `${allKept ? qn : qn - keptCount} ${allKept ? "not sent" : "waiting"}${keptCount && !allKept ? `, ${keptCount} not sent` : ""}`}
           <div class="queued pile" class:three={qn > 2} class:line={queueExpanded}>
             <button
               class="what pile-btn"
               type="button"
               aria-expanded={queueExpanded}
-              aria-label="{qn} messages waiting"
+              aria-label={allKept ? `${qn} messages not sent` : waitsSignIn ? pileText : `${qn} messages waiting`}
               title={queueExpanded ? "Show them as one" : "Show each"}
               onclick={() => (queueExpanded = !queueExpanded)}
             >
@@ -2826,39 +3094,65 @@
                 <span>{top.text || "(attachment)"}</span>
               {/if}
               <small>
-                <span class="say">{qn} waiting</span>
+                <span class="say">{pileText}</span>
                 <i aria-hidden="true" class="codicon codicon-chevron-{queueExpanded ? 'down' : 'up'}"></i>
               </small>
             </button>
+            {#if canPrompt && queueReady}
+              <div class="queue-actions">
+                <button
+                  class="btn queue-btn"
+                  type="button"
+                  aria-label={isWorking && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
+                  title={isWorking && !allKept ? "Stops the agent, and sends all" : "Sends all"}
+                  disabled={!!thread.stopping || anyQueueBusy}
+                  onclick={() => handleQueueAction(0, true)}
+                >
+                  {queueBusy[0] ? "Sending…" : "Send all"}
+                </button>
+              </div>
+            {/if}
           </div>
+        {:else if keptCount > 0}
+          <div class="queue-note"><span>Not sent, as the agent stopped</span></div>
         {/if}
         {#if qn === 1 || queueExpanded}
           {#each queuedMessages as q (q.id)}
+            {@const rowBusy = !!queueBusy[q.id] || !!queueBusy[0]}
             <div class="queued">
-              <i aria-hidden="true" class="codicon codicon-clock"></i>
+              <i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i>
               <span class="what">
                 <span title={q.text || "(attachment)"}>{q.text || "(attachment)"}</span>
+                {#if !q.kept || qn > 1}
+                  <small>{queueStateText(q)}</small>
+                {/if}
               </span>
               {#if canPrompt}
                 <div class="queue-actions">
-                  <button
-                    class="btn queue-btn"
-                    type="button"
-                    disabled={!!queueBusy[q.id]}
-                    onclick={() => handleQueueAction(q.id, true)}
-                  >
-                    Send now
-                  </button>
-                  <button
-                    class="icon-btn queue-rm"
-                    type="button"
-                    aria-label="Remove queued message"
-                    title="Remove"
-                    disabled={!!queueBusy[q.id]}
-                    onclick={() => handleQueueAction(q.id, false)}
-                  >
-                    <i aria-hidden="true" class="codicon codicon-close"></i>
-                  </button>
+                  {#if queueReady}
+                    <button
+                      class="btn queue-btn"
+                      type="button"
+                      aria-label={isWorking && !q.kept ? "Send now" : "Send"}
+                      title={isWorking && !q.kept ? "Stops the agent, and sends this" : ""}
+                      disabled={!!thread.stopping || rowBusy}
+                      onclick={() => handleQueueAction(q.id, true)}
+                    >
+                      {isWorking && !q.kept ? "Send now" : "Send"}
+                    </button>
+                  {/if}
+                  {#if !q.given}
+                    <button
+                      class="icon-btn queue-rm"
+                      type="button"
+                      aria-label="Remove queued message"
+                      title="Remove"
+                      disabled={rowBusy}
+                      onclick={() => handleQueueAction(q.id, false)}
+                    >
+                      <i aria-hidden="true" class="codicon codicon-close"></i>
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -2867,7 +3161,7 @@
       </div>
     {/if}
 
-    <form class="composer" onsubmit={handleSend}>
+    <form class="composer" use:observeComposerHeight onsubmit={handleSend}>
       {#if slashSuggestion}
         <div class="slash-suggest" role="status">
           <button
@@ -2896,7 +3190,7 @@
         class="sr"
         type="file"
         tabindex="-1"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/*"
         capture="environment"
         onchange={handleFilesPicked}
       />
@@ -2905,7 +3199,7 @@
         class="sr"
         type="file"
         tabindex="-1"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/avif"
         multiple
         onchange={handleFilesPicked}
       />
@@ -3212,6 +3506,7 @@
             class="set-opt"
             class:warn={modelUnpicked}
             type="button"
+            aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
             aria-haspopup="menu"
             aria-expanded={showModelMenu}
             disabled={optionBusy}
@@ -3284,7 +3579,9 @@
               {/if}
 
               {#if !modelOption && !effortOption}
-                {#if thread.met}
+                {#if thread.status === "starting"}
+                  <p class="pop-empty">Loading models…</p>
+                {:else if thread.met}
                   <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
                 {:else}
                   <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
@@ -3452,7 +3749,20 @@
         </button>
       </div>
       <div class="lightbox-frame" class:zoomed={lightboxZoom}>
-        <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
+        {#if lightboxError}
+          <div class="lightbox-err" role="alert">
+            <i aria-hidden="true" class="codicon codicon-error"></i>
+            <p>{lightboxError}</p>
+            <div class="lightbox-err-actions">
+              {#if lightboxDownloadUrl}
+                <a class="btn btn-primary" href={lightboxDownloadUrl} download={lightbox.name}>Download</a>
+              {/if}
+              <button class="btn" type="button" onclick={closeLightbox}>Close</button>
+            </div>
+          </div>
+        {:else}
+          <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
+        {/if}
       </div>
     </div>
   </dialog>
@@ -3579,14 +3889,18 @@
       {:else if !fileResults.length}
         <p class="file-empty">No matching files.</p>
       {:else}
+        {@const filesFull = files.length >= MAX_FILES}
         <ul class="file-list">
           {#each fileResults as item (item.path)}
             {@const picked = files.includes(item.path)}
+            {@const lockedOut = !picked && filesFull}
             <li>
               <button
                 class="file-row"
                 class:picked
+                class:dimmed={lockedOut}
                 type="button"
+                aria-disabled={lockedOut || undefined}
                 onclick={() => togglePickedFile(item.path)}
               >
                 <i aria-hidden="true" class="codicon codicon-{picked ? 'check' : 'file-code'}"></i>
@@ -3708,6 +4022,15 @@
         <div class="doc-actions stack">
           {#if docSheet.tooLarge}
             <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
+              <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+              <span>Download</span>
+            </a>
+          {:else if docSheet.probing}
+            <button class="btn btn-primary doc-act-btn" type="button" disabled>
+              <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
+              <span>Checking…</span>
+            </button>
+            <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
               <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
               <span>Download</span>
             </a>
@@ -3994,6 +4317,10 @@
     color: var(--ink-hi);
   }
 
+  .file-row.dimmed {
+    opacity: 0.45;
+  }
+
   .file-row i {
     font-size: 14px;
     flex: none;
@@ -4119,10 +4446,16 @@
     color: var(--ink-hi);
   }
 
-  .composer-stop-btn:hover:enabled,
   .composer-stop-btn:active:enabled {
     background: var(--hover-2);
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .composer-stop-btn:hover:enabled {
+      background: var(--hover-2);
+      border-color: var(--ink-hi);
+    }
   }
 
   .composer-stop-btn:disabled {
@@ -4177,6 +4510,24 @@
     font-size: 14px;
   }
 
+  .queued > i.off {
+    visibility: hidden;
+    width: 0;
+    margin-right: -8px;
+  }
+
+  .queue-note {
+    padding: 0 4px 0 10px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .queued .what > small {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-3);
+  }
+
   .queued .what {
     display: flex;
     flex: 1;
@@ -4229,9 +4580,14 @@
     font-size: 13px;
   }
 
-  .pile .pile-btn:hover :is(small, span),
   .pile .pile-btn:active :is(small, span) {
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pile .pile-btn:hover :is(small, span) {
+      color: var(--ink-hi);
+    }
   }
 
   .pile:not(.line) {
@@ -4301,8 +4657,8 @@
   }
 
   .msg-copy-btn {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     color: var(--ink-3);
   }
 
@@ -4365,10 +4721,16 @@
     align-items: center;
   }
 
-  .file-tag:hover,
   .file-tag:active {
     border-color: var(--ink-hi);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .file-tag:hover {
+      border-color: var(--ink-hi);
+      color: var(--ink-hi);
+    }
   }
 
   .quick-choices {
@@ -4406,9 +4768,14 @@
     flex: none;
   }
 
-  .thumb-btn:hover,
   .thumb-btn:active {
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .thumb-btn:hover {
+      border-color: var(--ink-hi);
+    }
   }
 
   .thumb-btn img {
@@ -4513,6 +4880,59 @@
   .lightbox-frame.zoomed img {
     max-width: none;
     max-height: none;
+  }
+
+  .lightbox-err {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 320px;
+    padding: 20px;
+    background: var(--panel);
+    border: 1px solid var(--line-2);
+    color: var(--ink-2);
+    text-align: center;
+    font-size: 13px;
+    line-height: 19px;
+  }
+
+  .lightbox-err i {
+    color: var(--madder);
+    font-size: 18px;
+  }
+
+  .lightbox-err p {
+    margin: 0;
+  }
+
+  .lightbox-err-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .gate-jump {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    margin: 4px 8px 0;
+    padding: 0 14px;
+    border: 1px solid var(--weld);
+    border-radius: 2px;
+    background: var(--warn);
+    color: var(--ink-hi);
+    font-size: 13px;
+    font-weight: 600;
+    flex: none;
+  }
+
+  .gate-jump i {
+    font-size: 14px;
+    color: var(--weld);
   }
 
   .parent-bar {
@@ -4812,10 +5232,16 @@
     cursor: pointer;
   }
 
-  .tool-path-img:hover,
   .tool-path-img:active {
     background: var(--over);
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .tool-path-img:hover {
+      background: var(--over);
+      border-color: var(--ink-hi);
+    }
   }
 
   .tool-path-img i {
@@ -5241,9 +5667,14 @@
     text-align: left;
   }
 
-  .subagent-row:hover:enabled,
   .subagent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .subagent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .subagent-main {
@@ -5432,7 +5863,6 @@
   }
 
   .composer-set {
-    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -5467,10 +5897,12 @@
     font-weight: 500;
   }
 
-  .set-opt:hover:enabled {
-    background: var(--raised);
-    border-color: var(--ink-hi);
-    color: var(--ink-hi);
+  @media (hover: hover) and (pointer: fine) {
+    .set-opt:hover:enabled {
+      background: var(--raised);
+      border-color: var(--ink-hi);
+      color: var(--ink-hi);
+    }
   }
 
   .set-opt[aria-expanded="true"] {
@@ -5479,10 +5911,16 @@
     color: var(--ink-hi);
   }
 
-  .set-opt.warn,
-  .set-opt.warn:hover:enabled {
+  .set-opt.warn {
     border-color: var(--weld);
     color: var(--weld);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .set-opt.warn:hover:enabled {
+      border-color: var(--weld);
+      color: var(--weld);
+    }
   }
 
   .set-opt:disabled {
@@ -5520,8 +5958,10 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     width: min(310px, calc(100vw - 16px));
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(100dvh - 200px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 4px;
     -webkit-overflow-scrolling: touch;
     padding: 4px;
     background: var(--over);
@@ -5533,11 +5973,11 @@
   }
 
   .model-pop {
-    left: 0;
+    left: 8px;
   }
 
   .guard-pop {
-    right: 0;
+    right: 8px;
   }
 
   .pop-hdr {
@@ -5580,12 +6020,19 @@
     color: var(--ink);
   }
 
-  .pop-item:hover:enabled,
   .pop-item:active:enabled,
   .pop-item:focus-visible {
     background: var(--hover-2);
     color: var(--ink-hi);
     --ink-3: var(--ink-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pop-item:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+      --ink-3: var(--ink-2);
+    }
   }
 
   .pop-item.checked {
@@ -5599,9 +6046,16 @@
   }
 
   .pop-item.warn-item,
+  .pop-item.warn-item:disabled,
   .pop-item.warn-item .pop-lead,
-  .pop-item.warn-item .pop-check {
+  .pop-item.warn-item:disabled .pop-lead,
+  .pop-item.warn-item .pop-check,
+  .pop-item.warn-item:disabled .pop-check {
     color: var(--weld);
+  }
+
+  .pop-item.warn-item:disabled .pop-about {
+    color: var(--ink-3);
   }
 
   .pop-lead,
@@ -5692,10 +6146,16 @@
     font-weight: 500;
   }
 
-  .agent-chip-btn:hover:enabled,
   .agent-chip-btn:active:enabled {
     background: var(--hover-2);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .agent-chip-btn:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+    }
   }
 
   .agent-chip-btn > i {
@@ -5761,9 +6221,14 @@
     font-size: 14px;
   }
 
-  .agent-row:hover:enabled,
   .agent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .agent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .agent-row.current {
@@ -5901,11 +6366,17 @@
     white-space: normal;
   }
 
-  .slash-item:hover:enabled,
   .slash-item:active:enabled,
   .slash-item.active {
     background: var(--hover-2);
     --ink-3: var(--ink-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .slash-item:hover:enabled {
+      background: var(--hover-2);
+      --ink-3: var(--ink-2);
+    }
   }
 
   .slash-top {
@@ -5968,9 +6439,14 @@
     flex: none;
   }
 
-  .slash-suggest-btn:hover,
   .slash-suggest-btn:active {
     background: var(--hover-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .slash-suggest-btn:hover {
+      background: var(--hover-2);
+    }
   }
 
   .slash-suggest-rm {
@@ -6010,11 +6486,17 @@
     color: var(--ink);
   }
 
-  .at-item:hover:enabled,
   .at-item:active:enabled,
   .at-item.active {
     background: var(--hover-2);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .at-item:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+    }
   }
 
   .at-item.picked {
@@ -6070,9 +6552,14 @@
     color: var(--ink-hi);
   }
 
-  .plus-item:hover:enabled,
   .plus-item:active:enabled {
     background: var(--hover-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .plus-item:hover:enabled {
+      background: var(--hover-2);
+    }
   }
 
   .plus-item:disabled {
@@ -6118,9 +6605,14 @@
     overflow: hidden;
   }
 
-  .idiff-card:hover,
   .idiff-card:active {
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .idiff-card:hover {
+      border-color: var(--ink-hi);
+    }
   }
 
   .idiff-head {
@@ -6431,27 +6923,35 @@
     color: var(--ink-3);
   }
 
-  .doc-copy-path:hover,
   .doc-copy-path:active {
     color: var(--ink-hi);
   }
 
-  /* Keep landscape menu caps after base popover rules so they win the cascade. */
-  @media (max-height: 500px) {
-    .plus-menu {
-      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
-      padding: 2px 0;
+  @media (hover: hover) and (pointer: fine) {
+    .doc-copy-path:hover {
+      color: var(--ink-hi);
     }
+  }
 
+  /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */
+  @media (max-height: 560px) {
+    .pop-menu,
+    .plus-menu,
     .slash-menu,
     .at-menu {
-      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
-      padding: 2px 0;
+      max-height: calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b));
     }
 
     .pop-menu {
-      max-height: calc(100dvh - 170px - var(--safe-t) - var(--safe-b));
       padding: 2px 4px;
+    }
+  }
+
+  @media (max-height: 500px) {
+    .plus-menu,
+    .slash-menu,
+    .at-menu {
+      padding: 2px 0;
     }
   }
 </style>

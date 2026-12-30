@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"net"
@@ -47,8 +51,10 @@ const (
 )
 
 type idempotencyEntry struct {
-	expiresAt int64
-	response  any
+	fingerprint string
+	expiresAt   int64
+	response    any
+	done        chan struct{}
 }
 
 type ipRateWindow struct {
@@ -103,7 +109,7 @@ type Manager struct {
 	pending     map[string]*pendingRequest
 	clients     map[*wsClient]struct{}
 	revokeGen   map[string]uint64
-	idempotency map[string]idempotencyEntry
+	idempotency map[string]*idempotencyEntry
 	pairIPRate  map[string]ipRateWindow
 	lastTouch   map[string]int64
 	tsCache     *TailscaleStatus
@@ -140,7 +146,7 @@ func New(cfg Config) (*Manager, error) {
 		pending:     map[string]*pendingRequest{},
 		clients:     map[*wsClient]struct{}{},
 		revokeGen:   map[string]uint64{},
-		idempotency: map[string]idempotencyEntry{},
+		idempotency: map[string]*idempotencyEntry{},
 		pairIPRate:  map[string]ipRateWindow{},
 		lastTouch:   map[string]int64{},
 	}
@@ -491,6 +497,7 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	}
 	devices := []Device{}
 	audit := []AuditEntry{}
+	hasOlderAudit := false
 	if m.cfg.Store != nil {
 		drows, err := m.cfg.Store.RemoteDevices(ctx)
 		if err != nil {
@@ -499,9 +506,13 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 		for _, d := range drows {
 			devices = append(devices, deviceView(d))
 		}
-		arows, err := m.cfg.Store.RemoteAudit(ctx, 20)
+		arows, err := m.cfg.Store.RemoteAudit(ctx, 21)
 		if err != nil {
 			return DesktopStatus{}, err
+		}
+		if len(arows) > 20 {
+			hasOlderAudit = true
+			arows = arows[:20]
 		}
 		for _, r := range arows {
 			audit = append(audit, AuditEntry{
@@ -526,20 +537,21 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	}
 	ts := m.getTailscaleStatusCached(ctx, prefs.Port, false)
 	return DesktopStatus{
-		Enabled:   enabled,
-		State:     runState,
-		Running:   listening,
-		Listening: listening,
-		Locked:    locked,
-		Addr:      boundAddr,
-		Port:      prefs.Port,
-		Error:     lastErr,
-		Prefs:     prefs,
-		Tailscale: ts,
-		Pairing:   pairing,
-		Pending:   pending,
-		Devices:   devices,
-		Audit:     audit,
+		Enabled:       enabled,
+		State:         runState,
+		Running:       listening,
+		Listening:     listening,
+		Locked:        locked,
+		Addr:          boundAddr,
+		Port:          prefs.Port,
+		Error:         lastErr,
+		Prefs:         prefs,
+		Tailscale:     ts,
+		Pairing:       pairing,
+		Pending:       pending,
+		Devices:       devices,
+		Audit:         audit,
+		HasOlderAudit: hasOlderAudit,
 	}, nil
 }
 
@@ -1063,40 +1075,110 @@ func (m *Manager) allowPairIPAttempt(remoteAddr string) bool {
 	return true
 }
 
-func (m *Manager) lookupIdempotency(deviceID, key string) (any, bool) {
-	if key == "" {
-		return nil, false
-	}
-	full := deviceID + "\x00" + key
-	nowMS := m.now().UnixMilli()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ent, ok := m.idempotency[full]
-	if !ok || ent.expiresAt <= nowMS {
-		if ok {
-			delete(m.idempotency, full)
-		}
-		return nil, false
-	}
-	return ent.response, true
+type idemStatus int
+
+const (
+	idemProceed idemStatus = iota
+	idemHit
+	idemConflict
+	idemCanceled
+)
+
+func writeHashField(h hash.Hash, s string) {
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(s)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = io.WriteString(h, s)
 }
 
-func (m *Manager) storeIdempotency(deviceID, key string, resp any) {
+func requestFingerprint(endpoint, targetID, text string, files []string, images []RemoteImageInput, now bool) string {
+	h := sha256.New()
+	writeHashField(h, endpoint)
+	writeHashField(h, targetID)
+	writeHashField(h, text)
+	var countBuf [8]byte
+	binary.BigEndian.PutUint64(countBuf[:], uint64(len(files)))
+	_, _ = h.Write(countBuf[:])
+	for _, f := range files {
+		writeHashField(h, f)
+	}
+	binary.BigEndian.PutUint64(countBuf[:], uint64(len(images)))
+	_, _ = h.Write(countBuf[:])
+	for _, img := range images {
+		writeHashField(h, img.Data)
+		writeHashField(h, img.Mime)
+		writeHashField(h, img.Name)
+	}
+	if now {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (m *Manager) beginIdempotency(ctx context.Context, deviceID, key, fingerprint string) (any, idemStatus, func(any, bool)) {
 	if key == "" {
-		return
+		return nil, idemProceed, func(any, bool) {}
 	}
 	full := deviceID + "\x00" + key
-	nowMS := m.now().UnixMilli()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.idempotency) > 256 {
-		for k, v := range m.idempotency {
-			if v.expiresAt <= nowMS {
-				delete(m.idempotency, k)
+	for {
+		nowMS := m.now().UnixMilli()
+		m.mu.Lock()
+		ent, ok := m.idempotency[full]
+		if ok && ent.done == nil && ent.expiresAt <= nowMS {
+			delete(m.idempotency, full)
+			ok = false
+		}
+		if !ok {
+			if len(m.idempotency) > 256 {
+				for k, v := range m.idempotency {
+					if v.done == nil && v.expiresAt <= nowMS {
+						delete(m.idempotency, k)
+					}
+				}
+			}
+			ent = &idempotencyEntry{
+				fingerprint: fingerprint,
+				done:        make(chan struct{}),
+			}
+			m.idempotency[full] = ent
+			m.mu.Unlock()
+			var once sync.Once
+			return nil, idemProceed, func(resp any, succeeded bool) {
+				once.Do(func() {
+					m.mu.Lock()
+					if succeeded {
+						ent.response = resp
+						ent.expiresAt = m.now().UnixMilli() + idempotencyTTL.Milliseconds()
+					} else if m.idempotency[full] == ent {
+						delete(m.idempotency, full)
+					}
+					ch := ent.done
+					ent.done = nil
+					close(ch)
+					m.mu.Unlock()
+				})
 			}
 		}
+		if ent.fingerprint != fingerprint {
+			m.mu.Unlock()
+			return nil, idemConflict, func(any, bool) {}
+		}
+		ch := ent.done
+		if ch == nil {
+			cached := ent.response
+			m.mu.Unlock()
+			return cached, idemHit, func(any, bool) {}
+		}
+		m.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, idemCanceled, func(any, bool) {}
+		}
 	}
-	m.idempotency[full] = idempotencyEntry{expiresAt: nowMS + idempotencyTTL.Milliseconds(), response: resp}
 }
 
 func (m *Manager) deviceRevokeGen(deviceID string) uint64 {
@@ -2145,6 +2227,35 @@ func safeContentDispositionName(name, fallbackExt string) string {
 	return out
 }
 
+func isByteZeroProbe(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Range")) == "bytes=0-0" || r.Method == http.MethodHead || r.URL.Query().Get("probe") == "1"
+}
+
+func writeByteZeroProbe(w http.ResponseWriter, r *http.Request, contentType string, size int64, head []byte) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	if r.Method == http.MethodHead || r.URL.Query().Get("probe") == "1" {
+		if size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if len(head) == 0 {
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	total := size
+	if total <= 0 {
+		total = int64(len(head))
+	}
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", total))
+	w.Header().Set("Content-Length", "1")
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write(head[:1])
+}
+
 func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 	_, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
@@ -2233,6 +2344,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 				ct = imgMime
 			}
 		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, ct, of.Size, head)
+			return
+		}
 		w.Header().Set("Content-Type", ct)
 		if of.Size > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2263,6 +2378,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
 				return
 			}
+			if isByteZeroProbe(r) {
+				writeByteZeroProbe(w, r, "text/plain; charset=utf-8", of.Size, head)
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			if of.Size > 0 {
 				w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2273,6 +2392,19 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 			if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
 				_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
 			}
+			return
+		}
+		if isByteZeroProbe(r) && !wantJSON {
+			head, herr := sniffPrefix(of.Reader, 512)
+			if herr != nil {
+				writeErr(w, http.StatusBadRequest, "Could not read document.")
+				return
+			}
+			if bytes.IndexByte(head, 0) >= 0 {
+				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+				return
+			}
+			writeByteZeroProbe(w, r, "text/plain; charset=utf-8", of.Size, head)
 			return
 		}
 		data, rerr := io.ReadAll(io.LimitReader(of.Reader, MaxDocTextBytes+1))
@@ -2321,6 +2453,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
 			return
 		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, "application/pdf", of.Size, head)
+			return
+		}
 		w.Header().Set("Content-Type", "application/pdf")
 		if of.Size > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2339,6 +2475,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+			return
+		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", of.Size, head)
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
@@ -2407,18 +2547,24 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
-		return
-	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(in.ClientMsgID)
 	}
-	if cached, hit := m.lookupIdempotency(dev.ID, idemKey); hit {
+	fp := requestFingerprint("thread/new", strings.TrimSpace(in.AgentID), in.Text, files, in.Images, in.Now || in.Interrupt)
+	cached, idemState, finishIdem := m.beginIdempotency(r.Context(), dev.ID, idemKey, fp)
+	switch idemState {
+	case idemHit:
 		writeJSON(w, http.StatusOK, cached)
 		return
+	case idemConflict:
+		writeErr(w, http.StatusConflict, "Idempotency key was already used with a different request.")
+		return
+	case idemCanceled:
+		writeErr(w, http.StatusRequestTimeout, "Request canceled.")
+		return
 	}
+	defer finishIdem(nil, false)
 	var imgs ValidatedImagesResult
 	if len(in.Images) > 0 {
 		select {
@@ -2461,7 +2607,7 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/new", th.ID, "ok", detail)
 	resp := map[string]any{"thread": th}
-	m.storeIdempotency(dev.ID, idemKey, resp)
+	finishIdem(resp, true)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -2510,10 +2656,20 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(in.ClientMsgID)
 	}
-	if cached, hit := m.lookupIdempotency(dev.ID, idemKey); hit {
+	fp := requestFingerprint("thread/send", strings.TrimSpace(in.ID), in.Text, files, in.Images, in.Now || in.Interrupt)
+	cached, idemState, finishIdem := m.beginIdempotency(r.Context(), dev.ID, idemKey, fp)
+	switch idemState {
+	case idemHit:
 		writeJSON(w, http.StatusOK, cached)
 		return
+	case idemConflict:
+		writeErr(w, http.StatusConflict, "Idempotency key was already used with a different request.")
+		return
+	case idemCanceled:
+		writeErr(w, http.StatusRequestTimeout, "Request canceled.")
+		return
 	}
+	defer finishIdem(nil, false)
 	var imgs ValidatedImagesResult
 	if len(in.Images) > 0 {
 		select {
@@ -2554,7 +2710,7 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "ok", detail)
 	resp := map[string]bool{"ok": true}
-	m.storeIdempotency(dev.ID, idemKey, resp)
+	finishIdem(resp, true)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -2568,7 +2724,7 @@ func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
 		Waiting int    `json:"waiting"`
 		Send    bool   `json:"send"`
 	}
-	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting <= 0 {
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting < 0 || (!in.Send && in.Waiting == 0) {
 		writeErr(w, http.StatusBadRequest, "Missing thread id or waiting id.")
 		return
 	}
@@ -2578,7 +2734,9 @@ func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := "remove"
-	if in.Send {
+	if in.Send && in.Waiting == 0 {
+		action = "send_all"
+	} else if in.Send {
 		action = "send"
 	}
 	m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "ok", fmt.Sprintf("waiting=%d action=%s", in.Waiting, action))

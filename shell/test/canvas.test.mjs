@@ -183,7 +183,7 @@ test("a hostile page gets nothing of weft", async () => {
   const results = await page.evaluate("results");
   assert.equal(Object.keys(results).length, 6);
   for (const [what, how] of Object.entries(results)) assert.equal(how, "refused", what);
-  assert.equal(await win.locator("footer").textContent().then((t) => t.trim()), origin.replace("http://", ""));
+  assert.equal(await win.locator("footer span").first().textContent().then((t) => t.trim()), origin.replace("http://", ""));
   assert.match(win.url(), /^http:\/\/localhost:\d+\/$/);
   // A window of the app that goes to weft's address is denied before opening.
   const before = weft.windows().length;

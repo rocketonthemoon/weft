@@ -24,7 +24,7 @@
 
   const mac = /Mac/.test(navigator.platform);
   const t = $derived(agents.thread);
-  const empty = $derived(!draft.text.trim() && !draft.images.length);
+  const empty = $derived(!draft.text.trim() && !draft.images.length && !draft.files.length);
   const begun = $derived(!empty || draft.marks.length > 0);
   const name = $derived(agents.agent?.name ?? "the agent");
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);

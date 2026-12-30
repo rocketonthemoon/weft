@@ -93,11 +93,13 @@
   let folderState = $state<RemoteFolderList | null>(null);
   let folderLoading = $state(false);
   let folderError = $state("");
+  let createFolderError = $state("");
   let folderLastDir = $state("");
   let newFolderName = $state("");
   let creatingFolder = $state(false);
   let switchError = $state("");
   let folderAbort: AbortController | null = null;
+  let updateReady = $state(false);
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
@@ -106,12 +108,18 @@
   let newThreadKey = $state(newIdempotencyKey());
   let newThreadBusy = $state(false);
   let newThreadError = $state("");
+  let newThreadFailed = $state(false);
   let switchingProject = $state(false);
 
   let socket: RemoteSocketHandle | null = null;
   let pollTimer: number | null = null;
   let entriesRefreshTimer: number | null = null;
-  let authProbeInFlight = false;
+  let resumeFallbackTimer: number | null = null;
+  let authProbePromise: Promise<void> | null = null;
+  let authProbeSeq = 0;
+  let loadThreadSeq = 0;
+  let refreshStateSeq = 0;
+  let hiddenAt = 0;
 
   const agents = $derived(remoteState.agents ?? []);
   const activeThread = $derived(
@@ -124,11 +132,27 @@
       null,
   );
 
-  function mergeThreadSummary(next: RemoteThreadSummary) {
-    const idx = remoteState.threads.findIndex((t) => t.id === next.id);
+  function normalizeThreadSummary(t: RemoteThreadSummary): RemoteThreadSummary {
+    return {
+      ...t,
+      queue: Array.isArray(t.queue) ? t.queue : [],
+      pending: !!t.pending,
+      pendingGates: t.pendingGates ?? 0,
+      childCount: t.childCount ?? 0,
+      childAsking: t.childAsking ?? 0,
+      childWorking: t.childWorking ?? 0,
+      focus: t.focus ?? "",
+      problem: t.problem ?? "",
+      stopping: !!t.stopping,
+    };
+  }
+
+  function replaceThreadSummary(next: RemoteThreadSummary) {
+    const normalized = normalizeThreadSummary(next);
+    const idx = remoteState.threads.findIndex((t) => t.id === normalized.id);
     if (idx < 0) return;
     const list = [...remoteState.threads];
-    list[idx] = { ...list[idx], ...next };
+    list[idx] = normalized;
     remoteState = { ...remoteState, threads: list };
   }
   const currentDraftState = $derived<ThreadDraftState>(
@@ -150,7 +174,9 @@
   });
   function agentLabel(id?: string): string {
     if (!id) return "";
-    return agents.find((a) => a.id === id || a.name === id)?.name || id;
+    const found = agents.find((a) => a.id === id || a.name === id);
+    if (found) return found.name;
+    return agents.length > 0 ? "Removed agent" : id;
   }
 
   const drawerThreads = $derived.by(() => {
@@ -165,12 +191,64 @@
     );
   });
 
+  let navHandlingPop = false;
+  let navDepth = 0;
+
+  function pushNav(layer: string) {
+    if (navHandlingPop) return;
+    try {
+      history.pushState({ weftNav: layer, depth: ++navDepth }, "");
+    } catch {
+      // ignore restricted history environments
+    }
+  }
+
+  function handlePopState() {
+    navHandlingPop = true;
+    try {
+      if (navDepth > 0) navDepth--;
+      if (showLockConfirm) {
+        showLockConfirm = false;
+      } else if (showLogoutConfirm) {
+        showLogoutConfirm = false;
+      } else if (showNewThread) {
+        showNewThread = false;
+      } else if (showFolderBrowse) {
+        showFolderBrowse = false;
+        folderError = "";
+        createFolderError = "";
+      } else if (showProjects) {
+        showProjects = false;
+        pendingSwitch = null;
+        homeError = "";
+        folderError = "";
+        createFolderError = "";
+      } else if (showDrawer) {
+        showDrawer = false;
+      } else if (screen === "diffs") {
+        diffTargetFile = "";
+        screen = "thread";
+      } else if (screen === "thread") {
+        threadError = "";
+        screen = "home";
+        void refreshState();
+      }
+    } finally {
+      navHandlingPop = false;
+    }
+  }
+
   function openNewThreadSheet() {
     showDrawer = false;
     newThreadError = "";
+    if (newThreadFailed) {
+      newThreadKey = newIdempotencyKey();
+      newThreadFailed = false;
+    }
     if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
       newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
     }
+    if (!showNewThread) pushNav("new-thread");
     showNewThread = true;
   }
 
@@ -268,6 +346,32 @@
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, files } };
   }
 
+  function appendThreadAttachments(tid: string, added: PendingAttachment[]) {
+    if (!added.length) return;
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
+    threadDrafts = {
+      ...threadDrafts,
+      [tid]: {
+        ...existing,
+        attachments: [...existing.attachments, ...added],
+        idempotencyKey: newIdempotencyKey(),
+      },
+    };
+  }
+
+  function appendThreadFiles(tid: string, added: string[]) {
+    if (!added.length) return;
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
+    const merged = [...existing.files];
+    for (const p of added) {
+      if (!merged.includes(p)) merged.push(p);
+    }
+    threadDrafts = {
+      ...threadDrafts,
+      [tid]: { ...existing, files: merged, idempotencyKey: newIdempotencyKey() },
+    };
+  }
+
   function rotateThreadKey(tid: string) {
     const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, idempotencyKey: newIdempotencyKey() } };
@@ -322,7 +426,17 @@
     }
   }
 
+  function clearResumeFallback() {
+    if (resumeFallbackTimer !== null) {
+      window.clearTimeout(resumeFallbackTimer);
+      resumeFallbackTimer = null;
+    }
+  }
+
   function wipeSessionState(nextScreen: "pair" | "locked", message = "") {
+    loadThreadSeq++;
+    refreshStateSeq++;
+    clearResumeFallback();
     stopSocket();
     clearSessionToken();
     clearPending();
@@ -356,6 +470,7 @@
     showFolderBrowse = false;
     folderState = null;
     folderError = "";
+    createFolderError = "";
     folderLastDir = "";
     switchError = "";
     newFolderName = "";
@@ -365,6 +480,7 @@
     newThreadText = "";
     newThreadAgentId = "";
     newThreadError = "";
+    newThreadFailed = false;
     newThreadKey = newIdempotencyKey();
     initialPairCode = "";
     pairError = message;
@@ -405,10 +521,12 @@
             "agents" in next);
         if (hasStateFields && next) {
           remoteState = {
-            project: next.project ?? remoteState.project,
+            project: "project" in next ? (next.project ?? null) : remoteState.project,
             projects: Array.isArray(next.projects) ? next.projects : remoteState.projects,
             agents: Array.isArray(next.agents) ? next.agents : remoteState.agents,
-            threads: Array.isArray(next.threads) ? next.threads : remoteState.threads,
+            threads: Array.isArray(next.threads)
+              ? next.threads.map(normalizeThreadSummary)
+              : remoteState.threads,
             pendingGates: Array.isArray(next.pendingGates) ? next.pendingGates : remoteState.pendingGates,
             appRunning: typeof next.appRunning === "boolean" ? next.appRunning : remoteState.appRunning,
           };
@@ -422,24 +540,19 @@
         if (!t?.id) return;
         const idx = remoteState.threads.findIndex((x) => x.id === t.id);
         const list = [...remoteState.threads];
-        const prev = idx >= 0 ? list[idx] : undefined;
-        const merged: RemoteThreadSummary = prev ? { ...prev, ...t } : t;
-        // Preserve parent subagent counts when WS thread updates omit them.
-        if (prev) {
-          if (t.childCount === undefined && prev.childCount !== undefined) merged.childCount = prev.childCount;
-          if (t.childAsking === undefined && prev.childAsking !== undefined) merged.childAsking = prev.childAsking;
-          if (t.childWorking === undefined && prev.childWorking !== undefined) merged.childWorking = prev.childWorking;
-        }
+        const nextSum = normalizeThreadSummary(t);
         // Prune stale pending gates when thread leaves asking with zero pending.
         let pendingGates = remoteState.pendingGates;
-        const isPendingZero = t.pending === 0 || t.pending === false || t.pending === undefined;
-        if (isPendingZero && t.status !== "asking") {
-          pendingGates = pendingGates.filter((g) => g.threadId !== t.id);
+        if (!nextSum.pending && nextSum.status !== "asking") {
+          pendingGates = pendingGates.filter((g) => g.threadId !== nextSum.id);
         }
-        const gateCount = pendingGates.filter((g) => g.threadId === t.id).length;
-        if (gateCount > 0 && !merged.pending) merged.pending = gateCount;
-        if (idx >= 0) list[idx] = merged;
-        else list.unshift(merged);
+        const gateCount = pendingGates.filter((g) => g.threadId === nextSum.id).length;
+        if (gateCount > 0 && !nextSum.pending) {
+          nextSum.pending = true;
+          nextSum.pendingGates = Math.max(nextSum.pendingGates ?? 0, gateCount);
+        }
+        if (idx >= 0) list[idx] = nextSum;
+        else list.unshift(nextSum);
         list.sort((a, b) => toMillis(b.updated) - toMillis(a.updated));
         remoteState = { ...remoteState, threads: list, pendingGates };
         return;
@@ -484,34 +597,43 @@
     }
   }
 
-  async function probeAuth() {
-    if (authProbeInFlight || (screen !== "home" && screen !== "thread" && screen !== "diffs")) return;
-    authProbeInFlight = true;
-    try {
-      const device = await getMe();
-      if (device.locked) {
-        wipeSessionState("locked");
-        return;
-      }
-      me = device;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 423) {
-        wipeSessionState("locked");
-      } else if (err instanceof ApiError && err.status === 401) {
-        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
-      }
-    } finally {
-      authProbeInFlight = false;
+  function probeAuth(): Promise<void> {
+    if (screen !== "home" && screen !== "thread" && screen !== "diffs") {
+      return Promise.resolve();
     }
+    if (authProbePromise) return authProbePromise;
+    const seq = ++authProbeSeq;
+    const p = (async () => {
+      try {
+        const device = await getMe();
+        if (device.locked) {
+          wipeSessionState("locked");
+          return;
+        }
+        me = device;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 423) {
+          wipeSessionState("locked");
+        } else if (err instanceof ApiError && err.status === 401) {
+          wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+        }
+      } finally {
+        if (authProbeSeq === seq) authProbePromise = null;
+      }
+    })();
+    authProbePromise = p;
+    return p;
   }
 
   function startSocket() {
     stopSocket();
     socket = connectRemoteSocket({
+      manageVisibility: false,
       onState(next) {
         conn = next;
       },
       onOpen() {
+        clearResumeFallback();
         void refreshState();
         if (activeThreadId && (screen === "thread" || screen === "diffs")) {
           void loadThread(activeThreadId, true);
@@ -525,18 +647,21 @@
   }
 
   async function refreshState() {
+    const seq = ++refreshStateSeq;
     try {
       const next = await getState();
+      if (seq !== refreshStateSeq) return;
       remoteState = {
         project: next.project ?? null,
         projects: next.projects ?? [],
         agents: next.agents ?? [],
-        threads: next.threads ?? [],
+        threads: (next.threads ?? []).map(normalizeThreadSummary),
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
       };
       homeError = "";
     } catch (err) {
+      if (seq !== refreshStateSeq) return;
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
       } else if (err instanceof ApiError && err.status === 401) {
@@ -548,26 +673,38 @@
   }
 
   async function loadThread(id: string, silent = false) {
+    const seq = ++loadThreadSeq;
     if (!silent) {
       threadLoading = true;
       threadError = "";
     }
     try {
       const detail = await getThread(id);
-      if (activeThreadId !== id) return;
+      if (seq !== loadThreadSeq || activeThreadId !== id) return;
       threadEntries = detail.entries ?? [];
       threadGates = detail.gates ?? [];
       threadParent = detail.parent ?? null;
       threadChildren = detail.children ?? [];
       threadError = "";
       if (detail.thread) {
-        const idx = remoteState.threads.findIndex((x) => x.id === id);
+        const nextSum = normalizeThreadSummary(detail.thread);
+        let pendingGates = remoteState.pendingGates;
+        if (!nextSum.pending && nextSum.status !== "asking") {
+          pendingGates = pendingGates.filter((g) => g.threadId !== nextSum.id);
+        }
+        const gateCount = pendingGates.filter((g) => g.threadId === nextSum.id).length;
+        if (gateCount > 0 && !nextSum.pending) {
+          nextSum.pending = true;
+          nextSum.pendingGates = Math.max(nextSum.pendingGates ?? 0, gateCount);
+        }
+        const idx = remoteState.threads.findIndex((x) => x.id === nextSum.id);
         const list = [...remoteState.threads];
-        if (idx >= 0) list[idx] = { ...list[idx], ...detail.thread };
-        else list.unshift(detail.thread);
-        remoteState = { ...remoteState, threads: list };
+        if (idx >= 0) list[idx] = nextSum;
+        else list.unshift(nextSum);
+        remoteState = { ...remoteState, threads: list, pendingGates };
       }
     } catch (err) {
+      if (seq !== loadThreadSeq || activeThreadId !== id) return;
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
       } else if (err instanceof ApiError && err.status === 401) {
@@ -578,7 +715,9 @@
         threadError = err instanceof Error ? err.message : "Could not load thread.";
       }
     } finally {
-      if (!silent) threadLoading = false;
+      if (!silent && seq === loadThreadSeq && activeThreadId === id) {
+        threadLoading = false;
+      }
     }
   }
 
@@ -637,34 +776,48 @@
     }, 1500);
   }
 
-  async function boot() {
-    screen = "loading";
+  async function boot(keepLocked = false) {
+    if (keepLocked) {
+      pairBusy = true;
+    } else {
+      screen = "loading";
+    }
     pairError = "";
     try {
       const health = await getHealth();
       pairingOpen = !!health.pairingOpen;
       conn = "live";
       if (health.locked) {
+        if (keepLocked) {
+          pairBusy = false;
+          return;
+        }
         wipeSessionState("locked");
         return;
       }
     } catch {
       conn = "offline";
-      screen = "pair";
+      pairBusy = false;
+      if (!keepLocked) screen = "pair";
       return;
     }
 
     try {
       const device = await getMe();
       clearPending();
+      pairBusy = false;
       await enterAuthedSession(device);
       return;
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
+        pairBusy = false;
+        if (keepLocked) return;
         wipeSessionState("locked");
         return;
       }
     }
+
+    pairBusy = false;
 
     const saved = loadPending();
     if (saved) {
@@ -706,15 +859,30 @@
     if (sanitized) initialPairCode = sanitized;
   }
 
-  async function resyncOnResume() {
+  async function resyncOnResume(forceReconnect = false) {
     if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
     await probeAuth();
     if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
+    const needsReconnect = forceReconnect || conn !== "live" || !socket;
+    if (needsReconnect) {
+      clearResumeFallback();
+      // Fallback HTTP sync if WS reconnect stalls or fails to open promptly.
+      resumeFallbackTimer = window.setTimeout(() => {
+        resumeFallbackTimer = null;
+        if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
+        void refreshState();
+        if (activeThreadId && (screen === "thread" || screen === "diffs")) {
+          void loadThread(activeThreadId, true);
+        }
+      }, 2500);
+      if (socket) socket.reconnectNow();
+      else startSocket();
+      return;
+    }
     void refreshState();
     if (activeThreadId && (screen === "thread" || screen === "diffs")) {
       void loadThread(activeThreadId, true);
     }
-    socket?.reconnectNow();
   }
 
   $effect(() => {
@@ -722,17 +890,32 @@
     void boot();
 
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) void resyncOnResume();
+      if (e.persisted) void resyncOnResume(true);
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void resyncOnResume();
+      if (document.visibilityState === "hidden") {
+        clearResumeFallback();
+        hiddenAt = Date.now();
+        return;
+      }
+      const longHidden = hiddenAt > 0 && Date.now() - hiddenAt > 20000;
+      hiddenAt = 0;
+      void resyncOnResume(longHidden);
+    };
+    const onSwUpdate = () => {
+      updateReady = true;
     };
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("popstate", handlePopState);
+    window.addEventListener("weft-sw-update", onSwUpdate);
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("weft-sw-update", onSwUpdate);
       document.removeEventListener("visibilitychange", onVisibility);
+      clearResumeFallback();
       stopSocket();
       if (pollTimer !== null) window.clearTimeout(pollTimer);
       if (entriesRefreshTimer !== null) window.clearTimeout(entriesRefreshTimer);
@@ -775,6 +958,7 @@
   }
 
   async function openThread(id: string) {
+    const fromHome = screen === "home";
     showDrawer = false;
     diffTargetFile = "";
     ensureDraftKey(id);
@@ -784,6 +968,7 @@
     threadParent = null;
     threadChildren = [];
     threadError = "";
+    if (fromHome) pushNav("thread");
     screen = "thread";
     await loadThread(id);
   }
@@ -845,11 +1030,14 @@
     switchError = "";
     try {
       const next = await openProject(proj.folder);
+      loadThreadSeq++;
+      refreshStateSeq++;
+      revokeAllDraftAttachments();
       remoteState = {
         project: next.project ?? proj,
         projects: next.projects ?? remoteState.projects,
         agents: next.agents ?? remoteState.agents,
-        threads: next.threads ?? [],
+        threads: (next.threads ?? []).map(normalizeThreadSummary),
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
       };
@@ -871,6 +1059,9 @@
         wipeSessionState("pair", "Session ended. Pair again to reconnect.");
         return;
       }
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshState();
+      }
       const msg = err instanceof Error ? err.message : "Could not open project.";
       homeError = msg;
       switchError = msg;
@@ -883,9 +1074,11 @@
     folderAbort?.abort();
     const ac = new AbortController();
     folderAbort = ac;
+    if (!showFolderBrowse) pushNav("folder-browse");
     showFolderBrowse = true;
     folderLoading = true;
     folderError = "";
+    createFolderError = "";
     switchError = "";
     folderLastDir = dir;
     try {
@@ -923,10 +1116,20 @@
     const name = newFolderName.trim();
     if (!canPrompt || !folderState?.current || !name || creatingFolder) return;
     creatingFolder = true;
-    folderError = "";
+    createFolderError = "";
     try {
       const next = await createProject(folderState.current, name);
-      remoteState = next;
+      loadThreadSeq++;
+      refreshStateSeq++;
+      revokeAllDraftAttachments();
+      remoteState = {
+        project: next.project ?? null,
+        projects: next.projects ?? [],
+        agents: next.agents ?? [],
+        threads: (next.threads ?? []).map(normalizeThreadSummary),
+        pendingGates: next.pendingGates ?? [],
+        appRunning: !!next.appRunning,
+      };
       newFolderName = "";
       showFolderBrowse = false;
       showProjects = false;
@@ -945,7 +1148,10 @@
         wipeSessionState("pair", "Session ended. Pair again to reconnect.");
         return;
       }
-      folderError = err instanceof Error ? err.message : "Could not create project folder.";
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshState();
+      }
+      createFolderError = err instanceof Error ? err.message : "Could not create project folder.";
     } finally {
       creatingFolder = false;
     }
@@ -954,16 +1160,17 @@
   async function handleCreateThread(e: SubmitEvent) {
     e.preventDefault();
     const text = newThreadText.trim();
-    if (!canPrompt || !text || newThreadBusy) return;
+    if (!canPrompt || newThreadBusy) return;
     newThreadBusy = true;
     newThreadError = "";
     try {
       const res = await createThread(
-        { text, ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
+        { ...(text ? { text } : {}), ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
         newThreadKey,
       );
       newThreadText = "";
       newThreadKey = newIdempotencyKey();
+      newThreadFailed = false;
       showNewThread = false;
       await refreshState();
       const newId = res.id || res.thread?.id;
@@ -977,6 +1184,10 @@
         wipeSessionState("pair", "Session ended. Pair again to reconnect.");
         return;
       }
+      newThreadFailed = true;
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshState();
+      }
       newThreadError = err instanceof Error ? err.message : "Could not start thread.";
     } finally {
       newThreadBusy = false;
@@ -989,6 +1200,14 @@
 </script>
 
 <svelte:window onkeydown={handleGlobalKey} />
+
+<div class="app-root" class:has-update={updateReady}>
+{#if updateReady}
+  <div class="update-bar" role="status">
+    <span>Update ready</span>
+    <button class="update-reload" type="button" onclick={() => location.reload()}>Reload</button>
+  </div>
+{/if}
 
 {#if screen === "loading"}
   <div class="boot-screen">
@@ -1006,7 +1225,7 @@
     initialCode={initialPairCode}
     onpair={handlePair}
     oncancel={handleCancelWaiting}
-    onretry={boot}
+    onretry={() => void boot(screen === "locked")}
   />
 {:else if screen === "diffs" && activeThreadId}
   <DiffView
@@ -1018,6 +1237,10 @@
     onback={() => {
       diffTargetFile = "";
       screen = "thread";
+    }}
+    onrefresh={() => {
+      void loadThread(activeThreadId, true);
+      void refreshState();
     }}
     onlocked={() => wipeSessionState("locked")}
     onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
@@ -1040,10 +1263,12 @@
     attachments={currentDraftState.attachments}
     files={currentDraftState.files}
     idempotencyKey={currentDraftState.idempotencyKey}
-    onDraftChange={(txt) => updateThreadDraft(activeThreadId, txt)}
-    onAttachmentsChange={(list) => updateThreadAttachments(activeThreadId, list)}
-    onFilesChange={(list) => updateThreadFiles(activeThreadId, list)}
-    onRotateIdempotencyKey={() => rotateThreadKey(activeThreadId)}
+    onDraftChange={(tid, txt) => updateThreadDraft(tid, txt)}
+    onAttachmentsChange={(tid, list) => updateThreadAttachments(tid, list)}
+    onAppendAttachments={(tid, added) => appendThreadAttachments(tid, added)}
+    onFilesChange={(tid, list) => updateThreadFiles(tid, list)}
+    onAppendFiles={(tid, added) => appendThreadFiles(tid, added)}
+    onRotateIdempotencyKey={(tid) => rotateThreadKey(tid)}
     onback={() => {
       threadError = "";
       screen = "home";
@@ -1051,25 +1276,34 @@
     }}
     ondiffs={(filePath) => {
       diffTargetFile = filePath ?? "";
+      if (screen !== "diffs") pushNav("diffs");
       screen = "diffs";
     }}
     onopenDrawer={() => {
       drawerSearch = "";
+      if (!showDrawer) pushNav("drawer");
       showDrawer = true;
     }}
     onopenProjects={() => {
       pendingSwitch = null;
+      if (!showProjects) pushNav("projects");
       showProjects = true;
     }}
     onnewThreadWithAgent={(agentId) => {
-      newThreadAgentId = agentId;
+      if (newThreadAgentId !== agentId) {
+        newThreadAgentId = agentId;
+        newThreadKey = newIdempotencyKey();
+      }
       newThreadError = "";
+      newThreadFailed = false;
+      if (!showNewThread) pushNav("new-thread");
       showNewThread = true;
     }}
     onlockRequest={() => {
+      if (!showLockConfirm) pushNav("lock");
       showLockConfirm = true;
     }}
-    onthreadUpdated={mergeThreadSummary}
+    onthreadUpdated={replaceThreadSummary}
     onrefresh={() => {
       void loadThread(activeThreadId, true);
       void refreshState();
@@ -1090,6 +1324,7 @@
         title="Menu"
         onclick={() => {
           drawerSearch = "";
+          if (!showDrawer) pushNav("drawer");
           showDrawer = true;
         }}
       >
@@ -1100,6 +1335,7 @@
         type="button"
         onclick={() => {
           pendingSwitch = null;
+          if (!showProjects) pushNav("projects");
           showProjects = true;
         }}
         aria-label="Switch project"
@@ -1120,10 +1356,11 @@
         thread={homeUsageThread}
         agentName={agentLabel(homeUsageThread?.agent)}
         {canPrompt}
-        onupdated={mergeThreadSummary}
+        onupdated={replaceThreadSummary}
         onownUsageSent={() => {
           if (homeUsageThread) void openThread(homeUsageThread.id);
         }}
+        onrefresh={refreshState}
         onlocked={() => wipeSessionState("locked")}
         onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
       />
@@ -1133,7 +1370,10 @@
         type="button"
         aria-label="Lock remote access"
         title="Lock"
-        onclick={() => (showLockConfirm = true)}
+        onclick={() => {
+          if (!showLockConfirm) pushNav("lock");
+          showLockConfirm = true;
+        }}
       >
         <i aria-hidden="true" class="codicon codicon-lock"></i>
       </button>
@@ -1239,7 +1479,10 @@
           <span class="pill scope-pill">{scopeLabel(me.scope)}</span>
         {/if}
       </div>
-      <button class="btn btn-ghost signout-btn" type="button" onclick={() => (showLogoutConfirm = true)}>
+      <button class="btn btn-ghost signout-btn" type="button" onclick={() => {
+        if (!showLogoutConfirm) pushNav("logout");
+        showLogoutConfirm = true;
+      }}>
         Sign out
       </button>
     </footer>
@@ -1307,6 +1550,7 @@
                   onclick={() => {
                     showDrawer = false;
                     pendingSwitch = null;
+                    if (!showProjects) pushNav("projects");
                     showProjects = true;
                   }}
                 >
@@ -1397,6 +1641,9 @@
         showProjects = false;
         showFolderBrowse = false;
         pendingSwitch = null;
+        homeError = "";
+        folderError = "";
+        createFolderError = "";
         switchError = "";
       }}
     >
@@ -1495,6 +1742,9 @@
                   {creatingFolder ? "Creating…" : "Create"}
                 </button>
               </div>
+              {#if createFolderError}
+                <p class="sheet-err" role="alert">{createFolderError}</p>
+              {/if}
             </form>
           {/if}
         </div>
@@ -1617,7 +1867,13 @@
                 role="radio"
                 aria-checked={selected}
                 disabled={newThreadBusy}
-                onclick={() => (newThreadAgentId = ag.id)}
+                onclick={() => {
+                  if (newThreadAgentId !== ag.id) {
+                    newThreadAgentId = ag.id;
+                    newThreadKey = newIdempotencyKey();
+                    newThreadFailed = false;
+                  }
+                }}
               >
                 <i aria-hidden="true" class="codicon codicon-hubot"></i>
                 <span class="new-agent-name">
@@ -1628,16 +1884,19 @@
             {/each}
           </div>
         {/if}
-        <label for="new-thread-prompt">Prompt</label>
+        <label for="new-thread-prompt">Prompt (optional)</label>
         <textarea
           id="new-thread-prompt"
           data-first
           class="text-input new-textarea"
           rows="4"
-          placeholder="What should the agent do?"
+          placeholder="Optional — leave blank to pick model or files first"
           bind:value={newThreadText}
           oninput={() => {
-            if (!newThreadText.trim()) newThreadKey = newIdempotencyKey();
+            if (!newThreadText.trim() || newThreadFailed) {
+              newThreadKey = newIdempotencyKey();
+              newThreadFailed = false;
+            }
           }}
           disabled={newThreadBusy}
         ></textarea>
@@ -1648,15 +1907,62 @@
           <button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
             Cancel
           </button>
-          <button class="btn btn-primary" type="submit" disabled={!newThreadText.trim() || newThreadBusy}>
+          <button class="btn btn-primary" type="submit" disabled={newThreadBusy}>
             {newThreadBusy ? "Starting…" : "Start thread"}
           </button>
         </div>
       </form>
     </MobileSheet>
   {/if}
+</div>
 
 <style>
+  .app-root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .app-root > :global(:not(.update-bar)) {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+
+  .app-root.has-update > :global(.home-shell),
+  .app-root.has-update > :global(.thread-view),
+  .app-root.has-update > :global(.diff-view),
+  .app-root.has-update > :global(.pair-shell) {
+    padding-top: 0;
+  }
+
+  .update-bar {
+    position: relative;
+    z-index: 40;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: var(--safe-t) max(12px, var(--safe-r)) 0 max(16px, var(--safe-l));
+    background: var(--raised);
+    border-bottom: 1px solid var(--edge);
+    color: var(--ink-hi);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .update-reload {
+    min-height: 44px;
+    padding: 0 12px;
+    color: var(--ink-hi);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
   .boot-screen {
     display: flex;
     flex-direction: column;
@@ -1702,9 +2008,14 @@
     text-align: left;
   }
 
-  .proj-btn:hover,
   .proj-btn:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .proj-btn:hover {
+      background: var(--hover);
+    }
   }
 
   .proj-btn i {
@@ -1832,6 +2143,7 @@
   .thread-list-wrap {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -1889,9 +2201,14 @@
     text-align: left;
   }
 
-  .thread-row:hover,
   .thread-row:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .thread-row:hover {
+      background: var(--hover);
+    }
   }
 
   .row-main {
@@ -2044,9 +2361,14 @@
     text-align: left;
   }
 
-  .proj-row:hover:enabled,
   .proj-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .proj-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .proj-row.current {
@@ -2129,9 +2451,14 @@
     border-bottom: 0;
   }
 
-  .new-agent-row:hover:enabled,
   .new-agent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .new-agent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .new-agent-row.selected {
@@ -2182,7 +2509,7 @@
     min-height: 104px;
     padding: 10px 12px;
     line-height: 22px;
-    resize: vertical;
+    resize: none;
   }
 
   .sheet-err {
@@ -2323,9 +2650,14 @@
     font-size: 14px;
   }
 
-  .drawer-item:hover:enabled,
   .drawer-item:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .drawer-item:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .drawer-item.current {

@@ -1,13 +1,13 @@
 {
+  "id": "/",
   "name": "weft remote",
   "short_name": "weft",
   "description": "Remote control and approvals for your weft desktop session.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
   "theme_color": "#131313",
-  "background_color": "#191919",
+  "background_color": "#131313",
   "icons": [
     {
       "src": "./icon-192.png",

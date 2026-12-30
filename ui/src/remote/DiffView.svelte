@@ -16,6 +16,7 @@
     allowScreenshots,
     conn = "live",
     onback,
+    onrefresh,
     onlocked,
     onunauthorized,
     onreconnect,
@@ -26,6 +27,7 @@
     allowScreenshots: boolean;
     conn?: ConnState;
     onback: () => void;
+    onrefresh?: () => void;
     onlocked?: () => void;
     onunauthorized?: () => void;
     onreconnect?: () => void;
@@ -96,10 +98,15 @@
         onunauthorized?.();
         return;
       }
+      if (err instanceof ApiError && err.status === 409) {
+        onrefresh?.();
+      }
       diffError = err instanceof Error ? err.message : "Could not load diffs.";
     } finally {
-      if (diffsAbort === ctrl) diffsAbort = null;
-      if (!disposed) loadingDiffs = false;
+      if (diffsAbort === ctrl) {
+        diffsAbort = null;
+        if (!disposed) loadingDiffs = false;
+      }
     }
   }
 
@@ -156,8 +163,10 @@
         shotError = err instanceof Error ? err.message : "Could not capture screenshot.";
       }
     } finally {
-      if (shotAbort === ctrl) shotAbort = null;
-      if (!disposed) shotLoading = false;
+      if (shotAbort === ctrl) {
+        shotAbort = null;
+        if (!disposed) shotLoading = false;
+      }
     }
   }
 
@@ -168,7 +177,9 @@
   }
 
   function parsePatchLines(patch: string): ParsedLine[] {
-    return patch.split("\n").map((line) => {
+    const trimmed = patch.endsWith("\n") ? patch.slice(0, -1) : patch;
+    if (!trimmed) return [];
+    return trimmed.split("\n").map((line) => {
       if (line.startsWith("+++") || line.startsWith("---")) {
         return { kind: "meta", op: " ", text: line };
       }
@@ -506,6 +517,7 @@
   .content {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -588,9 +600,14 @@
     text-align: left;
   }
 
-  .file-head:hover,
   .file-head:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .file-head:hover {
+      background: var(--hover);
+    }
   }
 
   .file-head i {

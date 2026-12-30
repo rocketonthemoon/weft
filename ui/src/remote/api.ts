@@ -500,7 +500,7 @@ export const setThreadAccess = (id: string, access: "ask" | "risky") =>
   });
 
 export const createThread = (
-  payload: { agentId?: string; text: string; images?: RemoteImageInput[]; files?: string[] },
+  payload: { agentId?: string; text?: string; images?: RemoteImageInput[]; files?: string[] },
   idempotencyKey?: string,
 ) =>
   request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", {
@@ -696,6 +696,7 @@ export function connectRemoteSocket(handlers: {
   onState: (state: ConnState) => void;
   onOpen?: () => void;
   onNeedAuthProbe?: () => void;
+  manageVisibility?: boolean;
 }): RemoteSocketHandle {
   let ws: WebSocket | null = null;
   let stopped = false;
@@ -705,6 +706,7 @@ export function connectRemoteSocket(handlers: {
   let connectTimer: number | null = null;
   let onlineTimer: number | null = null;
   let hiddenAt = 0;
+  const manageVisibility = handlers.manageVisibility !== false;
 
   const clearTimers = () => {
     if (timer !== null) {
@@ -751,6 +753,7 @@ export function connectRemoteSocket(handlers: {
     if (stopped) return;
     clearTimers();
     teardownSocket();
+    handlers.onState(navigator.onLine ? "reconnecting" : "offline");
 
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/remote/ws`;
@@ -843,9 +846,8 @@ export function connectRemoteSocket(handlers: {
 
   window.addEventListener("online", onOnline);
   window.addEventListener("offline", onOffline);
-  document.addEventListener("visibilitychange", onVisible);
+  if (manageVisibility) document.addEventListener("visibilitychange", onVisible);
 
-  handlers.onState(navigator.onLine ? "reconnecting" : "offline");
   open();
 
   return {
@@ -863,7 +865,7 @@ export function connectRemoteSocket(handlers: {
       }
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      document.removeEventListener("visibilitychange", onVisible);
+      if (manageVisibility) document.removeEventListener("visibilitychange", onVisible);
       teardownSocket();
     },
   };

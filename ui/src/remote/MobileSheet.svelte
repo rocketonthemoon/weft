@@ -100,7 +100,9 @@
     display: flex;
     flex-direction: column;
     max-height: 88dvh;
+    padding-right: var(--safe-r);
     padding-bottom: max(16px, var(--safe-b));
+    padding-left: var(--safe-l);
   }
 
   .sheet-head {
@@ -141,6 +143,7 @@
   .sheet-content {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px 16px 4px;
     -webkit-overflow-scrolling: touch;
   }

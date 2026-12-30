@@ -331,6 +331,8 @@
     since = null;
     again = null;
     line = false;
+    busyQueue = {};
+    busyQueueAll = false;
   });
   $effect(() => {
     if ((t?.queue?.length ?? 0) <= 1) line = false;
@@ -425,12 +427,19 @@
   /** A message that waits goes back into the message box. The others go on waiting. */
   async function take(id: number) {
     if (busyQueue[id] || busyQueueAll) return;
+    const from = agents.open;
     busyQueue = { ...busyQueue, [id]: true };
     try { await agents.edit(id); } catch (e) { onerror(e); }
-    finally { const { [id]: _, ...rest } = busyQueue; busyQueue = rest; }
-    focus();
+    finally {
+      if (agents.open === from) {
+        const { [id]: _, ...rest } = busyQueue;
+        busyQueue = rest;
+      }
+    }
+    if (agents.open === from) focus();
   }
   async function queueAct(body: { waiting?: number; send?: boolean }) {
+    const from = agents.open;
     const id = body.waiting;
     if (id !== undefined) {
       if (busyQueue[id] || busyQueueAll) return;
@@ -441,8 +450,10 @@
     }
     try { await act("queue", body); }
     finally {
-      if (id !== undefined) { const { [id]: _, ...rest } = busyQueue; busyQueue = rest; }
-      else busyQueueAll = false;
+      if (agents.open === from) {
+        if (id !== undefined) { const { [id]: _, ...rest } = busyQueue; busyQueue = rest; }
+        else busyQueueAll = false;
+      }
     }
   }
 
