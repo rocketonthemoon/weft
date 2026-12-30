@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log"
 	"path"
 	"path/filepath"
 	"slices"
@@ -84,13 +85,17 @@ func cleanScope(list []string) ([]string, error) {
 	var out []string
 	for _, s := range list {
 		s = strings.TrimSpace(filepath.ToSlash(s))
-		for strings.HasPrefix(s, "./") {
-			s = s[2:]
-		}
-		if s = strings.TrimRight(s, "/"); s == "" || s == "." {
+		if s == "" {
 			continue
 		}
 		if len(s) > 200 || strings.ContainsRune(s, 0) || strings.HasPrefix(s, "/") || filepath.VolumeName(s) != "" || slices.Contains(strings.Split(s, "/"), "..") {
+			return nil, Refused("A scope names files inside the project, such as src/api or web/*.css.")
+		}
+		s = path.Clean(s)
+		if s == "" || s == "." {
+			continue
+		}
+		if strings.HasPrefix(s, "/") || s == ".." || strings.HasPrefix(s, "../") {
 			return nil, Refused("A scope names files inside the project, such as src/api or web/*.css.")
 		}
 		if !slices.Contains(out, s) {
@@ -312,8 +317,8 @@ func (h *Hand) BeginPlan(agent, title, text string, p Plan) (string, []string, e
 	m.headChanged(t)
 	m.save(t)
 	m.turns.Go(func() {
-		if len(deps) > 0 {
-			m.waitDeps(t, 0)
+		if len(deps) > 0 && !m.waitDeps(t, 0) {
+			return
 		}
 		m.start(t)
 	})
@@ -328,7 +333,9 @@ func (m *Manager) drop(tree *Tree, keep bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_ = m.Worktrees.Remove(ctx, *tree, keep)
+	if err := m.Worktrees.Remove(ctx, *tree, keep); err != nil {
+		log.Printf("[weft] worktree remove %s (%s): %v", tree.Dir, tree.Branch, err)
+	}
 }
 
 // SayPlan is like Say, with a plan: a scope for the thread from now on, and what the message waits for. Warnings do not
@@ -434,23 +441,23 @@ type Note struct {
 
 // Post leaves a note on the board of this project, which every agent of it can read.
 func (h *Hand) Post(text string) error {
-	text = strings.TrimSpace(text)
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "\uFFFD")
+	}
+	text = strings.TrimSpace(Clean(text))
 	if text == "" {
 		return Refused("Say what to leave on the board.")
 	}
 	if r := []rune(text); len(r) > mostNote {
 		text = string(r[:mostNote-1]) + "…"
 	}
-	if !utf8.ValidString(text) {
-		text = strings.ToValidUTF8(text, "�")
-	}
 	_, name := h.Thread()
 	m := h.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.noteSeq++
-	from := name
-	if t := short(h.t.head.Title); t != "" {
+	from := Clean(name)
+	if t := short(Clean(h.t.head.Title)); t != "" {
 		from += " “" + t + "”"
 	}
 	m.board = append(m.board, Note{Seq: m.noteSeq, Thread: h.t.head.ID, From: from, Text: text, At: time.Now().UnixMilli()})

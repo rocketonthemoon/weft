@@ -91,4 +91,24 @@ func TestWorktreesServerIntegration(t *testing.T) {
 	if _, err := os.Stat(tr.Dir); !os.IsNotExist(err) {
 		t.Fatalf("expected worktree dir removed")
 	}
+
+	// Stale orphaned worktree left on disk is swept while preserving its branch.
+	stale, err := wt.Add(ctx, "STALE1", false)
+	if err != nil {
+		t.Fatalf("wt.Add stale: %v", err)
+	}
+	d.s.sweepWorktrees(ctx, ss)
+	if _, err := os.Stat(stale.Dir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale worktree dir swept, err=%v", err)
+	}
+	if _, err := r.Branches(ctx); err != nil {
+		t.Fatalf("r.Branches: %v", err)
+	}
+
+	// Peer board display strips ANSI escapes, control chars, and bidi overrides.
+	d.access(agent.Full)
+	out := d.ask("tool thread_read " + `{"post":"\u001b[31mhello\u001b[0m\u202e\u0007world","board":true}`)
+	if strings.ContainsAny(out, "\x1b\x07\u202e") || !strings.Contains(out, "helloworld") {
+		t.Fatalf("expected ANSI/bidi stripped from board display, got %q", out)
+	}
 }

@@ -576,4 +576,101 @@ func TestChecksRunBaselineAndGreenSkip(t *testing.T) {
 			t.Errorf("CheckBefore must not set greenTree, got %q", green)
 		}
 	})
+
+	t.Run("named all checks does not set greenTree", func(t *testing.T) {
+		p := newProof(t, "ok", "")
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), []string{"Types"}, true)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckPassed {
+			t.Fatalf("unexpected results: %+v", res)
+		}
+		p.m.mu.Lock()
+		green := th.greenTree
+		p.m.mu.Unlock()
+		if green != "" {
+			t.Errorf("naming checks explicitly must not set greenTree (preserves checkPages), got %q", green)
+		}
+	})
+
+	t.Run("changed check signature invalidates greenTree", func(t *testing.T) {
+		p := newProof(t, "ok", "")
+		sig := "sig-v1"
+		p.m.Checks.Signature = func() string { return sig }
+		p.m.mu.Lock()
+		th, err := p.m.find(p.thread)
+		p.m.mu.Unlock()
+		p.must(err)
+		before := p.m.treeNow(t.Context())
+		p.m.mu.Lock()
+		th.inTurn = true
+		th.turn = 1
+		th.before = before
+		p.m.mu.Unlock()
+		t.Cleanup(func() { p.m.mu.Lock(); th.inTurn = false; p.m.mu.Unlock() })
+
+		h := &Hand{m: p.m, t: th}
+		res, err := h.RunChecks(t.Context(), nil, true)
+		p.must(err)
+		if len(res) != 1 || res[0].Status != CheckPassed {
+			t.Fatalf("unexpected results: %+v", res)
+		}
+		// New check added mid-turn changes signature without touching workspace files.
+		sig = "sig-v2"
+		p.must(p.m.look(th))
+		p.m.mu.Lock()
+		th.unchecked = true
+		ran := p.m.checkAfter(th)
+		p.m.mu.Unlock()
+		if !ran {
+			t.Error("expected post-turn check to re-run when check signature changed")
+		}
+		p.until(Idle)
+	})
+}
+
+func TestCompactFailureBenignLinesAndFrames(t *testing.T) {
+	// Benign host:port / URL / step lines must NOT be hoisted as the first error line.
+	for _, benign := range []string{
+		"localhost:8080: ready",
+		"127.0.0.1:8080: listening",
+		"http://localhost:8080: ready",
+		"step 1:2: ok",
+		"step1:2: ok",
+	} {
+		raw := "important earlier line\n" + benign + "\nstill running"
+		got := compactFailure(raw, 4000)
+		if strings.Contains(got, "earlier line omitted") || strings.Contains(got, "earlier lines omitted") {
+			t.Errorf("benign line %q was hoisted as an error:\n%s", benign, got)
+		}
+	}
+
+	// Real file:line diagnostic IS hoisted.
+	diag := "noise line\nsrc/app.go:42: undefined: missingFn\nmore"
+	got := compactFailure(diag, 4000)
+	if !strings.HasPrefix(got, "src/app.go:42:") {
+		t.Errorf("expected real file:line diagnostic hoisted, got:\n%s", got)
+	}
+
+	// Standalone repeated foo(bar) output lines are NOT collapsed as stack frames.
+	out := "foo(bar)\nfoo(bar)\nfoo(bar)"
+	if collapsed := strings.Join(dedupStackFrames(strings.Split(out, "\n")), "\n"); strings.Contains(collapsed, "repeated") {
+		t.Errorf("ordinary foo(bar) lines must not be treated as stack frames:\n%s", collapsed)
+	}
+
+	// Go call-site immediately above a file:line frame IS collapsed.
+	trace := "pkg.foo(0x1)\n\t/tmp/app.go:12 +0x20\npkg.foo(0x1)\n\t/tmp/app.go:12 +0x20"
+	if collapsed := strings.Join(dedupStackFrames(strings.Split(trace, "\n")), "\n"); !strings.Contains(collapsed, "repeated 1 more time") {
+		t.Errorf("expected Go frame pair to collapse, got:\n%s", collapsed)
+	}
 }

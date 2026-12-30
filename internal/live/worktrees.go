@@ -2,10 +2,12 @@ package live
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/gitcli"
@@ -83,5 +85,37 @@ func (s *Server) worktrees(ss *session) *agent.Worktrees {
 			defer done()
 			return r.ApplyPatch(ctx, patch, check)
 		},
+	}
+}
+
+// sweepWorktrees removes orphaned helper worktree directories left behind by a crash or SIGKILL.
+// Branches are kept so no unmerged commits are lost.
+func (s *Server) sweepWorktrees(ctx context.Context, ss *session) {
+	if !ss.trusted {
+		return
+	}
+	base := filepath.Join(s.cfg.State, "worktrees", strconv.FormatInt(ss.project.ID, 10))
+	entries, err := os.ReadDir(base)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	r, done, err := s.openGit(sctx, ss, true)
+	if err != nil {
+		log.Printf("[weft] sweep worktrees for project %d: %v", ss.project.ID, err)
+		return
+	}
+	defer done()
+	for _, e := range entries {
+		id := e.Name()
+		if !e.IsDir() || id == "" || filepath.Base(id) != id || strings.Contains(id, "..") || strings.ContainsAny(id, `/\`) {
+			continue
+		}
+		dir := filepath.Join(base, id)
+		branch := "weft/helper-" + strings.ToLower(id)
+		if err := r.WorktreeRemove(sctx, dir, branch, true); err != nil {
+			log.Printf("[weft] sweep stale worktree %s (%s): %v", dir, branch, err)
+		}
 	}
 }

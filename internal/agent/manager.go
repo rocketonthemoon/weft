@@ -147,6 +147,7 @@ type thread struct {
 	passed      bool              // at least one did
 	lastChecks  []Check           // latest check results for thread_read summary
 	greenTree   string            // snapshot where check_run ran all approved checks green
+	greenSig    string            // enabled-checks signature when greenTree was recorded
 	lastTree    string            // snapshot taken at the end of the turn
 	forGoal     bool              // it is work on the goal
 	auto        bool              // weft began it by itself
@@ -1172,7 +1173,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		}
 	}
 	t.failed, t.old, t.halted, t.passed, t.repairing = nil, nil, nil, false, nil
-	t.greenTree, t.lastTree = "", ""
+	t.greenTree, t.greenSig, t.lastTree = "", "", ""
 	t.forGoal = t.aims()
 	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""

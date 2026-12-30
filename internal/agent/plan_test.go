@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 )
 
 func TestWakeupLowLatency(t *testing.T) {
@@ -355,6 +357,170 @@ func TestWorktreeCheckGatedMerge(t *testing.T) {
 
 	if len(removed) != 3 {
 		t.Fatalf("expected 3 worktrees cleaned up, got %d", len(removed))
+	}
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}
+
+func TestBeginPlanCanceledWaitDepsDoesNotStart(t *testing.T) {
+	b := newBench(t, nil)
+	wtDir := t.TempDir()
+	b.opts.Worktrees = &Worktrees{
+		Add: func(ctx context.Context, id string, keep bool) (Tree, error) {
+			d := filepath.Join(wtDir, id)
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				return Tree{}, err
+			}
+			return Tree{Work: d, Dir: d, Branch: "weft/helper-" + strings.ToLower(id), Base: "abc", Keep: keep}, nil
+		},
+		Remove: func(ctx context.Context, tree Tree, keep bool) error {
+			return os.RemoveAll(tree.Dir)
+		},
+	}
+	b.open()
+	b.start()
+	h := b.hand()
+
+	slowID, _, err := h.BeginPlan(b.agent, "Slow", "wait", Plan{})
+	b.must(err)
+
+	childID, _, err := h.BeginPlan(b.agent, "Dependent", "tell", Plan{
+		WaitsOn:   []string{slowID},
+		Workspace: "share",
+	})
+	b.must(err)
+
+	// Stop the dependent helper while slowID is still working: waitDeps returns false,
+	// its worktree is removed, and it must NEVER start in the parent project.
+	b.must(b.m.Stop(childID))
+	time.Sleep(100 * time.Millisecond)
+
+	b.m.mu.Lock()
+	child, err := b.m.find(childID)
+	b.must(err)
+	inTurn := child.inTurn
+	status := child.head.Status
+	proc := child.proc
+	turns := child.head.Turns
+	b.m.mu.Unlock()
+	if inTurn || proc != nil || turns != 0 || status == Working {
+		t.Fatalf("stopped dependent helper must not start in parent repo (inTurn=%v proc=%v turns=%d status=%s)", inTurn, proc != nil, turns, status)
+	}
+
+	_ = h.End(slowID)
+	_ = h.End(childID)
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}
+
+func TestCleanScopeNormalization(t *testing.T) {
+	cleaned, err := cleanScope([]string{"src/./api", "src//api/", "./src/api"})
+	if err != nil {
+		t.Fatalf("cleanScope: %v", err)
+	}
+	if len(cleaned) != 1 || cleaned[0] != "src/api" {
+		t.Fatalf("expected deduplicated [src/api], got %v", cleaned)
+	}
+	for _, bad := range []string{"../outside", "src/../api", "/abs/path"} {
+		if _, err := cleanScope([]string{bad}); err == nil {
+			t.Errorf("expected %q to be refused", bad)
+		}
+	}
+	if !scopesOverlap("src/api", cleaned[0]) {
+		t.Fatalf("expected normalized scope %q to overlap src/api", cleaned[0])
+	}
+}
+
+func TestWorktreeWriteTextFilePreservesExecMode(t *testing.T) {
+	b := newBench(t, nil)
+	b.open()
+	wtDir := t.TempDir()
+	script := filepath.Join(wtDir, "run.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.m.mu.Lock()
+	th := newThread("wt-mode", b.agent)
+	th.loaded = true
+	th.inTurn = true
+	th.head.Access = Full
+	th.h = &helpState{
+		tree:  &Tree{Work: wtDir, Dir: wtDir, Branch: "weft/helper-mode"},
+		roots: []string{filepath.Clean(wtDir)},
+	}
+	b.m.threads = append(b.m.threads, th)
+	b.m.mu.Unlock()
+	t.Cleanup(func() {
+		b.m.mu.Lock()
+		th.inTurn = false
+		b.m.mu.Unlock()
+	})
+
+	c := &client{m: b.m, t: th}
+	if _, err := c.WriteTextFile(t.Context(), acp.WriteTextFileRequest{Path: script, Content: "#!/bin/sh\necho new\n"}); err != nil {
+		t.Fatalf("WriteTextFile: %v", err)
+	}
+	info, err := os.Stat(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("expected executable mode preserved, got %#o", info.Mode().Perm())
+	}
+	got, _ := os.ReadFile(script)
+	if string(got) != "#!/bin/sh\necho new\n" {
+		t.Fatalf("unexpected content: %q", got)
+	}
+}
+
+func TestWorktreeRiskyPathsAndFailMergeKeepsBranch(t *testing.T) {
+	risky := riskyWorktreePaths([]string{"src/main.go", ".env", ".env.example", "certs/server.key", "node_modules/a/index.js", "dist/app.js"})
+	want := []string{".env", "certs/server.key", "node_modules/a/index.js", "dist/app.js"}
+	if strings.Join(risky, ",") != strings.Join(want, ",") {
+		t.Fatalf("riskyWorktreePaths = %v, want %v", risky, want)
+	}
+	// Spaces in patch paths and subdir prefix stripping.
+	patch := []byte("diff --git a/sub/a b.txt b/sub/a b.txt\n--- a/sub/a b.txt\n+++ b/sub/a b.txt\n")
+	paths := patchPaths(patch, Tree{Dir: "/repo", Work: "/repo/sub"})
+	if len(paths) != 1 || paths[0] != "a b.txt" {
+		t.Fatalf("patchPaths = %v, want [a b.txt]", paths)
+	}
+
+	b := newBench(t, nil)
+	var keptPassed bool
+	b.opts.Worktrees = &Worktrees{
+		Remove: func(ctx context.Context, tree Tree, keep bool) error {
+			keptPassed = keep
+			return nil
+		},
+	}
+	b.open()
+	b.m.mu.Lock()
+	th := newThread("fail-keep", b.agent)
+	th.loaded = true
+	th.h = &helpState{tree: &Tree{Work: "/w", Dir: "/w", Branch: "weft/helper-keep", Keep: false}}
+	b.m.threads = append(b.m.threads, th)
+	b.m.mu.Unlock()
+	b.m.failMerge(th, *th.h.tree, "failed", nil)
+	if !keptPassed {
+		t.Fatal("expected failMerge to preserve branch (keep=true) even for workspace share")
+	}
+}
+
+func TestBoardStripsANSIAndBidi(t *testing.T) {
+	b := newBench(t, nil)
+	b.start()
+	h := b.hand()
+	b.must(h.Post("\x1b[31mhi\x1b[0m\x1b]52;c;evil\x07\u202Espoof\u2066!\x07"))
+	notes, total := h.Board(10)
+	if total != 1 || len(notes) != 1 {
+		t.Fatalf("unexpected board: total=%d len=%d", total, len(notes))
+	}
+	if strings.ContainsAny(notes[0].Text, "\x1b\x07\u202E\u2066") {
+		t.Fatalf("unsafe runes leaked into stored board note: %q", notes[0].Text)
+	}
+	if notes[0].Text != "hispoof!" {
+		t.Fatalf("unexpected cleaned note: %q", notes[0].Text)
 	}
 	b.must(b.m.Stop(b.thread))
 	b.until(Idle)
