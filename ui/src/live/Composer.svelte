@@ -342,9 +342,38 @@
     }
   }
 
+  const WEFT_FILES_MIME = "application/x-weft-files";
+
   function dropFiles(e: DragEvent) {
-    if (!e.dataTransfer?.files?.length) return;
-    const imgs = [...e.dataTransfer.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    if (dt.types.includes(WEFT_FILES_MIME)) {
+      const raw = dt.getData(WEFT_FILES_MIME);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const paths = parsed.filter((x): x is string => typeof x === "string" && x.length > 0);
+            if (paths.length) {
+              e.preventDefault();
+              let added = false;
+              for (const p of paths) {
+                if (!draft.files.includes(p)) {
+                  draft.files.push(p);
+                  added = true;
+                }
+              }
+              if (added) box?.focus();
+              return;
+            }
+          }
+        } catch {
+          // ignore malformed drag payload
+        }
+      }
+    }
+    if (!dt.files?.length) return;
+    const imgs = [...dt.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
     if (!imgs.length) return;
     e.preventDefault();
     add(imgs);
@@ -488,7 +517,7 @@
 
 <div class="composer">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="field" ondragover={(e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); }} ondrop={dropFiles}>
+  <div class="field" ondragover={(e) => { if (e.dataTransfer?.types.includes("Files") || e.dataTransfer?.types.includes(WEFT_FILES_MIME)) { e.preventDefault(); if (e.dataTransfer.types.includes(WEFT_FILES_MIME)) e.dataTransfer.dropEffect = "copy"; } }} ondrop={dropFiles}>
   {#if found.length}
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}

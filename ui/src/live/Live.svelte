@@ -927,6 +927,12 @@
     if (!isDesign(p) || git.kinds.get(p) === "conflict") return void code.open(p, line).then(() => bring("code"), fail);
     openDesign(p).then(() => (line ? code.open(p, line).then(() => bring("code")) : undefined)).catch(fail);
   }
+  const canReveal = $derived(!!(project?.folder && (core.shell as (core.WeftShell & { revealPath?: (root: string, rel: string) => Promise<boolean> }) | undefined)?.revealPath));
+  function revealPath(path: string) {
+    const root = project?.folder;
+    const sh = core.shell as (core.WeftShell & { revealPath?: (root: string, rel: string) => Promise<boolean> }) | undefined;
+    if (root && sh?.revealPath) void sh.revealPath(root, path).catch(fail);
+  }
   function inProject(path: string) {
     const [p, folder] = [path, project?.folder ?? ""].map((x) => x.replaceAll("\\", "/"));
     if (p.startsWith(`${folder}/`)) {
@@ -2712,6 +2718,7 @@
     const k = e.key.toLowerCase();
     if (k === "s") save(e.shiftKey);
     else if (k === "w" && !e.shiftKey) closeFile();
+    else if (k === "t" && e.shiftKey && project && !home) { code.reopenClosed().then((p) => { if (p) bring("code"); }, fail); }
     else if (k === "p" && !e.shiftKey) goTo();
     else if (k === "," && !e.shiftKey) settingsByKeys();
     else if (k === "j" && e.shiftKey) writeToAgent();
@@ -2977,7 +2984,7 @@
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} />{/key}
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.look, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
@@ -3030,7 +3037,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} folder={project?.folder ?? ""} onreveal={canReveal ? revealPath : undefined} onnote={say} onerror={fail} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -3267,7 +3274,7 @@
   <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
-  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p) => { openFile(p); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>

@@ -132,6 +132,7 @@ if (window === window.top) {
       draw: (html, name, scale) => ipcRenderer.invoke("draw", html, name, scale),
       stopExport: () => ipcRenderer.invoke("stop-export"),
       showExport: () => ipcRenderer.invoke("show-export"),
+      revealPath: (root, rel) => ipcRenderer.invoke("reveal-path", root, rel),
       describe: (name, rect) => ipcRenderer.invoke("describe", name, rect),
       ask: (name, what, ...args) => ipcRenderer.invoke("ask-page", name, what, args),
       hands: (what, name, m) => ipcRenderer.invoke("hands", what, name, m),

@@ -11,6 +11,7 @@ import "monaco-editor/features/cursorUndo/register";
 import "monaco-editor/features/dnd/register";
 import "monaco-editor/features/dropOrPasteInto/register";
 import "monaco-editor/features/find/register";
+import "monaco-editor/features/folding/register";
 import "monaco-editor/features/fontZoom/register";
 import "monaco-editor/features/format/register";
 import "monaco-editor/features/gotoLine/register";
@@ -22,9 +23,11 @@ import "monaco-editor/features/links/register";
 import "monaco-editor/features/longLinesHelper/register";
 import "monaco-editor/features/middleScroll/register";
 import "monaco-editor/features/multicursor/register";
+import "monaco-editor/features/quickCommand/register";
 import "monaco-editor/features/readOnlyMessage/register";
 import "monaco-editor/features/smartSelect/register";
 import "monaco-editor/features/snippet/register";
+import "monaco-editor/features/stickyScroll/register";
 import "monaco-editor/features/suggest/register";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";
 import "monaco-editor/features/toggleTabFocusMode/register";
@@ -71,16 +74,88 @@ export const makeModel = (path: string, text: string) => monaco.editor.createMod
 
 /** What the person set for the code. */
 export const looks = (v: Values) => ({
-  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.6), fontLigatures: false, fontFamily: `${fontName(v["editor.fontFamily"])}'JetBrains Mono Variable', Menlo, Monaco, Consolas, 'Courier New', monospace`,
+  fontSize: v["editor.fontSize"], lineHeight: Math.round(v["editor.fontSize"] * 1.6), fontLigatures: v["editor.fontLigatures"], fontFamily: `${fontName(v["editor.fontFamily"])}'JetBrains Mono Variable', Menlo, Monaco, Consolas, 'Courier New', monospace`,
   wordWrap: v["editor.wordWrap"] ? "on" as const : "off" as const, lineNumbers: v["editor.lineNumbers"] ? "on" as const : "off" as const,
   minimap: { enabled: v["editor.minimap"] }, renderWhitespace: v["editor.showSpaces"] ? "all" as const : "selection" as const,
+  stickyScroll: { enabled: v["editor.stickyScroll"] }, folding: v["editor.folding"],
+  ...(v["editor.tabSize"] > 0 ? { detectIndentation: false, tabSize: v["editor.tabSize"] } : {}),
 });
 
-export const makeEditor = (el: HTMLElement, v: Values) => monaco.editor.create(el, {
-  theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
-  ...looks(v), padding: { top: 8 }, glyphMargin: false, lineNumbersMinChars: 5, lineDecorationsWidth: 34, folding: false, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
-  wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
-});
+export interface EditorOptions { onWrapToggle?: (wrapped: boolean) => void }
+
+export const makeEditor = (el: HTMLElement, v: Values, opts?: EditorOptions) => {
+  const e = monaco.editor.create(el, {
+    theme: "weft", model: null, automaticLayout: true, fixedOverflowWidgets: true, scrollBeyondLastLine: false, editContext: false,
+    detectIndentation: v["editor.tabSize"] === 0,
+    ...looks(v), padding: { top: 8 }, glyphMargin: false, lineNumbersMinChars: 5, lineDecorationsWidth: 34, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, renderLineHighlight: "all", smoothScrolling: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    wordBasedSuggestions: "currentDocument", accessibilitySupport: "auto",
+  });
+  e.addAction({
+    id: "weft.toggleWordWrap",
+    label: "Toggle Word Wrap",
+    keybindings: [monaco.KeyMod.Alt | monaco.KeyCode.KeyZ],
+    run(ed) {
+      const next = ed.getOption(monaco.editor.EditorOption.wordWrap) === "off";
+      ed.updateOptions({ wordWrap: next ? "on" : "off" });
+      opts?.onWrapToggle?.(next);
+    },
+  });
+  return e;
+};
+
+export interface CursorInfo { line: number; column: number; selected: number; selections: number }
+
+export function cursorInfo(e: Editor): CursorInfo {
+  const pos = e.getPosition();
+  const model = e.getModel();
+  const sels = e.getSelections() ?? [];
+  let selected = 0;
+  if (model) {
+    for (const s of sels) {
+      if (!s.isEmpty()) selected += model.getValueLengthInRange(s);
+    }
+  }
+  return { line: pos?.lineNumber ?? 1, column: pos?.column ?? 1, selected, selections: sels.length };
+}
+
+const languageNames: Record<string, string> = {
+  plaintext: "Plain Text", javascript: "JavaScript", typescript: "TypeScript", html: "HTML", css: "CSS",
+  scss: "SCSS", less: "LESS", json: "JSON", markdown: "Markdown", xml: "XML", yaml: "YAML", sql: "SQL",
+  shell: "Shell", python: "Python", rust: "Rust", go: "Go", java: "Java", c: "C", cpp: "C++",
+  csharp: "C#", php: "PHP", ruby: "Ruby", swift: "Swift", kotlin: "Kotlin", ini: "INI", dockerfile: "Dockerfile", graphql: "GraphQL",
+};
+
+export function languageLabel(m: Model): string {
+  const id = m.getLanguageId();
+  return languageNames[id] ?? monaco.languages.getLanguages().find((l) => l.id === id)?.aliases?.[0] ?? id;
+}
+
+export const eolLabel = (m: Model): "LF" | "CRLF" => (m.getEOL() === "\r\n" ? "CRLF" : "LF");
+
+export function toggleEol(m: Model): "LF" | "CRLF" {
+  const next = m.getEOL() === "\r\n" ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF;
+  m.pushEOL(next);
+  return eolLabel(m);
+}
+
+export function indentLabel(m: Model): string {
+  const opts = m.getOptions();
+  return opts.insertSpaces ? `Spaces: ${opts.tabSize}` : `Tab Size: ${opts.tabSize}`;
+}
+
+export function applyTabSize(m: Model, tabSize: number) {
+  if (tabSize > 0) m.updateOptions({ tabSize });
+  else m.detectIndentation(true, 4);
+}
+
+export function gotoLine(e: Editor) {
+  e.focus();
+  e.trigger("weft", "editor.action.gotoLine", null);
+}
+
+export function toggleWordWrap(e: Editor) {
+  e.trigger("weft", "weft.toggleWordWrap", null);
+}
 
 /** Puts other lines in the place of some, as one step that can be undone. */
 export function replaceLines(m: Model, from: number, to: number, lines: string[]) {
