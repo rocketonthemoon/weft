@@ -47,6 +47,8 @@
   import { begun as newSchedule, moment } from "./schedule.ts";
   import type { Mark, Schedule, Spot } from "./agentTypes.ts";
   import ThreadText from "./ThreadText.svelte";
+  import ArtifactView from "./ArtifactView.svelte";
+  import { extractArtifacts, type Artifact } from "./artifacts.ts";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
   import { twoKeys } from "./shortcuts.ts";
@@ -325,6 +327,45 @@
   // And the thread as Markdown.
   let reading = $state(false);
   let readingTab = $state(false);
+  // And the persistent Artifact tab.
+  let artifactOpen = $state(false);
+  let artifactDecisions = $state<Record<string, "proceed" | "revise">>({});
+  const artifacts = $derived(extractArtifacts(agents.entries));
+  const activeArtifactDecisions = $derived(
+    Object.fromEntries(
+      Object.entries(artifactDecisions)
+        .filter(([k]) => k.startsWith(`${agents.open}:`))
+        .map(([k, v]) => [k.slice(agents.open.length + 1), v]),
+    ) as Record<string, "proceed" | "revise">,
+  );
+  const artifactNeedsFeedback = $derived(artifacts.some((a) => a.requestFeedback && !a.superseded && !activeArtifactDecisions[a.id]));
+  async function proceedArtifact(a: Artifact) {
+    if (!agents.agent) { openSettings("agents"); return; }
+    try {
+      await agents.send({ text: `Proceed with "${a.title}".`, images: [], about: null, marks: [], files: [] });
+      artifactDecisions = { ...artifactDecisions, [`${agents.open}:${a.id}`]: "proceed" };
+      say("Sent Proceed to the thread.", true);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function reviseArtifact(a: Artifact, feedback: string, sendNow: boolean) {
+    const prompt = feedback ? `Revise "${a.title}":\n${feedback}` : `Revise "${a.title}": `;
+    if (!sendNow) {
+      draft = { ...draft, text: prompt };
+      openSide("agent");
+      tick().then(() => agentPanel?.focus());
+      return;
+    }
+    if (!agents.agent) { openSettings("agents"); return; }
+    try {
+      await agents.send({ text: prompt, images: [], about: null, marks: [], files: [] });
+      artifactDecisions = { ...artifactDecisions, [`${agents.open}:${a.id}`]: "revise" };
+      say("Sent revision notes to the thread.", true);
+    } catch (e) {
+      fail(e);
+    }
+  }
   // And what agents do at set times.
   let schedules = $state.raw<Schedule[]>([]);
   let scheduling = $state(false);
@@ -602,8 +643,8 @@
   const webTab = $derived(webs.of(webShown));
   const inWeb = $derived(!!webTab && !settings); // the page lies over a toast, so its bottom line says it
   $effect(() => { if (inWeb && toast.text) { const t = setTimeout(() => (toast = { text: "" }), 6000); return () => clearTimeout(t); } });
-  $effect(() => { if (shownDiff || reviewing || reading || scheduling || code.shown) webShown = ""; });
-  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
+  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) webShown = ""; });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
@@ -614,6 +655,8 @@
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
+    artifactOpen = to === "artifact";
+    if (artifactOpen) return void (reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     reviewing = to === "review";
     if (reviewing) return void (reviewTab = true, reading = scheduling = false);
     reading = to === "thread";
@@ -626,6 +669,7 @@
   const toCanvas = () => bring("canvas");
   function shut(what: Front) {
     if (what === "settings") shutSettings();
+    else if (what === "artifact") artifactOpen = false;
     else if (what === "review") reviewing = reviewTab = false;
     else if (what === "thread") reading = readingTab = false;
     else if (what === "schedules") scheduling = scheduleTab = false;
@@ -1284,6 +1328,8 @@
       shut("changes");
       shut("thread");
       shut("schedules");
+      shut("artifact");
+      artifactDecisions = {};
       scheduleDraft = null;
       exporting = null;
       choosing = moving = commenting = collecting = false;
@@ -2793,7 +2839,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -2973,8 +3019,9 @@
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if facing === "code" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
+        {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} busy={agents.busy} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />

@@ -3,14 +3,38 @@ export type Inline =
   | { kind: "text" | "code" | "italic" | "strike"; text: string }
   | { kind: "bold"; text: string; parts: Inline[] }
   | { kind: "link"; text: string; to: string };
+export type AlertKind = "note" | "tip" | "important" | "warning" | "caution";
 export type Block =
   | { kind: "text"; parts: Inline[] }
   | { kind: "heading"; level?: number; parts: Inline[] }
   | { kind: "quote"; parts: Inline[] }
+  | { kind: "alert"; alert: AlertKind; parts: Inline[] }
+  | { kind: "carousel"; slides: Block[][] }
   | { kind: "hr" }
   | { kind: "list"; ordered: boolean; items: { depth: number; mark: string; parts: Inline[] }[] }
   | { kind: "code"; lang: string; text: string }
   | { kind: "table"; rows: Inline[][][] };
+
+export type MermaidNodeShape = "rect" | "round" | "circle" | "diamond";
+export interface MermaidNode { id: string; label: string; shape: MermaidNodeShape; x: number; y: number; w: number; h: number }
+export interface MermaidEdge { from: string; to: string; label: string; style: "solid" | "dashed" | "thick" }
+export interface MermaidFlow {
+  kind: "flowchart";
+  direction: "TD" | "LR" | "RL" | "BT";
+  nodes: MermaidNode[];
+  edges: MermaidEdge[];
+  width: number;
+  height: number;
+}
+export interface MermaidSeqMsg { from: string; to: string; label: string; dashed: boolean; y: number }
+export interface MermaidSequence {
+  kind: "sequence";
+  participants: { id: string; label: string; x: number }[];
+  messages: MermaidSeqMsg[];
+  width: number;
+  height: number;
+}
+export type MermaidDiagram = MermaidFlow | MermaidSequence;
 
 export interface CodeToken {
   kind: "plain" | "kw" | "str" | "num" | "com" | "type";
@@ -126,6 +150,243 @@ export function growing() {
   };
 }
 
+/** Splits a carousel block into safe parsed Markdown slide arrays, ignoring slide markers inside inner code fences. */
+export function parseCarousel(text: string): Block[][] {
+  const slides: string[] = [];
+  let cur: string[] = [];
+  let inner = "";
+  for (const line of text.split("\n")) {
+    const f = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+    if (inner) {
+      if (line.trimStart().startsWith(inner)) inner = "";
+      cur.push(line);
+    } else if (f) {
+      inner = f;
+      cur.push(line);
+    } else if (/^\s*<!--\s*slide\s*-->\s*$/i.test(line)) {
+      slides.push(cur.join("\n").trim());
+      cur = [];
+    } else {
+      cur.push(line);
+    }
+  }
+  slides.push(cur.join("\n").trim());
+  return slides.filter((s) => s.length > 0).map((s) => markdown(s));
+}
+
+function unquoteNodeLabel(raw: string): string {
+  const s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+  return s;
+}
+
+function parseNodeToken(tok: string): { id: string; label: string; shape: MermaidNodeShape } | null {
+  const t = tok.trim();
+  if (!t) return null;
+  if (t === "[*]") return { id: "__start_end__", label: "●", shape: "circle" };
+  let m = t.match(/^([A-Za-z0-9_.-]+)\s*\(\(([\s\S]+?)\)\)$/);
+  if (m) return { id: m[1], label: unquoteNodeLabel(m[2]), shape: "circle" };
+  m = t.match(/^([A-Za-z0-9_.-]+)\s*\(\[([\s\S]+?)\]\)$/);
+  if (m) return { id: m[1], label: unquoteNodeLabel(m[2]), shape: "round" };
+  m = t.match(/^([A-Za-z0-9_.-]+)\s*\[([\s\S]+?)\]$/);
+  if (m) return { id: m[1], label: unquoteNodeLabel(m[2]), shape: "rect" };
+  m = t.match(/^([A-Za-z0-9_.-]+)\s*\(([\s\S]+?)\)$/);
+  if (m) return { id: m[1], label: unquoteNodeLabel(m[2]), shape: "round" };
+  m = t.match(/^([A-Za-z0-9_.-]+)\s*\{([\s\S]+?)\}$/);
+  if (m) return { id: m[1], label: unquoteNodeLabel(m[2]), shape: "diamond" };
+  m = t.match(/^([A-Za-z0-9_.-]+)$/);
+  if (m) return { id: m[1], label: m[1], shape: "rect" };
+  return null;
+}
+
+function measureLabel(label: string, shape: MermaidNodeShape): { w: number; h: number } {
+  const len = Math.min(34, Math.max(4, label.length));
+  if (shape === "circle") {
+    const d = Math.max(36, Math.min(92, Math.round(len * 6.5 + 18)));
+    return { w: d, h: d };
+  }
+  if (shape === "diamond") {
+    return { w: Math.max(76, Math.min(180, Math.round(len * 7.2 + 34))), h: 48 };
+  }
+  return { w: Math.max(68, Math.min(200, Math.round(len * 6.8 + 24))), h: 36 };
+}
+
+/** Pure, zero-dependency parser for safe inline SVG rendering of common Mermaid diagrams. Never returns HTML. */
+export function parseMermaid(source: string): MermaidDiagram | null {
+  const lines = source.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("%%"));
+  if (!lines.length) return null;
+  const head = lines[0];
+
+  if (/^sequenceDiagram\b/i.test(head)) {
+    const pMap = new Map<string, string>();
+    const rawMsgs: { from: string; to: string; label: string; dashed: boolean }[] = [];
+    const ensureP = (id: string, label?: string) => {
+      if (!pMap.has(id)) pMap.set(id, label?.trim() || id);
+      else if (label?.trim()) pMap.set(id, label.trim());
+    };
+    for (const line of lines.slice(1)) {
+      const pm = line.match(/^(?:participant|actor)\s+([A-Za-z0-9_.-]+)(?:\s+as\s+(.+))?$/i);
+      if (pm) { ensureP(pm[1], pm[2]); continue; }
+      const mm = line.match(/^([A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)*)\s*(-->>|->>|-->|->|--\)|-\))\s*([A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)*)\s*:\s*(.*)$/);
+      if (mm) {
+        ensureP(mm[1]);
+        ensureP(mm[3]);
+        rawMsgs.push({ from: mm[1], to: mm[3], label: mm[4].trim(), dashed: mm[2].startsWith("--") });
+      }
+    }
+    if (!pMap.size) return null;
+    const colW = 148;
+    const padX = 24;
+    const participants = [...pMap.entries()].map(([id, label], idx) => ({ id, label: label.slice(0, 28), x: padX + 56 + idx * colW }));
+    const msgGap = 40;
+    const topY = 58;
+    const messages = rawMsgs.map((m, idx) => ({ ...m, label: m.label.slice(0, 48), y: topY + 26 + idx * msgGap }));
+    const width = Math.max(240, padX * 2 + Math.max(1, participants.length) * colW);
+    const height = Math.max(120, topY + 34 + messages.length * msgGap);
+    return { kind: "sequence", participants, messages, width, height };
+  }
+
+  let dir: "TD" | "LR" | "RL" | "BT" | null = null;
+  const fm = head.match(/^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)\b/i);
+  if (fm) {
+    const raw = fm[1].toUpperCase();
+    dir = raw === "TB" ? "TD" : (raw as "TD" | "LR" | "RL" | "BT");
+  } else if (/^stateDiagram(?:-v2)?\b/i.test(head)) {
+    dir = "TD";
+  }
+  if (!dir) return null;
+
+  const nodeMap = new Map<string, { id: string; label: string; shape: MermaidNodeShape }>();
+  const edges: MermaidEdge[] = [];
+  const edgeRe = /\s*(-->|-\.->|==>|---)\s*(?:\|([^|]*)\|\s*)?/;
+  const upsert = (n: { id: string; label: string; shape: MermaidNodeShape }) => {
+    const prev = nodeMap.get(n.id);
+    if (!prev) nodeMap.set(n.id, n);
+    else if (prev.label === prev.id && n.label !== n.id) nodeMap.set(n.id, n);
+    else if (prev.shape === "rect" && n.shape !== "rect") nodeMap.set(n.id, { ...prev, shape: n.shape });
+  };
+
+  let stateStarCount = 0;
+  for (const line of lines.slice(1)) {
+    if (/^(?:subgraph|end|style|classDef|class|linkStyle|click|direction)\b/i.test(line)) continue;
+    // Handle state label syntax: A --> B : reason
+    const colonSplit = line.match(/^(.+?)\s*:\s*([^:]+)$/);
+    const hasArrow = /-->|-\.->|==>|---/.test(line);
+    if (hasArrow) {
+      let body = line;
+      let trailingLabel = "";
+      if (colonSplit && !/\[[^\]]*:[^\]]*\]/.test(line) && !/\|[^|]*\|/.test(line)) {
+        body = colonSplit[1];
+        trailingLabel = colonSplit[2].trim();
+      }
+      const segments: { raw: string; op?: string; label?: string }[] = [];
+      let rest = body;
+      for (;;) {
+        const m = rest.match(edgeRe);
+        if (!m || m.index === undefined) { segments.push({ raw: rest }); break; }
+        segments.push({ raw: rest.slice(0, m.index), op: m[1], label: (m[2] ?? "").trim() });
+        rest = rest.slice(m.index + m[0].length);
+      }
+      const parsed: { id: string; label: string; shape: MermaidNodeShape }[] = [];
+      for (let idx = 0; idx < segments.length; idx++) {
+        let p = parseNodeToken(segments[idx].raw);
+        if (!p) { parsed.push({ id: "", label: "", shape: "rect" }); continue; }
+        if (p.id === "__start_end__") p = { ...p, id: idx === 0 ? "__start__" : `__end_${stateStarCount++}__`, label: "" };
+        upsert(p);
+        parsed.push(p);
+      }
+      for (let idx = 0; idx < segments.length - 1; idx++) {
+        const a = parsed[idx];
+        const b = parsed[idx + 1];
+        if (!a?.id || !b?.id) continue;
+        const op = segments[idx].op ?? "-->";
+        edges.push({
+          from: a.id,
+          to: b.id,
+          label: (segments[idx].label || (idx === segments.length - 2 ? trailingLabel : "")).slice(0, 32),
+          style: op === "-.->" ? "dashed" : op === "==>" ? "thick" : "solid",
+        });
+      }
+    } else {
+      const p = parseNodeToken(line);
+      if (p) upsert(p);
+    }
+  }
+  if (!nodeMap.size) return null;
+
+  // Assign topological levels with cycle guard.
+  const ids = [...nodeMap.keys()];
+  const outMap = new Map<string, string[]>();
+  const inDeg = new Map<string, number>();
+  for (const id of ids) { outMap.set(id, []); inDeg.set(id, 0); }
+  for (const e of edges) {
+    outMap.get(e.from)?.push(e.to);
+    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
+  }
+  const level = new Map<string, number>();
+  const queue = ids.filter((id) => (inDeg.get(id) ?? 0) === 0);
+  if (!queue.length) queue.push(ids[0]);
+  for (const id of queue) level.set(id, 0);
+  const visited = new Set<string>();
+  while (queue.length) {
+    const cur = queue.shift()!;
+    visited.add(cur);
+    const l = level.get(cur) ?? 0;
+    for (const next of outMap.get(cur) ?? []) {
+      if (!visited.has(next) && (level.get(next) ?? -1) < l + 1) level.set(next, l + 1);
+      if (!visited.has(next) && !queue.includes(next)) queue.push(next);
+    }
+  }
+  for (const id of ids) if (!level.has(id)) level.set(id, 0);
+
+  const maxLevel = Math.max(0, ...level.values());
+  const layers: string[][] = Array.from({ length: maxLevel + 1 }, () => []);
+  for (const id of ids) layers[level.get(id) ?? 0].push(id);
+  if (dir === "BT" || dir === "RL") layers.reverse();
+
+  const horizontal = dir === "LR" || dir === "RL";
+  const pad = 22;
+  const gapMain = horizontal ? 56 : 44;
+  const gapCross = horizontal ? 24 : 26;
+
+  const sized = new Map<string, { id: string; label: string; shape: MermaidNodeShape; w: number; h: number }>();
+  for (const [id, n] of nodeMap) {
+    const label = n.label.slice(0, 34);
+    const dim = n.shape === "circle" && !label ? { w: 22, h: 22 } : measureLabel(label, n.shape);
+    sized.set(id, { ...n, label, ...dim });
+  }
+
+  const layerMetrics = layers.map((layer) => {
+    const items = layer.map((id) => sized.get(id)!);
+    const main = Math.max(...items.map((x) => (horizontal ? x.w : x.h)));
+    const cross = items.reduce((s, x) => s + (horizontal ? x.h : x.w), 0) + Math.max(0, items.length - 1) * gapCross;
+    return { items, main, cross };
+  });
+
+  const totalMain = layerMetrics.reduce((s, l) => s + l.main, 0) + Math.max(0, layerMetrics.length - 1) * gapMain;
+  const totalCross = Math.max(...layerMetrics.map((l) => l.cross));
+  const width = (horizontal ? totalMain : totalCross) + pad * 2;
+  const height = (horizontal ? totalCross : totalMain) + pad * 2;
+
+  const nodes: MermaidNode[] = [];
+  let cursorMain = pad;
+  for (const lm of layerMetrics) {
+    let cursorCross = pad + (totalCross - lm.cross) / 2;
+    for (const item of lm.items) {
+      if (horizontal) {
+        nodes.push({ ...item, x: cursorMain + (lm.main - item.w) / 2, y: cursorCross });
+        cursorCross += item.h + gapCross;
+      } else {
+        nodes.push({ ...item, x: cursorCross, y: cursorMain + (lm.main - item.h) / 2 });
+        cursorCross += item.w + gapCross;
+      }
+    }
+    cursorMain += lm.main + gapMain;
+  }
+
+  return { kind: "flowchart", direction: dir, nodes, edges, width: Math.max(180, width), height: Math.max(80, height) };
+}
+
 export function markdown(s: string): Block[] {
   const out: Block[] = [];
   const lines = s.split("\n");
@@ -144,7 +405,13 @@ export function markdown(s: string): Block[] {
       flush();
       const code: string[] = [];
       while (++i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i]);
-      out.push({ kind: "code", lang: fence[2], text: code.join("\n") });
+      const lang = fence[2];
+      const body = code.join("\n");
+      if (lang.toLowerCase() === "carousel") {
+        out.push({ kind: "carousel", slides: parseCarousel(body) });
+      } else {
+        out.push({ kind: "code", lang, text: body });
+      }
     } else if (hm) {
       flush();
       out.push({ kind: "heading", level: hm[1].length, parts: inline(hm[2]) });
@@ -155,7 +422,14 @@ export function markdown(s: string): Block[] {
       flush();
       const q: string[] = [line.replace(/^\s*>\s?/, "")];
       while (i + 1 < lines.length && /^\s*>\s?/.test(lines[i + 1])) q.push(lines[++i].replace(/^\s*>\s?/, ""));
-      out.push({ kind: "quote", parts: inline(q.join("\n")) });
+      const am = q[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+      if (am) {
+        const bodyLines = am[2] ? [am[2], ...q.slice(1)] : q.slice(1);
+        while (bodyLines.length && !bodyLines[0].trim()) bodyLines.shift();
+        out.push({ kind: "alert", alert: am[1].toLowerCase() as AlertKind, parts: inline(bodyLines.join("\n")) });
+      } else {
+        out.push({ kind: "quote", parts: inline(q.join("\n")) });
+      }
     } else if (line.includes("|") && isTableSep(lines[i + 1] ?? "")) {
       flush();
       const rows = [cells(line)];

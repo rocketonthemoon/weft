@@ -59,6 +59,9 @@
   let openThought = $state<Record<number, boolean>>({});
   const thoughtOpen = (id: number) => openThought[id] ?? agents.details;
   let edits = $state(false);
+  let teamOpen = $state(false);
+  let allowEditsTurn = $state<number | null>(null);
+  const autoAnswered = new Set<number>();
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
   let high = $state(0);
@@ -76,7 +79,7 @@
   const sought = $derived(agents.details && (wrong || !!words.trim()));
   $effect(() => { if (!agents.details) { words = ""; wrong = false; } });
   $effect(() => { void agents.details; void words; void wrong; since = null; });
-  $effect(() => { void agents.open; openThought = {}; edits = false; plan = null; menu = ""; words = ""; wrong = false; });
+  $effect(() => { void agents.open; openThought = {}; edits = false; teamOpen = false; allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
   const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
@@ -237,7 +240,34 @@
   const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
   const aside = $derived(room < 720 && !!agents.question); // what it asks needs the room
-  const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
+  const teamRank = (s: Thread["status"]) => (s === "asking" || s === "signin" ? 0 : s === "working" || s === "starting" || s === "checking" ? 1 : s === "broken" ? 2 : 3);
+  const team = $derived(t ? agents.threads.filter((x) => x.parent === t.id).sort((a, b) => teamRank(a.status) - teamRank(b.status) || b.updated - a.updated) : []);
+  const teamAsks = $derived(team.filter((x) => x.status === "asking" || x.status === "signin").length);
+  const teamWorking = $derived(team.filter((x) => x.status === "working" || x.status === "starting" || x.status === "checking").length);
+  const currentTurnId = $derived(agents.entries.findLast((e) => e.type === "user")?.id ?? 0);
+  const threadLoom = (s: Thread["status"]) => (s === "asking" || s === "signin" ? "asks" : s === "working" || s === "starting" || s === "checking" ? "working" : s === "broken" ? "failed" : "done");
+  function safeEditAllowChoice(e: Entry) {
+    const tool = e.tool;
+    if (!tool?.choices?.length || tool.outside) return null;
+    const isEdit = tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete");
+    if (!isEdit) return null;
+    return tool.choices.find((c) => c.kind === "allow_once") ?? tool.choices.find((c) => c.kind.startsWith("allow") && c.kind !== "allow_always") ?? null;
+  }
+  $effect(() => {
+    const status = t?.status;
+    if (allowEditsTurn !== null && (currentTurnId !== allowEditsTurn || status === "idle" || status === "broken")) {
+      allowEditsTurn = null;
+    }
+  });
+  $effect(() => {
+    if (allowEditsTurn === null || allowEditsTurn !== currentTurnId || !t || (t.status !== "asking" && t.status !== "working")) return;
+    const pending = agents.entries.find((e) => !autoAnswered.has(e.id) && !!safeEditAllowChoice(e));
+    if (!pending) return;
+    const choice = safeEditAllowChoice(pending);
+    if (!choice) return;
+    autoAnswered.add(pending.id);
+    untrack(() => { act("answer", { entry: pending.id, choice: choice.id }); });
+  });
   // Offered once there is something to check, until the person has chosen.
   const offer = $derived.by(() => {
     if (!checks || checks.set || t?.files.length || agents.busy || !agents.entries.some((e) => e.tool?.kind === "edit" || e.tool?.diffs?.length)) return "";
@@ -473,7 +503,7 @@
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} />
+          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -539,6 +569,12 @@
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
     {#if planned}<button class="from" onclick={() => onschedule()}><i aria-hidden="true" class="codicon codicon-calendar"></i><span>Scheduled. {often(planned)}</span></button>{/if}
+    {#if t?.focus?.trim()}
+      <div class="focus-line" role="status" aria-live="polite" title={t.focus.trim()}>
+        <State is={threadLoom(t.status)} />
+        <span class="focus-text">{t.focus.trim()}</span>
+      </div>
+    {/if}
     {#if agents.details}
       <div class="look"><input type="search" aria-label="Find a step" placeholder="Find a step" spellcheck="false" bind:value={words} /><button class="choose" aria-pressed={wrong} onclick={() => (wrong = !wrong)}>Failed</button><button class="icon" aria-label="Hide the details" title="Hide the details" onclick={ondetails}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/if}
@@ -631,10 +667,44 @@
     <div class="dock">
     {#if call && menu !== "list"}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
     {:else if !atEnd}<button class="jump" onclick={() => scroller?.scrollTo(0, scroller.scrollHeight)}><i aria-hidden="true" class="codicon codicon-arrow-down"></i><span>Go to the end</span></button>{/if}
-    {#each helpers as x (x.id)}
-      <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
-        {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
-    {/each}
+    {#if allowEditsTurn !== null && allowEditsTurn === currentTurnId && agents.busy}
+      <div class="turn-allow" role="status">
+        <i aria-hidden="true" class="codicon codicon-check-all"></i>
+        <span>Allowing similar edits this turn</span>
+        <button class="link" onclick={() => (allowEditsTurn = null)}>Stop</button>
+      </div>
+    {/if}
+    {#if team.length}
+      <section class="team" aria-label="Team">
+        <button class="team-sum" aria-expanded={teamOpen} onclick={() => (teamOpen = !teamOpen)}>
+          <i aria-hidden="true" class="codicon codicon-chevron-{teamOpen ? 'down' : 'right'}"></i>
+          <State is={teamAsks ? "asks" : teamWorking ? "working" : "done"} />
+          <strong>Team</strong>
+          <small>{team.length}{#if teamAsks} · <span class="calls">{teamAsks} asking</span>{:else if teamWorking} · {teamWorking} working{/if}</small>
+        </button>
+        {#if teamOpen}
+          <ul class="team-list">
+            {#each team as x (x.id)}
+              {@const snippet = (x.lastMessage ?? x.focus ?? "").trim()}
+              <li class="team-row">
+                <button class="team-pick" title="Open {x.title || agentName(x.agent)}" onclick={() => agents.read(x.id).catch(onerror)}>
+                  <State is={threadLoom(x.status)} />
+                  <span class="team-meta">
+                    <span class="team-title">
+                      <b>{x.title || agentName(x.agent)}</b>
+                      {#if x.scope?.trim()}<small class="team-scope">{x.scope.trim()}</small>{/if}
+                    </span>
+                    {#if snippet}<small class="team-snip">{snippet}</small>{/if}
+                  </span>
+                  <small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || "Done"}</small>
+                </button>
+                {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
     {#if t || activePlan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!activePlan} asking={!!activePlan?.asking} untold={!!activePlan?.untold} wrong={activePlan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={(restoreFocus = true) => { plan = null; if (restoreFocus) void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal && !aside}<GoalStrip goal={t.goal} thread={agents.open} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
     {#if offer && !aside}
@@ -725,10 +795,30 @@
   .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focus-line { display: flex; align-items: center; gap: 8px; flex: none; min-height: 26px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font-size: 12px; }
+  .focus-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-allow { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font-size: 12px; }
+  .turn-allow i { color: var(--lichen); font-size: 14px; }
+  .turn-allow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender { display: flex; align-items: center; gap: 5px; }
   .sender i { font-size: 14px; }
-  .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 6px 8px 0; padding: 0 4px 0 10px; background: var(--raised); }
-  .helper > i { color: var(--ink-3); }
+  .team { display: flex; flex-direction: column; flex: none; margin: 6px 8px 0; background: var(--raised); }
+  .team-sum { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 10px 0 8px; text-align: left; color: var(--ink-2); }
+  .team-sum:hover { background: var(--hover); color: var(--ink-hi); }
+  .team-sum i { flex: none; font-size: 13px; color: var(--ink-3); }
+  .team-sum strong { color: var(--ink-hi); font-weight: 600; }
+  .team-sum small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .team-sum .calls { color: var(--weld); }
+  .team-list { display: flex; flex-direction: column; margin: 0; padding: 2px 4px 4px; list-style: none; border-top: 1px solid var(--line); max-height: 180px; overflow-y: auto; }
+  .team-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .team-pick { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: 2px; text-align: left; }
+  .team-pick:hover { background: var(--hover-2); }
+  .team-meta { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .team-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .team-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink-hi); }
+  .team-scope { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 2px; font: 10.5px/15px var(--mono); color: var(--ink-3); }
+  .team-snip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 11.5px; }
+  .team-pick > small { flex: none; white-space: nowrap; }
   .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
   /* The thread always keeps room: what lies below it scrolls if it is too much. */
   .dock { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden auto; }
