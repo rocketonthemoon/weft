@@ -60,6 +60,7 @@ export interface WeftShell {
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
+  revealPath(root: string, rel: string): Promise<boolean>;
   newer(): Promise<string>;
   getNewer(): Promise<void>;
   openPage(address: string): Promise<void>;

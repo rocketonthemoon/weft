@@ -1,6 +1,7 @@
 // weft's desktop window.
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
 import { randomBytes } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -1163,6 +1164,22 @@ ipcMain.handle("export", async (e, job) => {
 ipcMain.handle("draw", async (e, html, name, scale) => (fromWeft(e) ? (await pictureOf(String(html), String(name), captureScale(scale))).toString("base64") : null));
 ipcMain.handle("stop-export", (e) => { if (fromWeft(e)) exporting?.abort(); });
 ipcMain.handle("show-export", (e) => { if (fromWeft(e) && exported) shell.showItemInFolder(exported); });
+ipcMain.handle("reveal-path", (e, rootDir, rel) => {
+  if (!fromWeft(e) || typeof rootDir !== "string" || typeof rel !== "string" || !rootDir || !rel) return false;
+  if (path.isAbsolute(rel) || rootDir.includes("\0") || rel.includes("\0")) return false;
+  try {
+    const realRoot = realpathSync(rootDir);
+    const candidate = path.resolve(realRoot, rel);
+    const realTarget = realpathSync(candidate);
+    const relative = path.relative(realRoot, realTarget);
+    const inside = relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+    if (!inside || !existsSync(realTarget)) return false;
+    shell.showItemInFolder(realTarget);
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 // Text that is not saved.
 const drafts = new Drafts(path.join(stateDir, "drafts"));

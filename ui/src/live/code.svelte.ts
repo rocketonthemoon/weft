@@ -45,6 +45,7 @@ export class Code {
   #dropping = new Map<string, Promise<void>>();
   #checking = false;
   #waiting: KeptTab[] = []; // typed the last time, into files that could not be opened
+  #closed: string[] = []; // recently closed tabs (LIFO, deduped, capped at 20)
 
   #auto: () => { how: string; delay: number };
   #failed: (e: unknown) => void;
@@ -75,6 +76,7 @@ export class Code {
     await this.#dropping.get(path)?.catch(() => {}); // it is about to close: then it is opened anew
     const name = await this.#tab(path);
     if (!name) return;
+    this.#closed = this.#closed.filter((p) => p !== name);
     this.path = name;
     this.shown = true;
     if (line) {
@@ -121,7 +123,7 @@ export class Code {
       const h = this.#held.get(k.path);
       if (!t || !h) continue;
       if (k.text === undefined) {
-        if (t.no && !t.rev) this.close(k.path, true);
+        if (t.no && !t.rev) this.close(k.path, true, false);
         continue;
       }
       t.no = "";
@@ -249,19 +251,73 @@ export class Code {
     return r;
   }
   async moved(from: string, to: string) {
+    await this.movedMany([{ from, to }]);
+  }
+  async movedMany(pairs: { from: string; to: string }[]) {
+    if (!pairs.length) return;
     const [was, shown] = [this.path, this.shown];
-    const now = (p: string) => (p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
-    const list = this.kept.filter((t) => now(t.path) !== t.path && this.#held.has(t.path));
-    for (const t of list) this.close(t.path, true);
-    await this.restore(list.map((t) => ({ ...t, path: now(t.path) })), "", shown);
-    if (this.tabs.some((t) => t.path === now(was))) this.path = now(was);
+    const mapPath = (p: string) => {
+      for (const { from, to } of pairs) {
+        if (p === from) return to;
+        if (p.startsWith(`${from}/`)) return to + p.slice(from.length);
+      }
+      return p;
+    };
+    const order = this.tabs.map((t) => mapPath(t.path));
+    const list = this.kept.filter((t) => mapPath(t.path) !== t.path && this.#held.has(t.path));
+    if (list.length) {
+      for (const t of list) this.close(t.path, true, false);
+      await this.restore(list.map((t) => ({ ...t, path: mapPath(t.path) })), "", shown);
+      const rank = new Map(order.map((p, i) => [p, i]));
+      this.tabs.sort((a, b) => (rank.get(a.path) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.path) ?? Number.MAX_SAFE_INTEGER));
+    }
+    this.#closed = this.#closed.map(mapPath);
+    const nextPath = mapPath(was);
+    if (this.tabs.some((t) => t.path === nextPath)) this.path = nextPath;
     this.shown = shown && !!this.tabs.length;
+  }
+  /** Moves several files or folders into a destination folder. Open files and unsaved drafts follow. */
+  async moveMany(paths: string[], toDir: string): Promise<{ moved: { from: string; to: string }[]; id?: number }> {
+    const project = this.#project();
+    const r = await this.#post<{ moved?: { from: string; to: string }[]; id?: number }>("file/move-batch", { project, paths, to: toDir });
+    if (project !== this.#project()) return { moved: [] };
+    const moved = r.moved ?? [];
+    if (moved.length) await this.movedMany(moved);
+    return { moved, id: r.id };
   }
   /** Deletes a file or folder. A file with text that is not saved stays open. */
   async remove(path: string) {
     const r = await this.#post<{ op: number; files: number }>("file/remove", { path });
-    for (const t of [...this.tabs]) if (t.path === path || t.path.startsWith(`${path}/`)) { if (t.dirty) t.state = "gone"; else this.close(t.path, true); }
+    for (const t of [...this.tabs]) if (t.path === path || t.path.startsWith(`${path}/`)) { if (t.dirty) t.state = "gone"; else this.close(t.path, true, false); }
+    this.#closed = this.#closed.filter((p) => p !== path && !p.startsWith(`${path}/`));
     return r;
+  }
+  /** Deletes several files or folders in one atomic undoable operation. */
+  async removeMany(paths: string[]): Promise<{ removed: string[]; id?: number }> {
+    const project = this.#project();
+    const r = await this.#post<{ removed?: string[]; id?: number }>("file/remove-batch", { project, paths });
+    if (project !== this.#project()) return { removed: [] };
+    const removed = r.removed ?? [];
+    for (const path of removed) {
+      for (const t of [...this.tabs]) if (t.path === path || t.path.startsWith(`${path}/`)) { if (t.dirty) t.state = "gone"; else this.close(t.path, true, false); }
+      this.#closed = this.#closed.filter((p) => p !== path && !p.startsWith(`${path}/`));
+    }
+    return { removed, id: r.id };
+  }
+  /** Creates a folder (and missing parents). */
+  async mkdir(path: string): Promise<boolean> {
+    const project = this.#project();
+    const r = await this.#post<{ path?: string }>("file/mkdir", { project, path });
+    if (project !== this.#project()) return false;
+    return !!r.path;
+  }
+  /** Duplicates a file or folder. Opens the duplicated file when it is not a folder. */
+  async duplicate(path: string, isDir = false): Promise<string | null> {
+    const project = this.#project();
+    const r = await this.#post<{ path?: string; id?: number }>("file/copy", { project, path });
+    if (project !== this.#project() || !r.path) return null;
+    if (!isDir) await this.open(r.path);
+    return r.path;
   }
 
   /** Looks whether open files changed elsewhere: by an agent, git or another editor. */
@@ -289,7 +345,51 @@ export class Code {
     }
   }
 
-  close(path: string, anyway = false) {
+  #rememberClosed(path: string) {
+    this.#closed = [path, ...this.#closed.filter((p) => p !== path)].slice(0, 20);
+  }
+
+  async reopenClosed(): Promise<string | null> {
+    const project = this.#project();
+    while (this.#closed.length) {
+      const path = this.#closed.shift()!;
+      if (this.tabs.some((t) => t.path === path)) continue;
+      try {
+        await this.open(path);
+        if (project !== this.#project()) return null;
+        if (this.tabs.some((t) => t.path === path)) return path;
+      } catch {
+        // file may no longer exist; try the next closed tab
+      }
+    }
+    return null;
+  }
+
+  reorderTab(fromPath: string, toPath: string, after = false) {
+    if (fromPath === toPath) return;
+    const from = this.tabs.findIndex((t) => t.path === fromPath);
+    const to = this.tabs.findIndex((t) => t.path === toPath);
+    if (from < 0 || to < 0) return;
+    const [tab] = this.tabs.splice(from, 1);
+    const target = this.tabs.findIndex((t) => t.path === toPath);
+    this.tabs.splice(after ? target + 1 : target, 0, tab);
+  }
+
+  closeOthers(path: string) {
+    for (const t of [...this.tabs]) if (t.path !== path) this.close(t.path);
+  }
+
+  closeRight(path: string) {
+    const i = this.tabs.findIndex((t) => t.path === path);
+    if (i < 0) return;
+    for (const t of this.tabs.slice(i + 1)) this.close(t.path);
+  }
+
+  closeAll() {
+    for (const t of [...this.tabs]) this.close(t.path);
+  }
+
+  close(path: string, anyway = false, record = true) {
     const i = this.tabs.findIndex((t) => t.path === path);
     if (i < 0) return;
     if (this.tabs[i].dirty && !anyway) {
@@ -309,6 +409,7 @@ export class Code {
       return;
     }
     this.tabs.splice(i, 1);
+    if (record) this.#rememberClosed(path);
     if (this.path === path) this.path = (this.tabs[i] ?? this.tabs[i - 1])?.path ?? "";
     if (!this.tabs.length) this.shown = false;
     clearTimeout(this.#soon.get(path));
@@ -332,9 +433,10 @@ export class Code {
 
   /** Another project is open. */
   clear() {
-    for (const t of [...this.tabs]) this.close(t.path, true);
+    for (const t of [...this.tabs]) this.close(t.path, true, false);
     this.line = null;
     this.#waiting = [];
+    this.#closed = [];
   }
 
   async create(path: string) {

@@ -15,18 +15,45 @@
 
   let box: HTMLElement;
   let editor = $state.raw<Editor | null>(null);
-  let looks: typeof import("./editor.ts").looks | undefined;
+  let mod: typeof import("./editor.ts") | undefined;
   const t = $derived(code.tab);
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+  let cursor = $state({ line: 1, column: 1, selected: 0, selections: 1 });
+  let indent = $state("Spaces: 4");
+  let eol = $state<"LF" | "CRLF">("LF");
+  let lang = $state("");
+  let wrapped = $state(untrack(() => settings.now["editor.wordWrap"]));
+  let lastSettingWrap = untrack(() => settings.now["editor.wordWrap"]);
+  let lastSettingTab = untrack(() => settings.now["editor.tabSize"]);
+
+  function syncCursor(e: Editor) {
+    if (mod) cursor = mod.cursorInfo(e);
+  }
+  function syncMeta(e: Editor) {
+    if (!mod) return;
+    const m = e.getModel();
+    if (!m) return;
+    cursor = mod.cursorInfo(e);
+    indent = mod.indentLabel(m);
+    eol = mod.eolLabel(m);
+    lang = mod.languageLabel(m);
+  }
 
   $effect(() => {
     let disposed = false;
     let made: Editor | undefined;
     import("./editor.ts").then((m) => {
       if (disposed) return;
-      made = m.makeEditor(box, untrack(() => settings.now));
-      looks = m.looks;
+      mod = m;
+      made = m.makeEditor(box, untrack(() => settings.now), {
+        onWrapToggle: (next) => { wrapped = next; },
+      });
       made.onDidBlurEditorWidget(() => { if (!disposed) code.left("file", shows); });
+      made.onDidChangeCursorSelection(() => { if (!disposed && made) syncCursor(made); });
+      made.onDidChangeModel(() => { if (!disposed && made) syncMeta(made); });
+      made.onDidChangeModelOptions(() => { if (!disposed && made) syncMeta(made); });
+      made.onDidChangeModelLanguage(() => { if (!disposed && made) syncMeta(made); });
       editor = made;
     }, onerror);
     return () => {
@@ -51,14 +78,37 @@
       if (shows) { keep(shows); code.left("file", shows); }
       const h = code.held(path);
       e.setModel(h?.model ?? null);
+      if (h?.model && mod && settings.now["editor.tabSize"] > 0) mod.applyTabSize(h.model, settings.now["editor.tabSize"]);
       if (h?.view) e.restoreViewState(h.view);
       shows = path;
+      syncMeta(e);
     });
   });
   $effect(() => {
     editor?.updateOptions({ readOnly: !!t?.no });
   });
-  $effect(() => { const now = settings.now; if (looks) editor?.updateOptions(looks(now)); });
+  $effect(() => {
+    const now = settings.now;
+    const e = editor;
+    if (!mod || !e) return;
+    if (now["editor.wordWrap"] !== lastSettingWrap) {
+      lastSettingWrap = now["editor.wordWrap"];
+      wrapped = now["editor.wordWrap"];
+    }
+    e.updateOptions({ ...mod.looks(now), wordWrap: wrapped ? "on" : "off" });
+    if (now["editor.tabSize"] !== lastSettingTab) {
+      lastSettingTab = now["editor.tabSize"];
+      const m = e.getModel();
+      if (m) mod.applyTabSize(m, now["editor.tabSize"]);
+    }
+  });
+  $effect(() => {
+    void t?.rev;
+    if (editor && mod) {
+      const m = editor.getModel();
+      if (m) eol = mod.eolLabel(m);
+    }
+  });
   $effect(() => {
     const to = code.line;
     if (!editor || !to || to.path !== code.path) return;
@@ -182,6 +232,15 @@
 
   const goOn = () => { if (t) t.asks = false; editor?.focus(); };
   const act = (what: Promise<unknown> | void) => { Promise.resolve(what).catch(onerror); };
+  const flipEol = () => {
+    const m = editor?.getModel();
+    if (!m || !mod || !t || t.no) return;
+    eol = mod.toggleEol(m);
+    t.mixed = "";
+    editor?.focus();
+  };
+  const openGotoLine = () => { if (editor && mod) mod.gotoLine(editor); };
+  const flipWrap = () => { if (editor && mod) mod.toggleWordWrap(editor); };
 
 </script>
 
@@ -211,6 +270,19 @@
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
   <div class="editor" class:away={!!t?.no} class:out={!!t?.past || (!!t?.no && !!t.rev && fileIcon(t.path) === "file-media")} bind:this={box}></div>
+  {#if t && !t.no && !t.past}
+    <div class="status" role="status" aria-label="Editor status">
+      <div class="s-left">
+        <button type="button" title="Go to line (Ctrl+G)" onclick={openGotoLine}>Ln {cursor.line}, Col {cursor.column}{#if cursor.selected > 0} ({cursor.selected} selected){/if}</button>
+      </div>
+      <div class="s-right">
+        <span class="indent">{indent}</span>
+        <button type="button" title="Change line endings" onclick={flipEol}>{eol}</button>
+        <button type="button" aria-pressed={wrapped} title="Toggle word wrap (Alt+Z)" onclick={flipWrap}>Wrap: {wrapped ? "On" : "Off"}</button>
+        {#if lang}<span class="lang">{lang}</span>{/if}
+      </div>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -261,4 +333,16 @@
   .editor :global(.margin-view-overlays .line-numbers) { transform: translateX(4px); }
   .editor :global(.weft-gone) { width: 0 !important; height: 0 !important; margin: -4px 0 0 14px; border: 4px solid transparent; border-left-color: var(--madder); }
   .editor :global(.weft-note) { color: var(--off); font-style: italic; }
+  .status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; height: 24px; min-width: 0; padding: 0 12px 0 16px; overflow: hidden; border-top: 1px solid var(--line); background: var(--panel); color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .s-left, .s-right { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .s-left { flex: none; }
+  .s-right { flex: 0 1 auto; }
+  .status button { flex: none; height: 20px; padding: 0 5px; border-radius: 2px; color: inherit; font: inherit; white-space: nowrap; }
+  .status button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
+  .status button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .status button[aria-pressed="true"] { color: var(--ink-2); }
+  .indent { flex: none; padding: 0 4px; }
+  .lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+  @container (max-width: 440px) { .indent { display: none; } }
+  @container (max-width: 340px) { .lang { display: none; } }
 </style>
