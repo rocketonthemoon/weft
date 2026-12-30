@@ -265,8 +265,10 @@ func (s *Server) tell(kind string, v any) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.send(message{Type: kind, Value: b})
+	s.mu.Unlock()
+	// Fan out to remote PWA clients outside s.mu without blocking.
+	s.notifyRemote(kind, v)
 }
 
 // showTerminal runs a command of an agent where the person can type into it.

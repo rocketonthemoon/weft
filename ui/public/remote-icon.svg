@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <rect width="64" height="64" fill="#131313"/>
+  <rect x="2" y="2" width="60" height="60" stroke="#2e2e2e" stroke-width="1.25"/>
+  <!-- Sharp geometric weft weave mark (1.25px hand, over-and-under) -->
+  <g stroke-width="2" stroke-linecap="square">
+    <!-- Warp threads (vertical) -->
+    <path d="M22 14v12M22 34v16" stroke="#8c8c89"/>
+    <path d="M32 14v36" stroke="#a6a6a3"/>
+    <path d="M42 14v16M42 38v12" stroke="#8c8c89"/>
+    <!-- Weft threads (horizontal over-and-under) -->
+    <path d="M14 22h36" stroke="#f1f0ed"/>
+    <path d="M14 32h14M36 32h14" stroke="#e59bcb"/>
+    <path d="M14 42h36" stroke="#f1f0ed"/>
+    <!-- Crisp weave tie nodes -->
+    <rect x="20" y="20" width="4" height="4" fill="#f1f0ed"/>
+    <rect x="40" y="40" width="4" height="4" fill="#f1f0ed"/>
+    <rect x="30" y="30" width="4" height="4" fill="#e59bcb"/>
+  </g>
+</svg>

@@ -1,0 +1,606 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/rocketonthemoon/weft/internal/agent"
+	"github.com/rocketonthemoon/weft/internal/remote"
+	"github.com/rocketonthemoon/weft/internal/store"
+)
+
+func (s *Server) initRemote() error {
+	rm, err := remote.New(remote.Config{
+		Store:    s.cfg.Store,
+		StateDir: s.cfg.State,
+		UI:       s.cfg.UI,
+		Host:     remoteHost{s: s},
+		Now:      s.now,
+	})
+	if err != nil {
+		return err
+	}
+	s.remote = rm
+	return nil
+}
+
+// remoteRoutes registers desktop-only remote control endpoints (protected by fromWeft + X-Weft-Secret).
+func (s *Server) remoteRoutes() {
+	s.handle("GET /live/remote/status", func(r *http.Request) (any, error) {
+		return s.remote.DesktopStatus(r.Context())
+	})
+	route(s, "/live/remote/enable", func(ctx context.Context, in struct {
+		Enabled bool `json:"enabled"`
+		Port    int  `json:"port"`
+	}) (any, error) {
+		st, err := s.remote.SetEnabled(ctx, in.Enabled, in.Port)
+		if err != nil {
+			return nil, httpError{http.StatusBadRequest, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/prefs", func(ctx context.Context, in struct {
+		RedactSecrets    *bool `json:"redactSecrets"`
+		AllowScreenshots *bool `json:"allowScreenshots"`
+		MaxDiffLines     *int  `json:"maxDiffLines"`
+		Port             *int  `json:"port"`
+	}) (any, error) {
+		st, err := s.remote.SetPrefs(ctx, in.RedactSecrets, in.AllowScreenshots, in.MaxDiffLines, in.Port)
+		if err != nil {
+			return nil, httpError{http.StatusBadRequest, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/pair/start", func(ctx context.Context, _ struct{}) (any, error) {
+		st, err := s.remote.StartPairing(ctx)
+		if err != nil {
+			return nil, httpError{http.StatusConflict, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/pair/cancel", func(ctx context.Context, _ struct{}) (any, error) {
+		return s.remote.CancelPairing(ctx)
+	})
+	route(s, "/live/remote/pair/decide", func(ctx context.Context, in struct {
+		ID    string `json:"id"`
+		Trust bool   `json:"trust"`
+		Label string `json:"label"`
+		Scope string `json:"scope"`
+	}) (any, error) {
+		st, err := s.remote.DecidePairing(ctx, in.ID, in.Trust, in.Label, in.Scope)
+		if err != nil {
+			return nil, httpError{http.StatusConflict, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/device/scope", func(ctx context.Context, in struct {
+		ID    string `json:"id"`
+		Scope string `json:"scope"`
+	}) (any, error) {
+		st, err := s.remote.SetDeviceScope(ctx, in.ID, in.Scope)
+		if err != nil {
+			return nil, httpError{http.StatusBadRequest, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/device/revoke", func(ctx context.Context, in struct {
+		ID string `json:"id"`
+	}) (any, error) {
+		st, err := s.remote.RevokeDevice(ctx, in.ID)
+		if err != nil {
+			return nil, httpError{http.StatusNotFound, err.Error()}
+		}
+		return st, nil
+	})
+	route(s, "/live/remote/lock", func(ctx context.Context, _ struct{}) (any, error) {
+		return s.remote.Lock(ctx, "desktop")
+	})
+	route(s, "/live/remote/unlock", func(ctx context.Context, _ struct{}) (any, error) {
+		return s.remote.Unlock(ctx)
+	})
+	route(s, "/live/remote/audit/clear", func(ctx context.Context, in struct {
+		KeepLatest *int `json:"keepLatest"`
+	}) (any, error) {
+		keep := 20
+		if in.KeepLatest != nil {
+			keep = *in.KeepLatest
+		}
+		return s.remote.ClearAudit(ctx, keep)
+	})
+}
+
+// notifyRemote fans out agent events to connected remote PWA WebSockets outside s.mu and expires nonces when turns settle.
+func (s *Server) notifyRemote(kind string, v any) {
+	if s.remote == nil {
+		return
+	}
+	switch kind {
+	case "threads":
+		s.remote.Notify("state", map[string]string{"reason": "threads"})
+	case "thread":
+		if h, ok := v.(agent.Head); ok {
+			pending := 0
+			if h.Status != agent.Asking {
+				s.remote.ExpireThread(h.ID)
+			} else {
+				s.mu.Lock()
+				ss := s.session
+				s.mu.Unlock()
+				if ss != nil {
+					if _, rawEntries, rerr := ss.threads.Read(context.Background(), h.ID); rerr == nil {
+						for _, raw := range rawEntries {
+							var e agent.Entry
+							if json.Unmarshal(raw, &e) == nil {
+								if g, ok := buildGateView(ss.project.ID, h, e, true); ok && !g.Forbidden {
+									pending++
+								}
+							}
+						}
+					}
+				}
+			}
+			s.remote.Notify("thread", remoteThreadSummary(h, pending))
+		} else {
+			s.remote.Notify("thread", v)
+		}
+	case "entries":
+		var threadID string
+		if b, err := json.Marshal(v); err == nil {
+			var ev struct {
+				Thread  string `json:"thread"`
+				Entries []struct {
+					ID   int `json:"id"`
+					Tool *struct {
+						Choices []agent.Choice `json:"choices"`
+						Status  string         `json:"status"`
+					} `json:"tool"`
+				} `json:"entries"`
+			}
+			if json.Unmarshal(b, &ev) == nil && ev.Thread != "" {
+				threadID = ev.Thread
+				hasGate := false
+				for _, e := range ev.Entries {
+					if e.Tool == nil {
+						continue
+					}
+					if len(e.Tool.Choices) == 0 && e.Tool.Status != "" {
+						s.remote.ExpireEntry(ev.Thread, e.ID)
+					} else if len(e.Tool.Choices) > 0 {
+						hasGate = true
+					}
+				}
+				if hasGate {
+					s.remote.Notify("gate", map[string]string{"threadId": ev.Thread})
+				}
+			}
+		}
+		// Notify clients with threadId so active thread views refresh cleanly.
+		payload := map[string]string{"reason": "updated"}
+		if threadID != "" {
+			payload["threadId"] = threadID
+		}
+		s.remote.Notify("entries", payload)
+	}
+}
+
+type remoteHost struct {
+	s *Server
+}
+
+func (h remoteHost) currentSession() (*session, error) {
+	h.s.mu.Lock()
+	ss := h.s.session
+	h.s.mu.Unlock()
+	if ss == nil {
+		return nil, errors.New("no project is open on your Mac")
+	}
+	return ss, nil
+}
+
+func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
+	return remote.ThreadSummary{
+		ID:           t.ID,
+		Agent:        t.Agent,
+		Title:        t.Title,
+		Updated:      t.Updated,
+		Status:       t.Status,
+		Focus:        t.Focus,
+		Problem:      t.Problem,
+		Pending:      pendingCount > 0 || t.Status == agent.Asking,
+		PendingGates: pendingCount,
+		Turns:        t.Turns,
+	}
+}
+
+func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (remote.GateView, bool) {
+	if e.Tool == nil || len(e.Tool.Choices) == 0 {
+		return remote.GateView{}, false
+	}
+	tool := e.Tool
+	kind := "permission"
+	var q *remote.GateQuestion
+	if tool.Question != nil {
+		kind = "question"
+		qText, _ := remote.RedactText(tool.Question.Text, redact)
+		opts := make([]string, len(tool.Question.Options))
+		for i, o := range tool.Question.Options {
+			opts[i], _ = remote.RedactText(o, redact)
+		}
+		q = &remote.GateQuestion{
+			Text:    qText,
+			Options: opts,
+			Multi:   tool.Question.Multi,
+			Answer:  tool.Question.Answer,
+		}
+	}
+	choices := make([]remote.GateChoice, 0, len(tool.Choices))
+	for _, c := range tool.Choices {
+		if remote.IsChoiceForbidden(c.Kind) || remote.IsChoiceForbidden(c.ID) {
+			continue
+		}
+		choices = append(choices, remote.GateChoice{ID: c.ID, Name: c.Name, Kind: c.Kind})
+	}
+	rawWords := strings.TrimSpace(tool.Words)
+	if rawWords == "" {
+		rawWords = strings.TrimSpace(tool.Title)
+	}
+	if tool.Command != "" && !strings.Contains(rawWords, tool.Command) {
+		rawWords = strings.TrimSpace(rawWords + "\n" + tool.Command)
+	}
+	words, _ := remote.RedactText(rawWords, redact)
+	cmd, _ := remote.RedactText(tool.Command, redact)
+	why, _ := remote.RedactText(tool.Why, redact)
+	title, _ := remote.RedactText(tool.Title, redact)
+
+	// Detect hard-denied remote actions: full access, schedule/settings/disallow/git-trust/agent CRUD, or stdin to existing terminal.
+	forbidden := remote.IsGateActionForbidden(tool.Weft, "", "")
+	if strings.EqualFold(tool.Weft, "terminal") && strings.HasPrefix(strings.TrimSpace(tool.Words), "Type in ") {
+		forbidden = true
+	}
+	if strings.EqualFold(tool.Weft, "set_access") && strings.Contains(strings.ToLower(rawWords), "full") {
+		forbidden = true
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(tool.Weft)), "trash") ||
+		strings.Contains(strings.ToLower(tool.Weft), "forget") ||
+		strings.Contains(strings.ToLower(tool.Weft), "empty-trash") {
+		forbidden = true
+	}
+
+	pathVal := ""
+	if len(tool.Files) > 0 {
+		pathVal = tool.Files[0].Path
+	}
+	verb := tool.Kind
+	if tool.Weft != "" {
+		verb = tool.Weft
+	}
+	return remote.GateView{
+		ProjectID:   projectID,
+		ThreadID:    th.ID,
+		ThreadTitle: th.Title,
+		EntryID:     e.ID,
+		Kind:        kind,
+		Verb:        verb,
+		Title:       title,
+		Action:      title,
+		Command:     cmd,
+		Dir:         tool.Dir,
+		Path:        pathVal,
+		Why:         why,
+		Outside:     tool.Outside,
+		Words:       words,
+		WordsSHA256: remote.HashWords(rawWords),
+		Choices:     choices,
+		Question:    q,
+		Forbidden:   forbidden,
+	}, true
+}
+
+func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
+	projects, err := h.s.cfg.Store.Projects(ctx)
+	if err != nil {
+		return remote.RemoteState{}, err
+	}
+	h.s.mu.Lock()
+	ss := h.s.session
+	appRunning := h.s.app != ""
+	h.s.mu.Unlock()
+	out := remote.RemoteState{
+		Projects:     projects,
+		Threads:      []remote.ThreadSummary{},
+		PendingGates: []remote.GateView{},
+		AppRunning:   appRunning,
+	}
+	if out.Projects == nil {
+		out.Projects = []store.Project{}
+	}
+	if ss == nil {
+		return out, nil
+	}
+	p := ss.project
+	out.Project = &p
+	heads := ss.threads.List()
+	for _, th := range heads {
+		pending := 0
+		if th.Status == agent.Asking {
+			if _, rawEntries, rerr := ss.threads.Read(ctx, th.ID); rerr == nil {
+				for _, raw := range rawEntries {
+					var e agent.Entry
+					if json.Unmarshal(raw, &e) == nil {
+						if g, ok := buildGateView(ss.project.ID, th, e, true); ok && !g.Forbidden {
+							pending++
+							out.PendingGates = append(out.PendingGates, g)
+						}
+					}
+				}
+			}
+		}
+		out.Threads = append(out.Threads, remoteThreadSummary(th, pending))
+	}
+	return out, nil
+}
+
+func (h remoteHost) OpenProject(ctx context.Context, folder string) (remote.RemoteState, error) {
+	// Never pass sure=true remotely so wide-folder safety confirmation remains desktop-only.
+	if _, err := h.s.openProjectFolder(ctx, folder, false); err != nil {
+		return remote.RemoteState{}, err
+	}
+	h.s.remote.Notify("state", map[string]string{"reason": "project"})
+	return h.State(ctx)
+}
+
+func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.ThreadDetail, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadDetail{}, err
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadDetail{}, err
+	}
+	entries := make([]remote.EntryView, 0, len(rawEntries))
+	gates := []remote.GateView{}
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		ev := remote.EntryView{
+			ID:    e.ID,
+			Type:  e.Type,
+			From:  e.From,
+			Began: e.Began,
+			Ended: e.Ended,
+			Files: e.Files,
+		}
+		ev.Text, _ = remote.RedactText(e.Text, redact)
+		if e.Tool != nil {
+			cp := *e.Tool
+			cp.Title, _ = remote.RedactText(cp.Title, redact)
+			cp.Command, _ = remote.RedactText(cp.Command, redact)
+			cp.Output, _ = remote.RedactText(cp.Output, redact)
+			cp.Words, _ = remote.RedactText(cp.Words, redact)
+			cp.Why, _ = remote.RedactText(cp.Why, redact)
+			// Never expose always-allow choices in serialized tool payload either.
+			safeChoices := make([]agent.Choice, 0, len(cp.Choices))
+			for _, c := range cp.Choices {
+				if !remote.IsChoiceForbidden(c.Kind) && !remote.IsChoiceForbidden(c.ID) {
+					safeChoices = append(safeChoices, c)
+				}
+			}
+			cp.Choices = safeChoices
+			cp.Always = ""
+			if b, merr := json.Marshal(cp); merr == nil {
+				ev.Tool = b
+			}
+			if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+				gates = append(gates, g)
+			}
+		}
+		if len(e.Plan) > 0 {
+			if b, merr := json.Marshal(e.Plan); merr == nil {
+				ev.Plan = b
+			}
+		}
+		if len(e.Checks) > 0 {
+			if b, merr := json.Marshal(e.Checks); merr == nil {
+				ev.Checks = b
+			}
+		}
+		entries = append(entries, ev)
+	}
+	return remote.ThreadDetail{
+		Thread:  remoteThreadSummary(head, len(gates)),
+		Entries: entries,
+		Gates:   gates,
+	}, nil
+}
+
+func (h remoteHost) PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (remote.GateView, bool, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.GateView{}, false, err
+	}
+	if ss.project.ID != projectID {
+		return remote.GateView{}, false, nil
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, threadID)
+	if err != nil {
+		return remote.GateView{}, false, err
+	}
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) == nil && e.ID == entryID {
+			g, ok := buildGateView(ss.project.ID, head, e, redact)
+			return g, ok, nil
+		}
+	}
+	return remote.GateView{}, false, nil
+}
+
+func (h remoteHost) AnswerGate(ctx context.Context, in remote.GateAnswerInput) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	if ss.project.ID != in.ProjectID {
+		return remote.ErrGateGone
+	}
+	if remote.IsChoiceForbidden(in.ChoiceID) || remote.IsHardDeniedAction(in.ChoiceID) {
+		return remote.ErrForbiddenAction
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, in.ThreadID)
+	if err != nil {
+		return err
+	}
+	var target *agent.Entry
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) == nil && e.ID == in.EntryID {
+			target = &e
+			break
+		}
+	}
+	if target == nil || target.Tool == nil {
+		return remote.ErrGateGone
+	}
+	g, ok := buildGateView(ss.project.ID, head, *target, false)
+	if !ok {
+		return remote.ErrGateGone
+	}
+	if g.Forbidden {
+		return remote.ErrForbiddenAction
+	}
+	var instead *agent.Request
+	choiceID := in.ChoiceID
+	hasText := strings.TrimSpace(in.Text) != ""
+	if len(in.Selected) > 0 {
+		instead = &agent.Request{Text: strings.Join(in.Selected, ", ")}
+		// Prefer custom choice for multi-select answers if offered.
+		for _, c := range target.Tool.Choices {
+			if c.Kind == "question_custom" {
+				choiceID = c.ID
+				break
+			}
+		}
+	} else if hasText {
+		instead = &agent.Request{Text: in.Text}
+		// agent.Manager.Answer requires reject_once or question_custom when instead != nil.
+		curKind := ""
+		for _, c := range target.Tool.Choices {
+			if c.ID == choiceID {
+				curKind = c.Kind
+				break
+			}
+		}
+		if curKind != "reject_once" && curKind != "question_custom" {
+			for _, c := range target.Tool.Choices {
+				if c.Kind == "question_custom" {
+					choiceID = c.ID
+					break
+				}
+			}
+		}
+	}
+	return ss.threads.Answer(in.ThreadID, in.EntryID, choiceID, instead)
+}
+
+func (h remoteHost) StopThread(_ context.Context, id string) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	return ss.threads.Stop(id)
+}
+
+func (h remoteHost) NewThread(ctx context.Context, agentID, text string) (remote.ThreadSummary, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	if strings.TrimSpace(agentID) == "" {
+		agentID, err = h.s.agents.Default(ctx)
+		if err != nil {
+			return remote.ThreadSummary{}, err
+		}
+	}
+	if strings.TrimSpace(agentID) == "" {
+		return remote.ThreadSummary{}, errors.New("no default agent is configured on your Mac")
+	}
+	th, err := ss.threads.New(agentID)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	if strings.TrimSpace(text) != "" {
+		if err := ss.threads.Ask(th.ID, agent.Request{Text: text}); err != nil {
+			return remote.ThreadSummary{}, err
+		}
+	}
+	return remoteThreadSummary(th, 0), nil
+}
+
+func (h remoteHost) SendThread(_ context.Context, id, text string) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("message text is empty")
+	}
+	return ss.threads.Ask(id, agent.Request{Text: text})
+}
+
+func (h remoteHost) Diffs(ctx context.Context, threadID string) ([]remote.RawDiff, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	reviews, err := ss.threads.Review(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]remote.RawDiff, 0, len(reviews))
+	for _, r := range reviews {
+		var b strings.Builder
+		for _, hk := range r.Hunks {
+			fmt.Fprintf(&b, "@@ -%d +%d @@\n", hk.OldLine, hk.NewLine)
+			for _, ln := range hk.Lines {
+				b.WriteString(ln.Op)
+				b.WriteString(ln.Text)
+				if !strings.HasSuffix(ln.Text, "\n") {
+					b.WriteByte('\n')
+				}
+			}
+		}
+		out = append(out, remote.RawDiff{
+			Path:    r.Path,
+			Added:   r.Plus,
+			Removed: r.Minus,
+			Patch:   b.String(),
+		})
+	}
+	return out, nil
+}
+
+func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, remote.ErrNoWindow
+	}
+	var got seen
+	err = h.s.askWindow(ctx, ss, "", "remote", "picture", onPage{}, &got)
+	if err != nil {
+		if errors.Is(err, noWindow) {
+			return nil, remote.ErrNoWindow
+		}
+		return nil, err
+	}
+	if len(got.PNG) == 0 {
+		return nil, remote.ErrNoWindow
+	}
+	return got.PNG, nil
+}

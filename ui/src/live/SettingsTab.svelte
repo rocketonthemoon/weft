@@ -1,12 +1,14 @@
 <script lang="ts" module>
-  export type Part = "look" | "canvas" | "editor" | "terminal" | "keys" | "agents" | "access" | "web" | "files" | "notifications" | "updates";
+  export type Part = "look" | "canvas" | "editor" | "terminal" | "keys" | "agents" | "access" | "web" | "files" | "notifications" | "remote" | "updates";
 </script>
 
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { orBack } from "./icons.ts";
   import { setWebKey, webKey, type Agents, type HandGroup } from "./agents.svelte.ts";
   import AgentSettings from "./AgentSettings.svelte";
+  import RemoteSettings from "./RemoteSettings.svelte";
+  import { remote } from "./remote.svelte.ts";
   import * as core from "./api.ts";
   import Shortcuts from "./Shortcuts.svelte";
   import { shortcuts, sought } from "./shortcuts.ts";
@@ -23,7 +25,7 @@
   const parts = $derived<[Part, string, string][]>([
     ["look", names.look, "symbol-color"], ["canvas", names.canvas, "browser"], ["editor", names.editor, "code"], ["terminal", names.terminal, "terminal"],
     ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
-    ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["updates", names.updates, "cloud-download"]]);
+    ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["remote", "Remote", "device-mobile"], ["updates", names.updates, "cloud-download"]]);
   let parted: HTMLElement | undefined = $state(); // in a narrow window its parts are in a row, which scrolls
   $effect(() => { void at; tick().then(() => parted?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
@@ -32,7 +34,7 @@
   let query = $state("");
   const asked = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (text: string) => asked.every((w) => text.toLowerCase().includes(w));
-  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key browser pages sites forget cookies", ...(project ? { files: "files history versions commands run" } : {}) });
+  const words = $derived<Partial<Record<Part, string>>>({ keys: "keys keybindings hotkeys", agents: "agents add edit secrets command", access: "permission allow rules", web: "web search exa key browser pages sites forget cookies", remote: "remote mobile phone tailscale pwa pairing devices", ...(project ? { files: "files history versions commands run" } : {}) });
   // The wait means nothing while weft saves at another moment, or never.
   const useful = $derived(all.filter((s) => s.id !== "files.autoSaveDelay" || settings.now["files.autoSave"] === "afterDelay"));
   const found = $derived(asked.length ? useful.filter((s) => fits(`${names[s.section]} ${s.name} ${s.about} ${s.id}`)) : []);
@@ -145,6 +147,7 @@
   let hasKey = $state(false);
   let key = $state("");
   let savingKey = $state(false);
+  onMount(() => { remote.load(true); });
   $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
   const saveKey = async (value: string) => {
     if (savingKey) return;
@@ -219,7 +222,7 @@
   {:else}
     <div class="two">
       <nav aria-label="Parts of the settings" bind:this={parted}>
-        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{/if}</button>{/each}
+        {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{:else if p === "remote" && remote.badge}<b class="{remote.badge.kind}" class:dot={remote.badge.dot} title={remote.badge.title} aria-label={remote.badge.title}>{remote.badge.text}</b>{/if}</button>{/each}
       </nav>
       <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
@@ -234,6 +237,8 @@
           <Shortcuts />
         {:else if at === "agents"}
           <AgentSettings {agents} project={!!project} {onstart} {onclose} />
+        {:else if at === "remote"}
+          <RemoteSettings {onerror} />
         {:else if at === "access"}
           <h1>What agents can do in {project}</h1>
           <p>Agents still have their own ways to work with files and commands. How much they may do without asking you is a choice in each thread.</p>
@@ -299,6 +304,9 @@
   nav button.on { background: var(--sel); color: var(--ink-hi); }
   nav i { flex: none; font-size: 14px; }
   nav b { flex: none; min-width: 16px; margin-left: auto; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+  nav b.madder { background: var(--madder); color: var(--on); }
+  nav b.lichen { background: var(--lichen); color: var(--on); }
+  nav b.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 0; }
   .scroll { flex: 1; min-width: 0; overflow: auto; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
   .page.broad { max-width: 1064px; }

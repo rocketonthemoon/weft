@@ -158,47 +158,51 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(in.Folder); in.Folder == "" || err != nil || !info.IsDir() {
-		return nil, httpError{http.StatusBadRequest, "There is no folder at that place."}
+	return s.openProjectFolder(r.Context(), in.Folder, in.Sure)
+}
+
+func (s *Server) openProjectFolder(ctx context.Context, folder string, sure bool) (State, error) {
+	if info, err := os.Stat(folder); folder == "" || err != nil || !info.IsDir() {
+		return State{}, httpError{http.StatusBadRequest, "There is no folder at that place."}
 	}
-	if why := wide(in.Folder, s.cfg.State); why != "" {
-		key := "wide:" + real(in.Folder)
-		if in.Sure {
-			if err := s.cfg.Store.SetSetting(r.Context(), key, "yes"); err != nil {
-				return nil, err
+	if why := wide(folder, s.cfg.State); why != "" {
+		key := "wide:" + real(folder)
+		if sure {
+			if err := s.cfg.Store.SetSetting(ctx, key, "yes"); err != nil {
+				return State{}, err
 			}
-		} else if _, ok, err := s.cfg.Store.Setting(r.Context(), key); err != nil {
-			return nil, err
+		} else if _, ok, err := s.cfg.Store.Setting(ctx, key); err != nil {
+			return State{}, err
 		} else if !ok {
-			return nil, httpError{http.StatusPreconditionRequired, why + " Agents could change all of it, and weft would keep copies of it, which can take long and need a lot of room. A folder with one project is safer."}
+			return State{}, httpError{http.StatusPreconditionRequired, why + " Agents could change all of it, and weft would keep copies of it, which can take long and need a lot of room. A folder with one project is safer."}
 		}
 	}
 	s.opening.Lock()
 	defer s.opening.Unlock()
-	project, err := s.cfg.Store.OpenProject(r.Context(), in.Folder)
+	project, err := s.cfg.Store.OpenProject(ctx, folder)
 	if err != nil {
-		return nil, err
+		return State{}, err
 	}
 	s.closeSession()
 	sctx, scancel := context.WithCancel(context.Background())
 	ss := &session{ctx: sctx, stop: scancel, project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
 	if ss.plan, err = runplan.Detect(project.Folder); err != nil {
-		return nil, httpError{http.StatusBadRequest, "That folder can't be read."}
+		return State{}, httpError{http.StatusBadRequest, "That folder can't be read."}
 	}
-	left, _, err := s.cfg.Store.Setting(r.Context(), canvasKey(project.ID))
+	left, _, err := s.cfg.Store.Setting(ctx, canvasKey(project.ID))
 	if err != nil {
-		return nil, err
+		return State{}, err
 	}
 	if json.Valid([]byte(left)) {
 		ss.canvas = json.RawMessage(left)
 	}
-	saved, err := s.cfg.Store.ApprovedRunPlan(r.Context(), project.ID)
+	saved, err := s.cfg.Store.ApprovedRunPlan(ctx, project.ID)
 	if err != nil {
-		return nil, err
+		return State{}, err
 	}
-	trusted, _, err := s.cfg.Store.Setting(r.Context(), trustKey(project.ID))
+	trusted, _, err := s.cfg.Store.Setting(ctx, trustKey(project.ID))
 	if err != nil {
-		return nil, err
+		return State{}, err
 	}
 	ss.trusted = saved != "" || trusted != ""
 	var approved runplan.Plan
@@ -207,13 +211,13 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		ss.approved = approved.Covers(now)
 		ss.plan = now
 	}
-	if err := s.readChecks(r.Context(), ss); err != nil {
-		return nil, err
+	if err := s.readChecks(ctx, ss); err != nil {
+		return State{}, err
 	}
-	if err := s.readSchedules(r.Context(), ss); err != nil {
-		return nil, err
+	if err := s.readSchedules(ctx, ss); err != nil {
+		return State{}, err
 	}
-	ss.threads, err = agent.Open(r.Context(), agent.Options{
+	ss.threads, err = agent.Open(ctx, agent.Options{
 		Dir: project.Folder, UndoGit: filepath.Join(s.cfg.State, "undo", strconv.FormatInt(project.ID, 10)), Project: project.ID,
 		Store: s.cfg.Store, Book: ss.book, Agents: s.agents, Send: s.tell, Terminal: s.showTerminal(ss),
 		Control: &agent.Control{Address: strings.Replace(s.cfg.Origin, "localhost", "127.0.0.1", 1) + handsPath, Program: []string{s.cfg.Program, "tools"}, Known: s.knownTool, Takes: s.toolTakes},
@@ -227,9 +231,9 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		Worktrees: s.worktrees(ss),
 	})
 	if err != nil {
-		return nil, err
+		return State{}, err
 	}
-	s.sweepWorktrees(r.Context(), ss)
+	s.sweepWorktrees(ctx, ss)
 	s.mu.Lock()
 	s.session = ss
 	s.mu.Unlock()
@@ -237,7 +241,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	if ss.approved {
 		s.startAll(ss)
 	}
-	return s.current(r.Context())
+	return s.current(ctx)
 }
 
 // refresh brings an approved plan up to date with the project: what its commands stand for, and what is missing.
@@ -387,6 +391,9 @@ func (s *Server) stop(r *http.Request) (any, error) {
 
 // Close stops everything that runs.
 func (s *Server) Close() {
+	if s.remote != nil {
+		s.remote.Close()
+	}
 	s.opening.Lock()
 	defer s.opening.Unlock()
 	s.closeSession()

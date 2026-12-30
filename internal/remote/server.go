@@ -1,0 +1,1483 @@
+package remote
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/rocketonthemoon/weft/internal/store"
+)
+
+const (
+	keyEnabled          = "enabled"
+	keyPort             = "port"
+	keyLocked           = "locked"
+	keyRedactSecrets    = "redact_secrets"
+	keyAllowScreenshots = "allow_screenshots"
+	keyMaxDiffLines     = "max_diff_lines"
+
+	maxRemoteBody = 256 << 10
+)
+
+type wsClient struct {
+	deviceID string
+	out      chan []byte
+	final    chan []byte // single terminal event (locked/revoked) flushed BEFORE cancelling Read ctx
+	shutdown chan struct{}
+	once     sync.Once
+	cancel   context.CancelFunc
+}
+
+func (c *wsClient) closeWith(b []byte) {
+	if len(b) > 0 {
+		select {
+		case c.final <- b:
+		default:
+		}
+	}
+	c.once.Do(func() {
+		close(c.shutdown)
+	})
+}
+
+// Manager runs the isolated loopback HTTP/WS server and manages pairing, device auth, nonces, and auditing.
+type Manager struct {
+	cfg   Config
+	now   func() time.Time
+	audit *auditLog
+
+	mu        sync.Mutex
+	enabled   bool
+	locked    bool
+	prefs     Prefs
+	lastErr   string
+	ln        net.Listener
+	srv       *http.Server
+	boundAddr string
+	pairing   *PairingSession
+	pending   map[string]*pendingRequest
+	clients   map[*wsClient]struct{}
+	closed    bool
+}
+
+// New creates a Manager, restores persisted settings (including lock state), and starts listening if enabled.
+func New(cfg Config) (*Manager, error) {
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	m := &Manager{
+		cfg:     cfg,
+		now:     now,
+		audit:   newAuditLog(cfg.StateDir, cfg.Store, now),
+		prefs:   Prefs{RedactSecrets: true, AllowScreenshots: false, MaxDiffLines: DefaultMaxDiffLines, Port: DefaultPort},
+		pending: map[string]*pendingRequest{},
+		clients: map[*wsClient]struct{}{},
+	}
+	if err := m.loadSettings(context.Background()); err != nil {
+		return nil, err
+	}
+	if m.enabled {
+		if err := m.startListener(); err != nil {
+			m.mu.Lock()
+			m.lastErr = err.Error()
+			m.mu.Unlock()
+		}
+	}
+	return m, nil
+}
+
+func (m *Manager) loadSettings(ctx context.Context) error {
+	if m.cfg.Store == nil {
+		return nil
+	}
+	readBool := func(key string, def bool) (bool, error) {
+		v, ok, err := m.cfg.Store.RemoteSetting(ctx, key)
+		if err != nil || !ok {
+			return def, err
+		}
+		return v == "1" || strings.EqualFold(v, "true"), nil
+	}
+	readInt := func(key string, def int) (int, error) {
+		v, ok, err := m.cfg.Store.RemoteSetting(ctx, key)
+		if err != nil || !ok {
+			return def, err
+		}
+		n, perr := strconv.Atoi(v)
+		if perr != nil {
+			return def, nil
+		}
+		return n, nil
+	}
+	var err error
+	if m.enabled, err = readBool(keyEnabled, false); err != nil {
+		return err
+	}
+	if m.locked, err = readBool(keyLocked, false); err != nil {
+		return err
+	}
+	if m.prefs.RedactSecrets, err = readBool(keyRedactSecrets, true); err != nil {
+		return err
+	}
+	if m.prefs.AllowScreenshots, err = readBool(keyAllowScreenshots, false); err != nil {
+		return err
+	}
+	maxDiff, err := readInt(keyMaxDiffLines, DefaultMaxDiffLines)
+	if err != nil {
+		return err
+	}
+	m.prefs.MaxDiffLines = ClampDiffLines(maxDiff)
+	port, err := readInt(keyPort, DefaultPort)
+	if err != nil {
+		return err
+	}
+	if port < MinPort || port > MaxPort {
+		port = DefaultPort
+	}
+	m.prefs.Port = port
+	return nil
+}
+
+func (m *Manager) saveBool(ctx context.Context, key string, val bool) error {
+	if m.cfg.Store == nil {
+		return nil
+	}
+	s := "0"
+	if val {
+		s = "1"
+	}
+	return m.cfg.Store.SetRemoteSetting(ctx, key, s)
+}
+
+func (m *Manager) saveInt(ctx context.Context, key string, val int) error {
+	if m.cfg.Store == nil {
+		return nil
+	}
+	return m.cfg.Store.SetRemoteSetting(ctx, key, strconv.Itoa(val))
+}
+
+// BoundAddr returns the active loopback listener address (e.g. "127.0.0.1:4747"), or "" when stopped.
+func (m *Manager) BoundAddr() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.boundAddr
+}
+
+// AuditFilePath returns the path to the append-only remote audit JSONL file.
+func (m *Manager) AuditFilePath() string {
+	return m.audit.FilePath()
+}
+
+// Handler builds the isolated HTTP handler for tests and the loopback server.
+func (m *Manager) Handler() http.Handler {
+	mux := http.NewServeMux()
+	m.mountPWA(mux)
+	m.mountAPI(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRemoteBody)
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (m *Manager) mountPWA(mux *http.ServeMux) {
+	if m.cfg.UI == nil {
+		return
+	}
+	serveExact := func(name, contentType string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			b, err := fs.ReadFile(m.cfg.UI, name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", contentType)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(b)
+		}
+	}
+	// Strictly allowlist PWA assets only; NEVER serve live.html or arbitrary UI files.
+	mux.HandleFunc("GET /{$}", serveExact("remote.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /remote.html", serveExact("remote.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /manifest.webmanifest", serveExact("manifest.webmanifest", "application/manifest+json; charset=utf-8"))
+	mux.HandleFunc("GET /remote-icon.svg", serveExact("remote-icon.svg", "image/svg+xml"))
+	mux.HandleFunc("GET /sw.js", serveExact("sw.js", "application/javascript; charset=utf-8"))
+	if assets, err := fs.Sub(m.cfg.UI, "assets"); err == nil {
+		mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+	}
+}
+
+func (m *Manager) startListener() error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return errors.New("remote server is closed")
+	}
+	port := m.prefs.Port
+	if m.srv != nil {
+		m.mu.Unlock()
+		return nil
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	if _, _, err := ValidateLoopbackAddr(addr); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	srv := &http.Server{
+		Handler:           m.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	m.ln = ln
+	m.srv = srv
+	m.boundAddr = ln.Addr().String()
+	m.lastErr = ""
+	m.mu.Unlock()
+
+	go func() {
+		err := srv.Serve(ln)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			m.mu.Lock()
+			if m.srv == srv {
+				m.lastErr = err.Error()
+				m.srv = nil
+				m.ln = nil
+				m.boundAddr = ""
+			}
+			m.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+func (m *Manager) stopListener() {
+	m.mu.Lock()
+	srv := m.srv
+	m.srv = nil
+	m.ln = nil
+	m.boundAddr = ""
+	clients := make([]*wsClient, 0, len(m.clients))
+	for c := range m.clients {
+		clients = append(clients, c)
+	}
+	m.clients = map[*wsClient]struct{}{}
+	m.mu.Unlock()
+
+	for _, c := range clients {
+		c.cancel()
+	}
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}
+}
+
+// Close shuts down the isolated remote listener and all active WebSocket clients.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.stopListener()
+}
+
+// ListenOn validates addr strictly as loopback-only and starts the server bound to it.
+func (m *Manager) ListenOn(addr string) error {
+	host, port, err := ValidateLoopbackAddr(addr)
+	if err != nil {
+		return err
+	}
+	m.stopListener()
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return errors.New("remote server is closed")
+	}
+	target := net.JoinHostPort(host, strconv.Itoa(port))
+	ln, err := net.Listen("tcp", target)
+	if err != nil {
+		m.lastErr = err.Error()
+		m.mu.Unlock()
+		return err
+	}
+	srv := &http.Server{Handler: m.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	m.prefs.Port = port
+	m.ln = ln
+	m.srv = srv
+	m.boundAddr = ln.Addr().String()
+	m.lastErr = ""
+	m.mu.Unlock()
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	return nil
+}
+
+// ---- Desktop Control API ----
+
+// DesktopStatus returns the full remote control snapshot for desktop Settings.
+func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
+	m.pruneExpiredLocked()
+	m.mu.Lock()
+	enabled := m.enabled
+	locked := m.locked
+	prefs := m.prefs
+	lastErr := m.lastErr
+	boundAddr := m.boundAddr
+	listening := m.srv != nil
+	var pairing *PairingSession
+	if m.pairing != nil {
+		cp := *m.pairing
+		pairing = &cp
+	}
+	pending := make([]PendingPair, 0, len(m.pending))
+	for _, p := range m.pending {
+		if p.state == "pending" {
+			pending = append(pending, PendingPair{
+				ID:          p.id,
+				Label:       p.label,
+				Addr:        p.addr,
+				UserAgent:   p.ua,
+				RequestedAt: p.createdAt,
+				ExpiresAt:   p.expiresAt,
+			})
+		}
+	}
+	m.mu.Unlock()
+
+	if boundAddr == "" {
+		boundAddr = fmt.Sprintf("127.0.0.1:%d", prefs.Port)
+	}
+	devices := []Device{}
+	audit := []AuditEntry{}
+	if m.cfg.Store != nil {
+		drows, err := m.cfg.Store.RemoteDevices(ctx)
+		if err != nil {
+			return DesktopStatus{}, err
+		}
+		for _, d := range drows {
+			devices = append(devices, deviceView(d))
+		}
+		arows, err := m.cfg.Store.RemoteAudit(ctx, 20)
+		if err != nil {
+			return DesktopStatus{}, err
+		}
+		for _, r := range arows {
+			audit = append(audit, AuditEntry{
+				ID:     r.ID,
+				At:     r.TS,
+				Actor:  r.Actor,
+				Action: r.Action,
+				Target: r.Target,
+				Result: r.Result,
+				Detail: r.Detail,
+			})
+		}
+	}
+	runState := "off"
+	switch {
+	case locked:
+		runState = "locked"
+	case lastErr != "":
+		runState = "error"
+	case listening:
+		runState = "listening"
+	}
+	ts := CheckTailscale(ctx, prefs.Port)
+	return DesktopStatus{
+		Enabled:   enabled,
+		State:     runState,
+		Running:   listening,
+		Listening: listening,
+		Locked:    locked,
+		Addr:      boundAddr,
+		Port:      prefs.Port,
+		Error:     lastErr,
+		Prefs:     prefs,
+		Tailscale: ts,
+		Pairing:   pairing,
+		Pending:   pending,
+		Devices:   devices,
+		Audit:     audit,
+	}, nil
+}
+
+// SetEnabled enables or disables the remote listener (and optionally updates the loopback port).
+func (m *Manager) SetEnabled(ctx context.Context, enabled bool, port int) (DesktopStatus, error) {
+	if port != 0 {
+		if port < MinPort || port > MaxPort {
+			return DesktopStatus{}, errBadPort
+		}
+	}
+	m.mu.Lock()
+	oldPort := m.prefs.Port
+	if port != 0 {
+		m.prefs.Port = port
+	}
+	m.enabled = enabled
+	m.mu.Unlock()
+
+	if err := m.saveBool(ctx, keyEnabled, enabled); err != nil {
+		return DesktopStatus{}, err
+	}
+	if port != 0 {
+		if err := m.saveInt(ctx, keyPort, port); err != nil {
+			return DesktopStatus{}, err
+		}
+		if port != oldPort && enabled {
+			m.stopListener()
+		}
+	}
+	if enabled {
+		if err := m.startListener(); err != nil {
+			m.mu.Lock()
+			m.lastErr = err.Error()
+			m.mu.Unlock()
+			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "error", err.Error())
+		} else {
+			m.audit.Record(ctx, "desktop", "enable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "ok", "")
+		}
+	} else {
+		m.stopListener()
+		m.cancelPairingInternal()
+		m.audit.Record(ctx, "desktop", "disable", fmt.Sprintf("127.0.0.1:%d", m.prefs.Port), "ok", "")
+	}
+	return m.DesktopStatus(ctx)
+}
+
+// SetPrefs updates privacy and listener preferences.
+func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots *bool, maxDiffLines, port *int) (DesktopStatus, error) {
+	if port != nil && (*port < MinPort || *port > MaxPort) {
+		return DesktopStatus{}, errBadPort
+	}
+	m.mu.Lock()
+	oldPort := m.prefs.Port
+	wasEnabled := m.enabled
+	if redactSecrets != nil {
+		m.prefs.RedactSecrets = *redactSecrets
+	}
+	if allowScreenshots != nil {
+		m.prefs.AllowScreenshots = *allowScreenshots
+	}
+	if maxDiffLines != nil {
+		m.prefs.MaxDiffLines = ClampDiffLines(*maxDiffLines)
+	}
+	if port != nil {
+		m.prefs.Port = *port
+	}
+	prefs := m.prefs
+	m.mu.Unlock()
+
+	if redactSecrets != nil {
+		_ = m.saveBool(ctx, keyRedactSecrets, prefs.RedactSecrets)
+	}
+	if allowScreenshots != nil {
+		_ = m.saveBool(ctx, keyAllowScreenshots, prefs.AllowScreenshots)
+	}
+	if maxDiffLines != nil {
+		_ = m.saveInt(ctx, keyMaxDiffLines, prefs.MaxDiffLines)
+	}
+	if port != nil {
+		_ = m.saveInt(ctx, keyPort, prefs.Port)
+		if wasEnabled && *port != oldPort {
+			m.stopListener()
+			if err := m.startListener(); err != nil {
+				m.mu.Lock()
+				m.lastErr = err.Error()
+				m.mu.Unlock()
+			}
+		}
+	}
+	m.audit.Record(ctx, "desktop", "prefs", "", "ok", fmt.Sprintf("redact=%t screenshots=%t maxDiff=%d port=%d", prefs.RedactSecrets, prefs.AllowScreenshots, prefs.MaxDiffLines, prefs.Port))
+	return m.DesktopStatus(ctx)
+}
+
+// StartPairing generates a fresh 8-char Crockford base32 pairing code (5-min TTL, max 5 failed attempts).
+func (m *Manager) StartPairing(ctx context.Context) (DesktopStatus, error) {
+	m.mu.Lock()
+	locked := m.locked
+	m.mu.Unlock()
+	if locked {
+		return DesktopStatus{}, errors.New("remote access is locked; unlock it first")
+	}
+	code, err := GeneratePairingCode()
+	if err != nil {
+		return DesktopStatus{}, err
+	}
+	exp := m.now().Add(PairingTTL).UnixMilli()
+	m.mu.Lock()
+	m.pairing = &PairingSession{Code: code, ExpiresAt: exp, FailedAttempts: 0, MaxAttempts: MaxPairingFails}
+	m.mu.Unlock()
+	m.audit.Record(ctx, "desktop", "pair/start", "", "ok", "")
+	return m.DesktopStatus(ctx)
+}
+
+// CancelPairing cancels the active pairing code and expires any pending requests.
+func (m *Manager) CancelPairing(ctx context.Context) (DesktopStatus, error) {
+	m.cancelPairingInternal()
+	m.audit.Record(ctx, "desktop", "pair/cancel", "", "ok", "")
+	return m.DesktopStatus(ctx)
+}
+
+func (m *Manager) cancelPairingInternal() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pairing = nil
+	for _, p := range m.pending {
+		if p.state == "pending" {
+			p.state = "expired"
+		}
+	}
+}
+
+// DecidePairing explicitly trusts or denies a pending pairing request on the desktop. Default scope is "read".
+func (m *Manager) DecidePairing(ctx context.Context, pendingID string, trust bool, label, scope string) (DesktopStatus, error) {
+	m.pruneExpiredLocked()
+	m.mu.Lock()
+	req := m.pending[pendingID]
+	if req == nil || req.state != "pending" {
+		m.mu.Unlock()
+		return DesktopStatus{}, errors.New("pairing request is no longer pending")
+	}
+	if !trust {
+		req.state = "denied"
+		m.mu.Unlock()
+		m.audit.Record(ctx, "desktop", "pair/deny", FormatMaskedID(pendingID), "ok", req.label)
+		return m.DesktopStatus(ctx)
+	}
+	if scope == "" {
+		scope = ScopeRead
+	}
+	if !ValidScope(scope) {
+		m.mu.Unlock()
+		return DesktopStatus{}, fmt.Errorf("invalid scope %q", scope)
+	}
+	finalLabel := strings.TrimSpace(label)
+	if finalLabel == "" {
+		finalLabel = req.label
+	}
+	if finalLabel == "" {
+		finalLabel = "Remote device"
+	}
+	rawToken, tokenHash, err := GenerateToken()
+	if err != nil {
+		m.mu.Unlock()
+		return DesktopStatus{}, err
+	}
+	devID := rand.Text()
+	nowMS := m.now().UnixMilli()
+	row := store.RemoteDevice{
+		ID:        devID,
+		Label:     finalLabel,
+		TokenHash: tokenHash,
+		Scope:     scope,
+		State:     "active",
+		Addr:      req.addr,
+		UA:        req.ua,
+		CreatedAt: nowMS,
+		LastSeen:  nowMS,
+	}
+	m.mu.Unlock()
+
+	if m.cfg.Store != nil {
+		if err := m.cfg.Store.SaveRemoteDevice(ctx, row); err != nil {
+			return DesktopStatus{}, err
+		}
+	}
+	dev := deviceView(row)
+	m.mu.Lock()
+	locked := m.locked
+	prefs := m.prefs
+	me := &MeResponse{
+		ID:               dev.ID,
+		Label:            dev.Label,
+		Scope:            dev.Scope,
+		Locked:           locked,
+		AllowScreenshots: prefs.AllowScreenshots,
+		RedactSecrets:    prefs.RedactSecrets,
+	}
+	cur := m.pending[pendingID]
+	approved := cur != nil && cur.state == "pending" && !locked
+	if approved {
+		cur.state = "approved"
+		cur.token = rawToken
+		cur.device = me
+		// Burn pairing code after explicit approval so one code never silently pairs extra devices.
+		m.pairing = nil
+	}
+	m.mu.Unlock()
+
+	if !approved {
+		if m.cfg.Store != nil {
+			_, _ = m.cfg.Store.RevokeRemoteDevice(ctx, dev.ID, nowMS)
+		}
+		return DesktopStatus{}, errors.New("pairing request was canceled or locked")
+	}
+
+	m.audit.Record(ctx, "desktop", "pair/trust", dev.MaskedID, "ok", fmt.Sprintf("label=%q scope=%s", dev.Label, dev.Scope))
+	return m.DesktopStatus(ctx)
+}
+
+// SetDeviceScope changes an active paired device's scope.
+func (m *Manager) SetDeviceScope(ctx context.Context, id, scope string) (DesktopStatus, error) {
+	if !ValidScope(scope) {
+		return DesktopStatus{}, fmt.Errorf("invalid scope %q", scope)
+	}
+	if m.cfg.Store == nil {
+		return DesktopStatus{}, errors.New("store unavailable")
+	}
+	ok, err := m.cfg.Store.SetRemoteDeviceScope(ctx, id, scope)
+	if err != nil {
+		return DesktopStatus{}, err
+	}
+	if !ok {
+		return DesktopStatus{}, errors.New("device not found")
+	}
+	m.audit.Record(ctx, "desktop", "device/scope", FormatMaskedID(id), "ok", scope)
+	return m.DesktopStatus(ctx)
+}
+
+// RevokeDevice revokes a paired device, invalidates its unused nonces, and drops its WebSocket connections.
+func (m *Manager) RevokeDevice(ctx context.Context, id string) (DesktopStatus, error) {
+	if m.cfg.Store == nil {
+		return DesktopStatus{}, errors.New("store unavailable")
+	}
+	nowMS := m.now().UnixMilli()
+	ok, err := m.cfg.Store.RevokeRemoteDevice(ctx, id, nowMS)
+	if err != nil {
+		return DesktopStatus{}, err
+	}
+	if !ok {
+		return DesktopStatus{}, errors.New("device not found")
+	}
+	_ = m.cfg.Store.ExpireRemoteNoncesForDevice(ctx, id, nowMS)
+	m.disconnectDevice(id, WSMessage{Type: "revoked", Data: map[string]string{"id": id}})
+	m.audit.Record(ctx, "desktop", "device/revoke", FormatMaskedID(id), "ok", "")
+	return m.DesktopStatus(ctx)
+}
+
+// Lock immediately locks remote access, persists lock state across restart, cancels pairing, expires all nonces, and disconnects WS clients.
+func (m *Manager) Lock(ctx context.Context, actor string) (DesktopStatus, error) {
+	if actor == "" {
+		actor = "desktop"
+	}
+	m.mu.Lock()
+	m.locked = true
+	m.mu.Unlock()
+	if err := m.saveBool(ctx, keyLocked, true); err != nil {
+		return DesktopStatus{}, err
+	}
+	m.cancelPairingInternal()
+	if m.cfg.Store != nil {
+		_ = m.cfg.Store.ExpireAllRemoteNonces(ctx, m.now().UnixMilli())
+	}
+	m.broadcastAndClose(WSMessage{Type: "locked", Data: map[string]bool{"locked": true}})
+	m.audit.Record(ctx, actor, "lock", "remote", "ok", "")
+	return m.DesktopStatus(ctx)
+}
+
+// Unlock clears the persisted remote lock (desktop-only!).
+func (m *Manager) Unlock(ctx context.Context) (DesktopStatus, error) {
+	m.mu.Lock()
+	m.locked = false
+	m.mu.Unlock()
+	if err := m.saveBool(ctx, keyLocked, false); err != nil {
+		return DesktopStatus{}, err
+	}
+	m.audit.Record(ctx, "desktop", "unlock", "remote", "ok", "")
+	return m.DesktopStatus(ctx)
+}
+
+// ClearAudit removes older SQLite audit preview rows while keeping keepLatest (default 20). The JSONL file remains append-only.
+func (m *Manager) ClearAudit(ctx context.Context, keepLatest int) (DesktopStatus, error) {
+	if m.cfg.Store != nil {
+		if _, err := m.cfg.Store.ClearRemoteAudit(ctx, keepLatest); err != nil {
+			return DesktopStatus{}, err
+		}
+	}
+	m.audit.Record(ctx, "desktop", "audit/clear", "", "ok", fmt.Sprintf("keep=%d", keepLatest))
+	return m.DesktopStatus(ctx)
+}
+
+// Notify broadcasts an event to all connected remote WebSocket clients without blocking.
+func (m *Manager) Notify(kind string, data any) {
+	b, err := json.Marshal(WSMessage{Type: kind, Data: data})
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for c := range m.clients {
+		select {
+		case c.out <- b:
+		default:
+			c.cancel()
+		}
+	}
+}
+
+// ExpireEntry invalidates unused nonces for a specific thread entry (e.g., when answered on desktop).
+func (m *Manager) ExpireEntry(threadID string, entryID int) {
+	if m.cfg.Store != nil {
+		_ = m.cfg.Store.ExpireRemoteNoncesForEntry(context.Background(), threadID, entryID, m.now().UnixMilli())
+	}
+}
+
+// ExpireThread invalidates unused nonces for a thread (e.g., when stopped or finished).
+func (m *Manager) ExpireThread(threadID string) {
+	if m.cfg.Store != nil {
+		_ = m.cfg.Store.ExpireRemoteNoncesForThread(context.Background(), threadID, m.now().UnixMilli())
+	}
+}
+
+func (m *Manager) disconnectDevice(deviceID string, msg WSMessage) {
+	b, _ := json.Marshal(msg)
+	m.mu.Lock()
+	var drop []*wsClient
+	for c := range m.clients {
+		if c.deviceID == deviceID {
+			drop = append(drop, c)
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range drop {
+		c.closeWith(b)
+	}
+}
+
+func (m *Manager) broadcastAndClose(msg WSMessage) {
+	b, _ := json.Marshal(msg)
+	m.mu.Lock()
+	drop := make([]*wsClient, 0, len(m.clients))
+	for c := range m.clients {
+		drop = append(drop, c)
+	}
+	m.clients = map[*wsClient]struct{}{}
+	m.mu.Unlock()
+	for _, c := range drop {
+		c.closeWith(b)
+	}
+}
+
+func (m *Manager) pruneExpiredLocked() {
+	nowMS := m.now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pairing != nil && m.pairing.ExpiresAt <= nowMS {
+		m.pairing = nil
+	}
+	for id, p := range m.pending {
+		if p.expiresAt <= nowMS {
+			if p.state == "pending" {
+				p.state = "expired"
+			}
+			// Drop stale entries 10 minutes past expiry to bound memory.
+			if p.expiresAt+10*60*1000 <= nowMS {
+				delete(m.pending, id)
+			}
+		}
+	}
+}
+
+// ---- Remote HTTP/WS API ----
+
+func (m *Manager) mountAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /remote/api/health", m.handleHealth)
+	mux.HandleFunc("POST /remote/api/pair", m.handlePair)
+	mux.HandleFunc("GET /remote/api/pair/status", m.handlePairStatus)
+	mux.HandleFunc("GET /remote/api/me", m.handleMe)
+	mux.HandleFunc("POST /remote/api/lock", m.handleLock)
+	mux.HandleFunc("POST /remote/api/logout", m.handleLogout)
+	mux.HandleFunc("GET /remote/api/state", m.handleState)
+	mux.HandleFunc("POST /remote/api/project/open", m.handleProjectOpen)
+	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
+	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
+	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
+	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
+	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
+	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
+	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
+	mux.HandleFunc("GET /remote/ws", m.handleWS)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeRemoteJSON(r *http.Request, v any) error {
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(ct) != "application/json" {
+		return errors.New("send JSON")
+	}
+	return json.NewDecoder(r.Body).Decode(v)
+}
+
+func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope string, allowLocked bool, requireCSRF bool) (store.RemoteDevice, bool) {
+	if requireCSRF && !checkCSRF(r) {
+		writeErr(w, http.StatusForbidden, "Missing or invalid CSRF header or origin.")
+		return store.RemoteDevice{}, false
+	}
+	tok := extractToken(r)
+	if tok == "" {
+		writeErr(w, http.StatusUnauthorized, "Authentication required.")
+		return store.RemoteDevice{}, false
+	}
+	if m.cfg.Store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Store unavailable.")
+		return store.RemoteDevice{}, false
+	}
+	dev, ok, err := m.cfg.Store.RemoteDeviceByTokenHash(r.Context(), HashToken(tok))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to verify device.")
+		return store.RemoteDevice{}, false
+	}
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "Invalid or revoked device token.")
+		return store.RemoteDevice{}, false
+	}
+	m.mu.Lock()
+	locked := m.locked
+	m.mu.Unlock()
+	if locked && !allowLocked {
+		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from Weft on your Mac.")
+		return store.RemoteDevice{}, false
+	}
+	if needScope != "" && !ScopeAllows(dev.Scope, needScope) {
+		m.audit.Record(r.Context(), dev.Label, r.Method+" "+r.URL.Path, needScope, "denied", "insufficient scope: "+dev.Scope)
+		writeErr(w, http.StatusForbidden, "Device scope does not allow this action.")
+		return store.RemoteDevice{}, false
+	}
+	_ = m.cfg.Store.TouchRemoteDevice(r.Context(), dev.ID, m.now().UnixMilli())
+	return dev, true
+}
+
+func (m *Manager) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	m.pruneExpiredLocked()
+	m.mu.Lock()
+	locked := m.locked
+	pairingOpen := m.pairing != nil && !locked
+	m.mu.Unlock()
+	writeJSON(w, http.StatusOK, HealthResponse{OK: true, Locked: locked, PairingOpen: pairingOpen})
+}
+
+func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
+	if !checkCSRF(r) {
+		writeErr(w, http.StatusForbidden, "Missing or invalid CSRF header or origin.")
+		return
+	}
+	m.pruneExpiredLocked()
+	var in struct {
+		Code  string `json:"code"`
+		Label string `json:"label"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	code, validFormat := NormalizePairingCode(in.Code)
+
+	m.mu.Lock()
+	if m.locked {
+		m.mu.Unlock()
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if m.pairing == nil {
+		m.mu.Unlock()
+		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
+		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings → Remote on your Mac.")
+		return
+	}
+	match := validFormat && subtle.ConstantTimeCompare([]byte(code), []byte(m.pairing.Code)) == 1
+	if !match {
+		m.pairing.FailedAttempts++
+		fails := m.pairing.FailedAttempts
+		burned := fails >= m.pairing.MaxAttempts
+		if burned {
+			m.pairing = nil
+		}
+		m.mu.Unlock()
+		if burned {
+			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "locked", "too many failed attempts; code burned")
+			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on your Mac.")
+			return
+		}
+		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", fmt.Sprintf("invalid code (%d/%d)", fails, MaxPairingFails))
+		writeErr(w, http.StatusForbidden, "Invalid pairing code.")
+		return
+	}
+	pollToken, pollHash, err := GenerateToken()
+	if err != nil {
+		m.mu.Unlock()
+		writeErr(w, http.StatusInternalServerError, "Failed to generate pairing session.")
+		return
+	}
+	nowMS := m.now().UnixMilli()
+	exp := m.pairing.ExpiresAt
+	label := strings.TrimSpace(in.Label)
+	if label == "" {
+		label = "Remote device"
+	}
+	if len(label) > 64 {
+		label = label[:64]
+	}
+	ua := r.UserAgent()
+	if len(ua) > 160 {
+		ua = ua[:160]
+	}
+	pendingID := rand.Text()
+	m.pending[pendingID] = &pendingRequest{
+		id:        pendingID,
+		label:     label,
+		addr:      r.RemoteAddr,
+		ua:        ua,
+		pollHash:  pollHash,
+		createdAt: nowMS,
+		expiresAt: exp,
+		state:     "pending",
+	}
+	m.mu.Unlock()
+
+	m.audit.Record(r.Context(), r.RemoteAddr, "pair/request", FormatMaskedID(pendingID), "pending", label)
+	writeJSON(w, http.StatusAccepted, PairResponse{PendingID: pendingID, PollToken: pollToken, ExpiresAt: exp})
+}
+
+func (m *Manager) handlePairStatus(w http.ResponseWriter, r *http.Request) {
+	m.pruneExpiredLocked()
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	tok := extractToken(r)
+	if id == "" || tok == "" {
+		writeErr(w, http.StatusUnauthorized, "Missing pairing id or poll token.")
+		return
+	}
+	gotHash := HashToken(tok)
+	m.mu.Lock()
+	req := m.pending[id]
+	if req == nil || subtle.ConstantTimeCompare([]byte(gotHash), []byte(req.pollHash)) != 1 {
+		m.mu.Unlock()
+		writeErr(w, http.StatusUnauthorized, "Invalid pairing session.")
+		return
+	}
+	resp := PairStatusResponse{State: req.state}
+	if req.state == "approved" && req.token != "" {
+		resp.Token = req.token
+		resp.Device = req.device
+		req.token = "" // deliver raw token exactly once
+	}
+	m.mu.Unlock()
+	if resp.Token != "" {
+		setSessionCookie(w, r, resp.Token)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (m *Manager) handleMe(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, true, false)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	locked := m.locked
+	prefs := m.prefs
+	m.mu.Unlock()
+	writeJSON(w, http.StatusOK, MeResponse{
+		ID:               dev.ID,
+		Label:            dev.Label,
+		Scope:            dev.Scope,
+		Locked:           locked,
+		AllowScreenshots: prefs.AllowScreenshots,
+		RedactSecrets:    prefs.RedactSecrets,
+	})
+}
+
+func (m *Manager) handleLock(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, true, true)
+	if !ok {
+		return
+	}
+	if _, err := m.Lock(r.Context(), dev.Label); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to lock remote access.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "locked": true})
+}
+
+func (m *Manager) handleLogout(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, true, true)
+	if !ok {
+		return
+	}
+	nowMS := m.now().UnixMilli()
+	_, _ = m.cfg.Store.RevokeRemoteDevice(r.Context(), dev.ID, nowMS)
+	_ = m.cfg.Store.ExpireRemoteNoncesForDevice(r.Context(), dev.ID, nowMS)
+	m.disconnectDevice(dev.ID, WSMessage{Type: "revoked", Data: map[string]string{"id": dev.ID}})
+	clearSessionCookie(w, r)
+	m.audit.Record(r.Context(), dev.Label, "logout", FormatMaskedID(dev.ID), "ok", "")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) mintGateNonces(ctx context.Context, deviceID string, gates []GateView) ([]GateView, error) {
+	out := make([]GateView, 0, len(gates))
+	now := m.now()
+	exp := now.Add(NonceTTL).UnixMilli()
+	for _, g := range gates {
+		if g.Forbidden {
+			continue
+		}
+		if g.WordsSHA256 == "" {
+			g.WordsSHA256 = HashWords(g.Words)
+		}
+		choices := make([]GateChoice, 0, len(g.Choices))
+		for _, c := range g.Choices {
+			if IsChoiceForbidden(c.Kind) || IsChoiceForbidden(c.ID) {
+				continue
+			}
+			nonce, _, err := GenerateToken()
+			if err != nil {
+				return nil, err
+			}
+			if m.cfg.Store != nil {
+				if err := m.cfg.Store.PutRemoteNonce(ctx, store.RemoteNonce{
+					Nonce:       nonce,
+					DeviceID:    deviceID,
+					ProjectID:   g.ProjectID,
+					ThreadID:    g.ThreadID,
+					EntryID:     g.EntryID,
+					ChoiceID:    c.ID,
+					WordsSHA256: g.WordsSHA256,
+					ExpiresAt:   exp,
+				}); err != nil {
+					return nil, err
+				}
+			}
+			c.Nonce = nonce
+			choices = append(choices, c)
+		}
+		if len(choices) == 0 {
+			continue
+		}
+		g.Choices = choices
+		g.Nonce = choices[0].Nonce
+		g.ExpiresAt = exp
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+func (m *Manager) handleState(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	if m.cfg.Host == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Host unavailable.")
+		return
+	}
+	st, err := m.cfg.Host.State(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	for i := range st.PendingGates {
+		st.PendingGates[i].Words, _ = RedactText(st.PendingGates[i].Words, redact)
+		st.PendingGates[i].Command, _ = RedactText(st.PendingGates[i].Command, redact)
+		st.PendingGates[i].Action, _ = RedactText(st.PendingGates[i].Action, redact)
+	}
+	st.PendingGates, err = m.mintGateNonces(r.Context(), dev.ID, st.PendingGates)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
+		return
+	}
+	if st.Projects == nil {
+		st.Projects = []store.Project{}
+	}
+	if st.Threads == nil {
+		st.Threads = []ThreadSummary{}
+	}
+	if st.PendingGates == nil {
+		st.PendingGates = []GateView{}
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (m *Manager) handleProjectOpen(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Folder string `json:"folder"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	if strings.TrimSpace(in.Folder) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing project folder.")
+		return
+	}
+	st, err := m.cfg.Host.OpenProject(r.Context(), in.Folder)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "project/open", in.Folder, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "project/open", in.Folder, "ok", "")
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (m *Manager) handleThread(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	detail, err := m.cfg.Host.Thread(r.Context(), id, redact)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	detail.Gates, err = m.mintGateNonces(r.Context(), dev.ID, detail.Gates)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
+		return
+	}
+	if detail.Entries == nil {
+		detail.Entries = []EntryView{}
+	}
+	if detail.Gates == nil {
+		detail.Gates = []GateView{}
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Nonce    string   `json:"nonce"`
+		Choice   string   `json:"choice"`
+		Text     string   `json:"text"`
+		Selected []string `json:"selected"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	if strings.TrimSpace(in.Nonce) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing approval nonce.")
+		return
+	}
+	if IsChoiceForbidden(in.Choice) || IsHardDeniedAction(in.Choice) {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", in.Choice, "denied", "forbidden choice")
+		writeErr(w, http.StatusForbidden, "This choice is forbidden over remote access.")
+		return
+	}
+	nowMS := m.now().UnixMilli()
+	rec, consumed, err := m.cfg.Store.ConsumeRemoteNonce(r.Context(), in.Nonce, dev.ID, nowMS)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to consume nonce.")
+		return
+	}
+	if !consumed {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", FormatMaskedID(in.Nonce), "denied", "nonce invalid, expired, or already used")
+		writeErr(w, http.StatusConflict, "This approval link has expired or was already used.")
+		return
+	}
+	if IsChoiceForbidden(rec.ChoiceID) || (in.Choice != "" && in.Choice != rec.ChoiceID) {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "choice mismatch or forbidden")
+		writeErr(w, http.StatusForbidden, "Approval choice does not match nonce binding.")
+		return
+	}
+
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	gate, exists, err := m.cfg.Host.PendingGate(r.Context(), rec.ProjectID, rec.ThreadID, rec.EntryID, redact)
+	if err != nil || !exists {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "gate gone")
+		writeErr(w, http.StatusConflict, "This request is no longer waiting for an answer.")
+		return
+	}
+	if gate.Forbidden {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "hard-denied action")
+		writeErr(w, http.StatusForbidden, "This action is forbidden over remote access.")
+		return
+	}
+	if gate.WordsSHA256 == "" {
+		gate.WordsSHA256 = HashWords(gate.Words)
+	}
+	if gate.WordsSHA256 != rec.WordsSHA256 {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "prompt hash mismatch (TOCTOU)")
+		writeErr(w, http.StatusConflict, "The pending request changed before your answer arrived.")
+		return
+	}
+
+	err = m.cfg.Host.AnswerGate(r.Context(), GateAnswerInput{
+		ProjectID:   rec.ProjectID,
+		ThreadID:    rec.ThreadID,
+		EntryID:     rec.EntryID,
+		ChoiceID:    rec.ChoiceID,
+		WordsSHA256: rec.WordsSHA256,
+		Text:        in.Text,
+		Selected:    in.Selected,
+	})
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, ErrForbiddenAction) {
+			status = http.StatusForbidden
+		}
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", fmt.Sprintf("%s#%d", rec.ThreadID, rec.EntryID), "error", err.Error())
+		writeErr(w, status, err.Error())
+		return
+	}
+	_ = m.cfg.Store.ExpireRemoteNoncesForEntry(r.Context(), rec.ThreadID, rec.EntryID, nowMS)
+	m.audit.Record(r.Context(), dev.Label, "gate/answer", fmt.Sprintf("%s#%d", rec.ThreadID, rec.EntryID), "ok", rec.ChoiceID)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleThreadStop(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id.")
+		return
+	}
+	if err := m.cfg.Host.StopThread(r.Context(), in.ID); err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/stop", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.ExpireThread(in.ID)
+	m.audit.Record(r.Context(), dev.Label, "thread/stop", in.ID, "ok", "")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		AgentID string `json:"agentId"`
+		Text    string `json:"text"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/new", th.ID, "ok", "")
+	writeJSON(w, http.StatusOK, map[string]any{"thread": th})
+}
+
+func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id.")
+		return
+	}
+	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text); err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "ok", "")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleDiffs(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	if threadID == "" {
+		writeErr(w, http.StatusBadRequest, "Missing threadId.")
+		return
+	}
+	raw, err := m.cfg.Host.Diffs(r.Context(), threadID)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	maxLines := m.prefs.MaxDiffLines
+	m.mu.Unlock()
+	files := make([]DiffFileView, 0, len(raw))
+	for _, f := range raw {
+		patch, wasRedacted, truncated := RedactDiff(f.Path, f.Patch, maxLines, redact)
+		files = append(files, DiffFileView{
+			Path:      f.Path,
+			Added:     f.Added,
+			Removed:   f.Removed,
+			Patch:     patch,
+			Redacted:  wasRedacted,
+			Truncated: truncated,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+}
+
+func (m *Manager) handleScreenshot(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	allowed := m.prefs.AllowScreenshots
+	m.mu.Unlock()
+	if !allowed {
+		m.audit.Record(r.Context(), dev.Label, "screenshot", "", "denied", "disabled")
+		writeErr(w, http.StatusForbidden, "Screenshots are disabled in Settings → Remote.")
+		return
+	}
+	png, err := m.cfg.Host.Screenshot(r.Context())
+	if err != nil {
+		if errors.Is(err, ErrNoWindow) {
+			writeErr(w, http.StatusConflict, "Weft's desktop window is not open.")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "screenshot", "", "ok", fmt.Sprintf("%d bytes", len(png)))
+	w.Header().Set("Content-Type", "image/png")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(png)
+}
+
+func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
+	if !checkSameOrigin(r) {
+		writeErr(w, http.StatusForbidden, "Origin not allowed.")
+		return
+	}
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	opts := &websocket.AcceptOptions{InsecureSkipVerify: true} // we already enforced checkSameOrigin above (handles Tailscale Serve forwarded hosts)
+	c, err := websocket.Accept(w, r, opts)
+	if err != nil {
+		return
+	}
+	defer func() { _ = c.CloseNow() }()
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	cl := &wsClient{
+		deviceID: dev.ID,
+		out:      make(chan []byte, 128),
+		final:    make(chan []byte, 1),
+		shutdown: make(chan struct{}),
+		cancel:   cancel,
+	}
+	m.mu.Lock()
+	if m.locked {
+		m.mu.Unlock()
+		return
+	}
+	m.clients[cl] = struct{}{}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.clients, cl)
+		m.mu.Unlock()
+	}()
+
+	go func() {
+		defer cancel()
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	flushFinal := func() {
+		select {
+		case b := <-cl.final:
+			wctx, wcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = c.Write(wctx, websocket.MessageText, b)
+			wcancel()
+			_ = c.Close(websocket.StatusPolicyViolation, "session ended")
+		default:
+		}
+		cancel()
+	}
+	for {
+		select {
+		case <-cl.shutdown:
+			flushFinal()
+			return
+		case <-ctx.Done():
+			flushFinal()
+			return
+		case b := <-cl.out:
+			wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+			err := c.Write(wctx, websocket.MessageText, b)
+			wcancel()
+			if err != nil {
+				return
+			}
+		}
+	}
+}

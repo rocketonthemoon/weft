@@ -105,6 +105,45 @@ var steps = []string{
 		body TEXT NOT NULL
 	) STRICT;
 	CREATE INDEX schedules_of_project ON schedules (project_id, id);`,
+	// Remote PWA access: settings, paired devices (SHA-256 token hashes only), single-use nonces, and audit preview rows.
+	`CREATE TABLE remote_settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	) STRICT, WITHOUT ROWID;
+	CREATE TABLE remote_devices (
+		id TEXT PRIMARY KEY,
+		label TEXT NOT NULL,
+		token_hash TEXT NOT NULL UNIQUE,
+		scope TEXT NOT NULL,
+		state TEXT NOT NULL,
+		addr TEXT NOT NULL DEFAULT '',
+		ua TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		last_seen INTEGER NOT NULL,
+		revoked_at INTEGER NOT NULL DEFAULT 0
+	) STRICT;
+	CREATE TABLE remote_nonces (
+		nonce TEXT PRIMARY KEY,
+		device_id TEXT NOT NULL,
+		project_id INTEGER NOT NULL,
+		thread_id TEXT NOT NULL,
+		entry_id INTEGER NOT NULL,
+		choice_id TEXT NOT NULL,
+		words_sha256 TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		used_at INTEGER NOT NULL DEFAULT 0
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX remote_nonces_thread ON remote_nonces (thread_id, entry_id);
+	CREATE TABLE remote_audit (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		ts INTEGER NOT NULL,
+		actor TEXT NOT NULL,
+		action TEXT NOT NULL,
+		target TEXT NOT NULL,
+		result TEXT NOT NULL,
+		detail TEXT NOT NULL DEFAULT ''
+	) STRICT;
+	CREATE INDEX remote_audit_ts ON remote_audit (id DESC);`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.

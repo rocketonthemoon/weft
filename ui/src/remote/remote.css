@@ -1,0 +1,389 @@
+/* The look of weft remote: "Over and under", matching ui/src/live/live.css 1:1.
+   Sharp 0–2px geometry, flat surfaces, 1px hairlines, no drop shadows or glassmorphism.
+   Thumb-friendly >=44px tap targets and iOS safe-area insets. */
+:root {
+  color-scheme: dark;
+  --ink: #dadad8;
+  --ink-hi: #f1f0ed;
+  --ink-2: #c4c4c1;
+  --ink-3: #a6a6a3;
+  --off: #8c8c89;
+  --panel: #131313;
+  --bg: #191919;
+  --field: #0b0b0b;
+  --well: #0b0b0b;
+  --raised: #1f1f1f;
+  --over: #2e2e2e;
+  --table: #383838;
+  --line: #2e2e2e;
+  --line-2: #505050;
+  --rib: #505050;
+  --edge: #7a7a7a;
+  --edge-2: #8e8e8c;
+  --edge-3: #9a9a98;
+  --edge-off: #4a4a4a;
+  --hover: rgb(255 255 255 / 6%);
+  --hover-2: rgb(255 255 255 / 11%);
+  --sel: #2e2e2e;
+  --blue: #f1f0ed;
+  --blue-hover: #fff;
+  --on: #131313;
+  --focus: #f1f0ed;
+  --orchil: #e59bcb;
+  --weld: #e8c95f;
+  --madder: #f68c74;
+  --lichen: #9dcb8e;
+  --type: #9ecbff;
+  --red: var(--madder);
+  --added: #35502f;
+  --taken: #64352b;
+  --bad: #40241d;
+  --warn: #373014;
+  --mono: "JetBrains Mono Variable", Menlo, Consolas, monospace;
+  --seam-across: linear-gradient(transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px);
+  --weld-bar: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat;
+  --madder-bar: linear-gradient(var(--madder), var(--madder)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--madder), var(--madder)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--madder), var(--madder)) 0 7px / 100% 1px no-repeat;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink: #262624;
+  --ink-hi: #111110;
+  --ink-2: #3d3d3a;
+  --ink-3: #5b5b57;
+  --off: #7a7a75;
+  --panel: #f5f4f0;
+  --bg: #ecebe6;
+  --field: #ffffff;
+  --well: #faf9f6;
+  --raised: #e5e4de;
+  --over: #dcdbd4;
+  --table: #d0cfc8;
+  --line: #d4d3cc;
+  --line-2: #b5b4ac;
+  --rib: #b5b4ac;
+  --edge: #8a8a83;
+  --edge-2: #76766f;
+  --edge-3: #66665f;
+  --edge-off: #c2c1ba;
+  --hover: rgb(0 0 0 / 5%);
+  --hover-2: rgb(0 0 0 / 9%);
+  --sel: #dcdbd4;
+  --blue: #111110;
+  --blue-hover: #000000;
+  --on: #f5f4f0;
+  --focus: #111110;
+  --orchil: #9e3d7a;
+  --weld: #8c6a00;
+  --madder: #b83a22;
+  --lichen: #2d6a22;
+  --type: #1a5b9c;
+  --red: var(--madder);
+  --added: #d4e8cf;
+  --taken: #f4d4cc;
+  --bad: #f8e2dc;
+  --warn: #f5eccb;
+}
+
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("inter-ui/variable/InterVariable.woff2") format("woff2");
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+body {
+  font: 14px/20px Inter, system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv11", "cv05", "ss03", "tnum";
+  font-optical-sizing: none;
+  overscroll-behavior: none;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--mono);
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+button.btn-primary:focus-visible {
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--edge);
+  color: var(--ink-hi);
+}
+
+::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+/* Unified sharp native select matching desktop Weft .picker */
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.picker > .codicon-chevron-down {
+  position: absolute;
+  right: 12px;
+  font-size: 14px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+.picker > select {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  padding: 0 36px 0 12px;
+  background: var(--field);
+  border: 1px solid var(--edge-2);
+  border-radius: 2px;
+  color: var(--ink-hi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.picker > select:hover:enabled {
+  border-color: var(--ink-hi);
+}
+
+.picker > select:focus-visible {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+option {
+  background: var(--over);
+  color: var(--ink-hi);
+}
+
+/* Sharp flat buttons (>=44px thumb target) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--edge-2);
+  border-radius: 2px;
+  background: var(--panel);
+  color: var(--ink-hi);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.btn:hover:enabled,
+.btn:active:enabled {
+  background: var(--hover-2);
+  border-color: var(--ink-hi);
+}
+
+.btn:disabled {
+  border-color: var(--line-2);
+  color: var(--off);
+  background: var(--raised);
+}
+
+.btn-primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on);
+}
+
+.btn-primary:hover:enabled,
+.btn-primary:active:enabled {
+  background: var(--blue-hover);
+  border-color: var(--blue-hover);
+  color: var(--on);
+}
+
+.btn-primary:disabled {
+  background: var(--over);
+  border-color: var(--over);
+  color: var(--off);
+}
+
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--madder);
+  color: var(--madder);
+}
+
+.btn-danger:hover:enabled,
+.btn-danger:active:enabled {
+  background: var(--madder);
+  color: var(--on);
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.btn-ghost:hover:enabled,
+.btn-ghost:active:enabled {
+  background: var(--hover-2);
+  color: var(--ink-hi);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 2px;
+  color: var(--ink);
+}
+
+.icon-btn:hover:enabled,
+.icon-btn:active:enabled {
+  background: var(--hover-2);
+  color: var(--ink-hi);
+}
+
+.icon-btn:disabled {
+  color: var(--off);
+}
+
+.text-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--edge-2);
+  border-radius: 2px;
+  background: var(--field);
+  color: var(--ink-hi);
+  font-size: 16px; /* avoids iOS zoom on focus */
+  line-height: 20px;
+}
+
+.text-input:focus-visible {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.text-input:disabled {
+  color: var(--off);
+  border-color: var(--line-2);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  background: var(--raised);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.pill.warn {
+  border-color: var(--weld);
+  background: var(--warn);
+  color: var(--weld);
+}
+
+.pill.bad {
+  border-color: var(--madder);
+  background: var(--bad);
+  color: var(--madder);
+}
+
+.pill.good {
+  border-color: var(--lichen);
+  background: var(--added);
+  color: var(--ink-hi);
+}
+
+.pill.accent {
+  border-color: var(--orchil);
+  color: var(--orchil);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
