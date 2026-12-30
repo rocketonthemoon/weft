@@ -3,8 +3,14 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +44,7 @@ type fakeHost struct {
 	stopped     []string
 	newThreads  []string
 	sentPrompts []string
+	sentImages  []ImageAttachment
 	opened      []string
 }
 
@@ -89,17 +97,19 @@ func (f *fakeHost) StopThread(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeHost) NewThread(_ context.Context, agentID, text string) (ThreadSummary, error) {
+func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.newThreads = append(f.newThreads, agentID+":"+text)
+	f.sentImages = append(f.sentImages, images...)
 	return ThreadSummary{ID: "t-new", Agent: agentID, Title: text, Status: "starting"}, nil
 }
 
-func (f *fakeHost) SendThread(_ context.Context, id, text string) error {
+func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sentPrompts = append(f.sentPrompts, id+":"+text)
+	f.sentImages = append(f.sentImages, images...)
 	return nil
 }
 
@@ -729,9 +739,334 @@ func TestScreenshotOptInAndAuditLog(t *testing.T) {
 	if !strings.Contains(string(data), `"action":"screenshot"`) {
 		t.Fatalf("audit log missing screenshot entry: %s", string(data))
 	}
-	// Tailscale check is always safe and returns exact serveCmd.
+	// Tailscale check is always safe and returns a serve command targeting loopback.
 	ts := CheckTailscale(t.Context(), 4747)
-	if ts.ServeCmd != "tailscale serve --bg http://127.0.0.1:4747" {
+	if !strings.Contains(ts.ServeCmd, "http://127.0.0.1:4747") || !strings.HasPrefix(ts.ServeCmd, "tailscale serve --bg") {
 		t.Fatalf("unexpected serveCmd: %q", ts.ServeCmd)
+	}
+}
+
+type fakeTSRunner struct {
+	mu          sync.Mutex
+	installed   bool
+	statusJSON  string
+	serveJSON   string
+	calls       [][]string
+	onServeArgs func(args []string)
+}
+
+func (r *fakeTSRunner) LookPath() (string, error) {
+	if !r.installed {
+		return "", os.ErrNotExist
+	}
+	return "/usr/local/bin/tailscale", nil
+}
+
+func (r *fakeTSRunner) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, append([]string(nil), args...))
+	if len(args) >= 2 && args[0] == "status" && args[1] == "--json" {
+		return []byte(r.statusJSON), nil
+	}
+	if len(args) >= 3 && args[0] == "serve" && args[1] == "status" && args[2] == "--json" {
+		return []byte(r.serveJSON), nil
+	}
+	if r.onServeArgs != nil {
+		r.onServeArgs(args)
+	}
+	return []byte("{}"), nil
+}
+
+func TestTailscaleServeOwnershipConflictAndSafety(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(dir, "weft.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	runner := &fakeTSRunner{
+		installed:  true,
+		statusJSON: `{"BackendState":"Running","CertDomains":["mac.tail123.ts.net"],"Self":{"DNSName":"mac.tail123.ts.net.","HostName":"mac"}}`,
+		serveJSON:  `{}`,
+	}
+	runner.onServeArgs = func(args []string) {
+		if slices.Contains(args, "reset") {
+			t.Errorf("tailscale serve reset MUST NEVER be called: %v", args)
+		}
+		if slices.Contains(args, "off") {
+			runner.serveJSON = `{}`
+		} else {
+			runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4747"}}}}}`
+		}
+	}
+
+	mgr, err := New(Config{Store: st, StateDir: dir, Host: &fakeHost{}, Tailscale: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	// 1. Refuse overwrite when / already points to another service.
+	runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9999"}}}}}`
+	if _, err := mgr.SetTailscaleServe(t.Context(), true, 443); err == nil {
+		t.Fatal("expected conflict error when / serves another app")
+	}
+	stConflict, _ := mgr.DesktopStatus(t.Context())
+	if !stConflict.Tailscale.ServeConflict || stConflict.Tailscale.ServeTarget != "http://127.0.0.1:9999" {
+		t.Fatalf("expected serve conflict status, got %+v", stConflict.Tailscale)
+	}
+
+	// 2. Enable when clear -> saves ownership marker and reports ServeActive/ServeOwned.
+	runner.serveJSON = `{}`
+	stOn, err := mgr.SetTailscaleServe(t.Context(), true, 443)
+	if err != nil {
+		t.Fatalf("enable tailscale serve failed: %v", err)
+	}
+	if !stOn.Tailscale.ServeActive || !stOn.Tailscale.ServeOwned || stOn.Tailscale.ServeURL != "https://mac.tail123.ts.net" {
+		t.Fatalf("unexpected enabled tailscale status: %+v", stOn.Tailscale)
+	}
+
+	// 3. Detect Funnel warning if AllowFunnel is enabled externally.
+	runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4747"}}}},"AllowFunnel":{"mac.tail123.ts.net:443":true}}`
+	stFunnel, _ := mgr.DesktopStatus(t.Context())
+	if !stFunnel.Tailscale.FunnelEnabled {
+		t.Fatalf("expected FunnelEnabled warning: %+v", stFunnel.Tailscale)
+	}
+
+	// 4. Warn on local port mismatch while still owned.
+	newPort := 4848
+	stMismatch, err := mgr.SetPrefs(t.Context(), nil, nil, nil, &newPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stMismatch.Tailscale.ServeError == "" {
+		t.Fatalf("expected port mismatch warning, got %+v", stMismatch.Tailscale)
+	}
+
+	// 5. External modification clears ownership marker WITHOUT calling `serve off` or `reset`.
+	runner.serveJSON = `{"Web":{"mac.tail123.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}}}}`
+	callsBefore := len(runner.calls)
+	stExt, err := mgr.SetTailscaleServe(t.Context(), false, 443)
+	if err != nil {
+		t.Fatalf("disable after external modification errored: %v", err)
+	}
+	if stExt.Tailscale.ServeOwned || stExt.Tailscale.ServeError == "" {
+		t.Fatalf("expected ownership cleared with warning, got %+v", stExt.Tailscale)
+	}
+	for _, args := range runner.calls[callsBefore:] {
+		if slices.Contains(args, "off") || slices.Contains(args, "reset") {
+			t.Fatalf("must not touch external route, ran: %v", args)
+		}
+	}
+
+	// 6. Clean enable + disable owned route uses `--https=443 off`, never `reset`.
+	p4747 := 4747
+	_, _ = mgr.SetPrefs(t.Context(), nil, nil, nil, &p4747)
+	runner.serveJSON = `{}`
+	if _, err := mgr.SetTailscaleServe(t.Context(), true, 443); err != nil {
+		t.Fatal(err)
+	}
+	callsBeforeOff := len(runner.calls)
+	if _, err := mgr.SetTailscaleServe(t.Context(), false, 443); err != nil {
+		t.Fatal(err)
+	}
+	foundOff := false
+	for _, args := range runner.calls[callsBeforeOff:] {
+		if slices.Contains(args, "reset") {
+			t.Fatalf("tailscale serve reset must never be called: %v", args)
+		}
+		if strings.Join(args, " ") == "serve --https=443 off" {
+			foundOff = true
+		}
+	}
+	if !foundOff {
+		t.Fatalf("expected exact unserve cmd 'serve --https=443 off' in %v", runner.calls[callsBeforeOff:])
+	}
+}
+
+func makePNGWithText(t *testing.T, w, h int, secretText string) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	// Insert a tEXt chunk right before IEND (last 12 bytes).
+	payload := append([]byte("Comment\x00"), []byte(secretText)...)
+	var chunk bytes.Buffer
+	_ = binary.Write(&chunk, binary.BigEndian, uint32(len(payload)))
+	chunk.WriteString("tEXt")
+	chunk.Write(payload)
+	_ = binary.Write(&chunk, binary.BigEndian, uint32(0)) // dummy CRC (stripper drops by type)
+	var out bytes.Buffer
+	out.Write(raw[:len(raw)-12])
+	out.Write(chunk.Bytes())
+	out.Write(raw[len(raw)-12:])
+	return out.Bytes()
+}
+
+func makeJPEGWithAPP1(t *testing.T, w, h int, exifSecret string) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	// Insert APP1 segment right after SOI (FF D8).
+	app1Data := append([]byte("Exif\x00\x00"), []byte(exifSecret)...)
+	var seg bytes.Buffer
+	seg.Write([]byte{0xff, 0xe1})
+	_ = binary.Write(&seg, binary.BigEndian, uint16(len(app1Data)+2))
+	seg.Write(app1Data)
+	var out bytes.Buffer
+	out.Write(raw[:2])
+	out.Write(seg.Bytes())
+	out.Write(raw[2:])
+	return out.Bytes()
+}
+
+func makeWebPWithEXIF(secret string) []byte {
+	var vp8x [10]byte
+	vp8x[0] = 0x0c // EXIF + XMP flags set
+	// width = 2 (stored as 1), height = 2 (stored as 1)
+	vp8x[4] = 1
+	vp8x[7] = 1
+	exif := []byte(secret)
+	var body bytes.Buffer
+	body.WriteString("WEBP")
+	body.WriteString("VP8X")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(len(vp8x)))
+	body.Write(vp8x[:])
+	body.WriteString("EXIF")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(len(exif)))
+	body.Write(exif)
+	if len(exif)&1 == 1 {
+		body.WriteByte(0)
+	}
+	var out bytes.Buffer
+	out.WriteString("RIFF")
+	_ = binary.Write(&out, binary.LittleEndian, uint32(body.Len()))
+	out.Write(body.Bytes())
+	return out.Bytes()
+}
+
+func TestImageValidationStrippingAndRouteBodyLimit(t *testing.T) {
+	mgr, _, host, _, dir := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "camera-phone")
+
+	// Reject SVG, HTML, GIF, HEIC even if client spoofs mime: "image/png".
+	for _, bad := range []struct {
+		name string
+		data []byte
+	}{
+		{"svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)},
+		{"html", []byte(`<!DOCTYPE html><html><body>hi</body></html>`)},
+		{"gif", []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;")},
+		{"heic", []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00")},
+	} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{
+			"id":     "t1",
+			"text":   "check",
+			"images": []map[string]string{{"data": base64.StdEncoding.EncodeToString(bad.data), "mime": "image/png", "name": bad.name}},
+		}, nil)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("%s spoofed as PNG returned %d, want 400: %s", bad.name, rr.Code, rr.Body.String())
+		}
+	}
+
+	// Reject > 4 images.
+	pngBytes := makePNGWithText(t, 4, 4, "GPS_SECRET_PNG")
+	pngB64 := base64.StdEncoding.EncodeToString(pngBytes)
+	five := make([]map[string]string, 5)
+	for i := range five {
+		five[i] = map[string]string{"data": pngB64, "mime": "image/png"}
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "images": five}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("5 images returned %d, want 400", rr.Code)
+	}
+
+	// Reject > 4096 dimension.
+	hugePNG := makePNGWithText(t, 4100, 2, "ok")
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{
+		"id": "t1", "images": []map[string]string{{"data": base64.StdEncoding.EncodeToString(hugePNG)}},
+	}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("4100px image returned %d, want 400", rr.Code)
+	}
+
+	// Accept valid PNG + JPEG + WebP with empty text; verify metadata stripped and magic MIME sniffed!
+	jpgBytes := makeJPEGWithAPP1(t, 8, 8, "GPS_SECRET_JPEG")
+	webpBytes := makeWebPWithEXIF("GPS_SECRET_WEBP")
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{
+		"id": "t1",
+		"images": []map[string]string{
+			{"data": pngB64, "mime": "image/jpeg", "name": "dir/shot.png"},
+			{"data": base64.StdEncoding.EncodeToString(jpgBytes), "mime": "image/png", "name": "cam.jpg"},
+			{"data": base64.StdEncoding.EncodeToString(webpBytes), "mime": "image/png", "name": "clip.webp"},
+		},
+	}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid images rejected: %d %s", rr.Code, rr.Body.String())
+	}
+	host.mu.Lock()
+	got := append([]ImageAttachment(nil), host.sentImages...)
+	host.mu.Unlock()
+	if len(got) != 3 {
+		t.Fatalf("expected 3 images forwarded, got %d", len(got))
+	}
+	if got[0].Mime != "image/png" || got[1].Mime != "image/jpeg" || got[2].Mime != "image/webp" {
+		t.Fatalf("MIME sniffing failed: %q, %q, %q", got[0].Mime, got[1].Mime, got[2].Mime)
+	}
+	for i, secret := range []string{"GPS_SECRET_PNG", "GPS_SECRET_JPEG", "GPS_SECRET_WEBP"} {
+		dec, _ := base64.StdEncoding.DecodeString(got[i].Data)
+		if bytes.Contains(dec, []byte(secret)) {
+			t.Errorf("image %d leaked metadata %q after stripping", i, secret)
+		}
+	}
+	if got[0].Name != "shot.png" {
+		t.Errorf("expected basename shot.png, got %q", got[0].Name)
+	}
+	// Audit log records count + bytes only (no base64!).
+	auditBytes, _ := os.ReadFile(filepath.Join(dir, "logs", "remote-audit.jsonl"))
+	auditStr := string(auditBytes)
+	if !strings.Contains(auditStr, "images=3 bytes=") || strings.Contains(auditStr, pngB64[:20]) {
+		t.Fatalf("audit log format unexpected: %s", auditStr)
+	}
+	// Ensure non-image route still enforces 256 KiB cap (rejects >300 KiB payload).
+	bigFolder := strings.Repeat("a", 300<<10)
+	if rr := doReq(h, http.MethodPost, "/remote/api/project/open", tok, map[string]string{"folder": bigFolder}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("oversized non-image route returned %d, want 400", rr.Code)
+	}
+}
+
+func TestSubagentStripAndNoRemoteSpawn(t *testing.T) {
+	mgr, _, host, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "phone")
+
+	host.mu.Lock()
+	host.thread.Parent = &SubagentSummary{ID: "p0", Title: "Main task", Status: "working"}
+	host.thread.Children = []SubagentSummary{{ID: "c1", Title: "Helper", Status: "asking", Scope: []string{"internal/remote"}, PendingGates: 1}}
+	host.mu.Unlock()
+
+	rr := doReq(h, http.MethodGet, "/remote/api/thread?id=t1", tok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET thread = %d", rr.Code)
+	}
+	var detail ThreadDetail
+	if err := json.Unmarshal(rr.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Parent == nil || detail.Parent.ID != "p0" || len(detail.Children) != 1 || detail.Children[0].ID != "c1" {
+		t.Fatalf("subagent strip fields missing: parent=%+v children=%+v", detail.Parent, detail.Children)
+	}
+	// Confirm NO remote subagent spawn endpoint exists.
+	if rr := doReq(h, http.MethodPost, "/remote/api/subagents/new", tok, map[string]string{}, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("unexpected subagent spawn route status: %d", rr.Code)
 	}
 }

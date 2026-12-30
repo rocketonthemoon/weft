@@ -1,15 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Sheet from "./Sheet.svelte";
+  import { encodeQR } from "./qr.ts";
   import {
     DEFAULT_MAX_DIFF_LINES,
     DEFAULT_REMOTE_PORT,
     MAX_PAIR_ATTEMPTS,
     SCOPE_LABELS,
     SCOPE_ORDER,
-    isSafeTailscaleUrl,
+    formatPairCode,
     maskDeviceId,
+    pairingLink,
+    preferredTailscaleUrl,
     remote,
+    tailscaleState,
     type RemoteDevice,
     type RemotePendingDevice,
     type RemoteScope,
@@ -25,7 +29,10 @@
     | { kind: "trust-prompt"; pending: RemotePendingDevice; label: string; scope: RemoteScope }
     | { kind: "redact-off" }
     | { kind: "screenshots-on" }
-    | { kind: "clear-audit" };
+    | { kind: "clear-audit" }
+    | { kind: "ts-serve-on"; httpsPort: number }
+    | { kind: "ts-serve-off" }
+    | { kind: "ts-serve-update"; httpsPort: number };
 
   let confirm = $state<ConfirmAction | null>(null);
   let now = $state(Date.now());
@@ -42,8 +49,20 @@
   const s = $derived(remote.status);
   const effectivePort = $derived(s?.port || s?.prefs.port || DEFAULT_REMOTE_PORT);
   const loopbackAddr = $derived(s?.addr || `127.0.0.1:${effectivePort}`);
-  const serveCmd = $derived(s?.tailscale.serveCmd || `tailscale serve --bg http://127.0.0.1:${effectivePort}`);
-  const tailscaleUrl = $derived(isSafeTailscaleUrl(s?.tailscale.url));
+  const serveCmd = $derived(s?.tailscale.serveCmd || `tailscale serve --bg --https=443 http://127.0.0.1:${effectivePort}`);
+  const tailscaleUrl = $derived(preferredTailscaleUrl(s?.tailscale));
+  const tsState = $derived(tailscaleState(s?.tailscale));
+  const serveHttpsPort = $derived(s?.tailscale.serveHttpsPort || 443);
+  const servePortMismatch = $derived(!!(s?.tailscale.serveActive && s.tailscale.servePort && s.tailscale.servePort !== effectivePort));
+  const pairUrl = $derived(s?.pairing ? pairingLink(tailscaleUrl, s.pairing.code) : "");
+  const qr = $derived.by(() => {
+    if (!pairUrl) return null;
+    try {
+      return encodeQR(pairUrl);
+    } catch {
+      return null;
+    }
+  });
   const auditEntries = $derived((s?.audit ?? []).slice(0, 20));
   const isBusy = $derived(!!remote.busy);
 
@@ -70,10 +89,7 @@
     const r = secs % 60;
     return `${m}:${String(r).padStart(2, "0")}`;
   });
-  const pairDisplayCode = $derived.by(() => {
-    const raw = (s?.pairing?.code ?? "").replace(/\s+/g, "").toUpperCase();
-    return raw.length === 8 ? `${raw.slice(0, 4)} ${raw.slice(4)}` : raw;
-  });
+  const pairDisplayCode = $derived(formatPairCode(s?.pairing?.code ?? "", " "));
 
   // Sync draft inputs from server state when user isn't actively editing them.
   $effect(() => {
@@ -376,6 +392,27 @@
           action: "Clear older",
           danger: false,
         };
+      case "ts-serve-on":
+        return {
+          title: "Turn on Tailscale HTTPS?",
+          body: `weft will run:\ntailscale serve --bg --https=${confirm.httpsPort} http://127.0.0.1:${effectivePort}\n\nThis shares weft privately on your Tailscale network only (never public Funnel).`,
+          action: "Turn on HTTPS",
+          danger: false,
+        };
+      case "ts-serve-update":
+        return {
+          title: "Update Tailscale HTTPS route?",
+          body: `weft will update the HTTPS route it owns to point at the new port:\ntailscale serve --bg --https=${confirm.httpsPort} http://127.0.0.1:${effectivePort}`,
+          action: "Update route",
+          danger: false,
+        };
+      case "ts-serve-off":
+        return {
+          title: "Turn off Tailscale HTTPS?",
+          body: `weft will turn off only the route it owns (${s?.tailscale.unserveCmd || `tailscale serve --https=${serveHttpsPort} off`}). Other Tailscale routes on this computer stay untouched.`,
+          action: "Turn off HTTPS",
+          danger: false,
+        };
     }
   });
 
@@ -416,6 +453,18 @@
         case "clear-audit":
           await remote.clearAudit(20);
           flash("Older activity entries cleared.");
+          break;
+        case "ts-serve-on":
+          await remote.setTailscaleServe(true, c.httpsPort);
+          flash("Tailscale HTTPS turned on.");
+          break;
+        case "ts-serve-update":
+          await remote.setTailscaleServe(true, c.httpsPort);
+          flash(`Tailscale route updated to port ${effectivePort}.`);
+          break;
+        case "ts-serve-off":
+          await remote.setTailscaleServe(false, serveHttpsPort);
+          flash("Tailscale HTTPS turned off.");
           break;
       }
     } catch {
@@ -492,46 +541,102 @@
     <div class="ts-row">
       <div class="ts-head">
         <div class="ts-title">
-          <span class="dot {s.tailscale.running && tailscaleUrl ? 'listening' : s.tailscale.installed ? 'warn' : 'off'}" aria-hidden="true"></span>
+          <span
+            class="dot {tsState === 'serving' ? 'listening' : tsState === 'not-installed' || tsState === 'stopped' ? 'off' : tsState === 'conflict' ? 'warn' : 'listening'}"
+            class:warn={tsState === "certs-disabled" || tsState === "conflict" || tsState === "ready"}
+            aria-hidden="true"
+          ></span>
           <strong>Tailscale</strong>
           <span class="muted">
-            {#if s.tailscale.running && s.tailscale.hostname}
-              Connected as <code>{s.tailscale.hostname}</code>
-            {:else if s.tailscale.running}
-              Connected
-            {:else if s.tailscale.installed}
-              Installed, not connected
-            {:else}
+            {#if tsState === "not-installed"}
               Not installed
+            {:else if tsState === "stopped"}
+              Signed out or stopped{s.tailscale.backendState ? ` (${s.tailscale.backendState})` : ""}
+            {:else if tsState === "certs-disabled"}
+              HTTPS certs disabled
+            {:else if tsState === "conflict"}
+              Route conflict
+            {:else if tsState === "serving"}
+              Serving over HTTPS{s.tailscale.hostname ? ` (${s.tailscale.hostname})` : ""}
+            {:else}
+              Ready to enable{s.tailscale.hostname ? ` (${s.tailscale.hostname})` : ""}
             {/if}
           </span>
         </div>
-        {#if tailscaleUrl}
-          <div class="ts-url-row">
-            <a class="ts-url" href={tailscaleUrl} target="_blank" rel="noreferrer">{tailscaleUrl}</a>
-            <button type="button" class="plain" onclick={() => copyText("ts-url", tailscaleUrl)}>
-              <i aria-hidden="true" class="codicon codicon-{copied === 'ts-url' ? 'check' : 'copy'}"></i>{copied === "ts-url" ? "Copied" : "Copy URL"}
-            </button>
+
+        {#if s.tailscale.funnelEnabled}
+          <div class="banner madder" role="alert">
+            <i aria-hidden="true" class="codicon codicon-warning"></i>
+            <div class="banner-body">
+              <strong>Public Funnel is turned on for this host.</strong>
+              <span>Remote access is meant to stay private on your Tailscale network. Turn off Funnel in Tailscale.</span>
+            </div>
           </div>
         {/if}
-      </div>
-      {#if !tailscaleUrl}
-        <p class="hint">
-          {#if !s.tailscale.installed}
-            Install Tailscale on this computer and your phone, then run the command below to reach weft privately over your Tailscale network.
-          {:else if !s.tailscale.running}
-            Sign in and turn on Tailscale, then run the command below to share weft over HTTPS on your Tailscale network.
-          {:else}
-            Run the command below to share weft privately over HTTPS on your Tailscale network:
+
+        {#if s.tailscale.serveError}
+          <div class="banner madder" role="alert">
+            <i aria-hidden="true" class="codicon codicon-error"></i>
+            <span>{s.tailscale.serveError}</span>
+          </div>
+        {/if}
+
+        {#if tsState === "serving"}
+          {#if tailscaleUrl}
+            <div class="ts-url-row">
+              <a class="ts-url" href={tailscaleUrl} target="_blank" rel="noreferrer">{tailscaleUrl}</a>
+              <button type="button" class="plain" onclick={() => copyText("ts-url", tailscaleUrl)}>
+                <i aria-hidden="true" class="codicon codicon-{copied === 'ts-url' ? 'check' : 'copy'}"></i>{copied === "ts-url" ? "Copied" : "Copy URL"}
+              </button>
+              {#if s.tailscale.serveOwned}
+                <button type="button" class="plain" disabled={isBusy} onclick={() => (confirm = { kind: "ts-serve-off" })}>Turn off</button>
+              {/if}
+            </div>
           {/if}
-        </p>
-      {/if}
-      <div class="cmd-row">
-        <code class="cmd">{serveCmd}</code>
-        <button type="button" class="plain" onclick={() => copyText("serve", serveCmd)}>
-          <i aria-hidden="true" class="codicon codicon-{copied === 'serve' ? 'check' : 'copy'}"></i>{copied === "serve" ? "Copied" : "Copy command"}
-        </button>
+          {#if servePortMismatch}
+            <div class="banner warn-bar" role="status">
+              <i aria-hidden="true" class="codicon codicon-warning"></i>
+              <span>Tailscale points to port {s.tailscale.servePort}, while weft is configured for port {effectivePort}.</span>
+              {#if s.tailscale.serveOwned}
+                <button type="button" class="plain" disabled={isBusy} onclick={() => (confirm = { kind: "ts-serve-update", httpsPort: serveHttpsPort })}>Update route</button>
+              {/if}
+            </div>
+          {/if}
+        {:else if tsState === "conflict"}
+          <div class="banner warn-bar" role="alert">
+            <i aria-hidden="true" class="codicon codicon-warning"></i>
+            <div class="banner-body">
+              <strong>Another app already uses this Tailscale HTTPS route.</strong>
+              <span>Currently pointing to <code>{s.tailscale.serveTarget || "another local service"}</code>. weft will not overwrite it.</span>
+            </div>
+          </div>
+        {:else if tsState === "ready"}
+          <div class="ts-url-row">
+            {#if tailscaleUrl}<span class="muted mono">{tailscaleUrl}</span>{/if}
+            <button type="button" class="go" disabled={isBusy} onclick={() => (confirm = { kind: "ts-serve-on", httpsPort: serveHttpsPort })}>
+              Turn on HTTPS
+            </button>
+          </div>
+        {:else if tsState === "certs-disabled"}
+          <p class="hint">
+            HTTPS certificates are turned off for your Tailscale network. Enable them in
+            <a class="ts-url" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer">Tailscale admin DNS settings</a>, then click Refresh.
+          </p>
+        {:else if tsState === "stopped"}
+          <p class="hint">Sign in and turn on Tailscale, then run the command below or enable HTTPS here.</p>
+        {:else}
+          <p class="hint">Install Tailscale on this computer and your phone, then run the command below to reach weft privately over your Tailscale network.</p>
+        {/if}
       </div>
+
+      {#if tsState !== "serving" || !s.tailscale.serveOwned}
+        <div class="cmd-row">
+          <code class="cmd">{serveCmd}</code>
+          <button type="button" class="plain" onclick={() => copyText("serve", serveCmd)}>
+            <i aria-hidden="true" class="codicon codicon-{copied === 'serve' ? 'check' : 'copy'}"></i>{copied === "serve" ? "Copied" : "Copy command"}
+          </button>
+        </div>
+      {/if}
     </div>
 
     <!-- 2. Enable Toggle + Port Input -->
@@ -608,24 +713,61 @@
       {#if s.pairing}
         {@const maxAtt = s.pairing.maxAttempts ?? MAX_PAIR_ATTEMPTS}
         <div class="pair-well">
-          <div class="pair-top">
-            <span class="pair-lbl">One-time pairing code</span>
-            <span class="pair-meta">
-              <span class="mono" class:warn-text={pairLeftMs < 60_000}>{pairLeftMs > 0 ? pairCountdown : "Expired"}</span>
-              <span class="sep">·</span>
-              <span class:warn-text={s.pairing.failedAttempts > 0}>{s.pairing.failedAttempts}/{maxAtt} failed attempts</span>
-            </span>
-          </div>
-          <div class="pair-code-row">
-            <code class="pair-code"><span class="sr">Pairing code {s.pairing.code}</span><span aria-hidden="true">{pairDisplayCode}</span></code>
-            <div class="pair-btns">
-              <button type="button" class="plain" onclick={() => copyText("pair", s.pairing?.code ?? "")}>
-                <i aria-hidden="true" class="codicon codicon-{copied === 'pair' ? 'check' : 'copy'}"></i>{copied === "pair" ? "Copied" : "Copy code"}
-              </button>
-              <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
+          <div class="pair-grid">
+            {#if qr}
+              <div class="qr-frame" aria-label="Pairing QR code">
+                <svg
+                  width="148"
+                  height="148"
+                  viewBox="-4 -4 {qr.size + 8} {qr.size + 8}"
+                  shape-rendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  <rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="#ffffff" />
+                  <path d={qr.svgPath} fill="#111111" />
+                </svg>
+              </div>
+            {:else}
+              <div class="qr-placeholder">
+                <i aria-hidden="true" class="codicon codicon-qrcode"></i>
+                <span>Turn on Tailscale HTTPS above for a QR code.</span>
+              </div>
+            {/if}
+
+            <div class="pair-body">
+              <div class="pair-top">
+                <span class="pair-lbl">One-time pairing code</span>
+                <span class="pair-meta">
+                  <span class="mono" class:warn-text={pairLeftMs < 60_000}>{pairLeftMs > 0 ? pairCountdown : "Expired"}</span>
+                  <span class="sep">·</span>
+                  <span class:warn-text={s.pairing.failedAttempts > 0}>{s.pairing.failedAttempts}/{maxAtt} failed attempts</span>
+                </span>
+              </div>
+              <code class="pair-code"><span class="sr">Pairing code {s.pairing.code}</span><span aria-hidden="true">{pairDisplayCode}</span></code>
+              <div class="pair-btns">
+                <button
+                  type="button"
+                  class="plain"
+                  disabled={!pairUrl}
+                  title={pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS above to create a pairing link"}
+                  onclick={() => copyText("link", pairUrl)}
+                >
+                  <i aria-hidden="true" class="codicon codicon-{copied === 'link' ? 'check' : 'link'}"></i>{copied === "link" ? "Copied" : "Copy link"}
+                </button>
+                <button type="button" class="plain" onclick={() => copyText("pair", s.pairing?.code ?? "")}>
+                  <i aria-hidden="true" class="codicon codicon-{copied === 'pair' ? 'check' : 'copy'}"></i>{copied === "pair" ? "Copied" : "Copy code"}
+                </button>
+                <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
+              </div>
+              <p class="field-about">
+                {#if pairUrl}
+                  Scan with your phone camera or enter this code in weft. Expires at 0:00 or after {maxAtt} failed attempts.
+                {:else}
+                  Turn on Tailscale HTTPS above to get a scannable pairing link, or enter this code manually. Expires at 0:00 or after {maxAtt} failed attempts.
+                {/if}
+              </p>
             </div>
           </div>
-          <p class="field-about pair-note">Enter this code in weft on your phone. It expires when the timer reaches 0:00 or after {maxAtt} failed attempts.</p>
         </div>
       {/if}
 
@@ -959,16 +1101,20 @@
   .cmd { flex: 1 1 240px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); color: var(--ink-hi); overflow-x: auto; white-space: nowrap; }
 
   /* 3. Pairing well & Pending Trust */
-  .pair-well { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); }
+  .pair-well { padding: 14px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); }
+  .pair-grid { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; }
+  .qr-frame { width: 150px; height: 150px; border: 1px solid var(--line-2); border-radius: 0; background: #ffffff; overflow: hidden; }
+  .qr-frame svg { display: block; width: 148px; height: 148px; }
+  .qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 150px; height: 150px; padding: 14px; border: 1px solid var(--line); border-radius: 0; background: var(--raised); color: var(--ink-3); font-size: 11px; line-height: 15px; text-align: center; }
+  .qr-placeholder i { font-size: 16px; color: var(--ink-2); }
+  .pair-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .pair-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 12px; }
   .pair-lbl { color: var(--ink-2); font-weight: 600; font-size: 11px; }
   .pair-meta { display: flex; align-items: center; gap: 6px; color: var(--ink-3); }
   .sep { color: var(--off); }
   .warn-text { color: var(--weld); }
-  .pair-code-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .pair-code { font: 600 28px/34px var(--mono); letter-spacing: 0.14em; color: var(--ink-hi); user-select: text; }
   .pair-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-  .pair-note { margin-top: -2px; }
 
   .pending-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--weld); border-radius: 2px; background: var(--warn); }
   .pending-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-hi); }
@@ -1013,10 +1159,11 @@
   .danger-row strong { display: block; color: var(--ink-hi); }
 
   /* Sheet modal body */
-  .sheet-body { margin: 0 0 16px; color: var(--ink-2); line-height: 19px; overflow-wrap: anywhere; }
+  .sheet-body { margin: 0 0 16px; color: var(--ink-2); line-height: 19px; overflow-wrap: anywhere; white-space: pre-line; }
   .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
   @container (max-width: 600px) {
+    .pair-grid { grid-template-columns: 1fr; justify-items: start; }
     .pending-controls { grid-template-columns: 1fr; }
     .pending-actions { justify-content: flex-end; }
     .t-head, .audit-head { display: none; }

@@ -111,6 +111,16 @@ func (s *Server) remoteRoutes() {
 		}
 		return s.remote.ClearAudit(ctx, keep)
 	})
+	route(s, "/live/remote/tailscale/serve", func(ctx context.Context, in struct {
+		Enabled   bool `json:"enabled"`
+		HTTPSPort int  `json:"httpsPort"`
+	}) (any, error) {
+		st, err := s.remote.SetTailscaleServe(ctx, in.Enabled, in.HTTPSPort)
+		if err != nil {
+			return nil, httpError{http.StatusConflict, err.Error()}
+		}
+		return st, nil
+	})
 }
 
 // notifyRemote fans out agent events to connected remote PWA WebSockets outside s.mu and expires nonces when turns settle.
@@ -202,18 +212,71 @@ func (h remoteHost) currentSession() (*session, error) {
 }
 
 func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
+	goal := ""
+	if t.Goal != nil {
+		goal = t.Goal.Text
+	}
 	return remote.ThreadSummary{
+		ID:             t.ID,
+		Agent:          t.Agent,
+		Title:          t.Title,
+		Updated:        t.Updated,
+		Status:         t.Status,
+		Focus:          t.Focus,
+		Problem:        t.Problem,
+		Pending:        pendingCount > 0 || t.Status == agent.Asking,
+		PendingGates:   pendingCount,
+		Turns:          t.Turns,
+		SupportsImages: t.Images,
+		ParentID:       t.Parent,
+		Goal:           goal,
+	}
+}
+
+func buildSubagentSummary(ctx context.Context, ss *session, t agent.Head, redact bool) remote.SubagentSummary {
+	title, _ := remote.RedactText(t.Title, redact)
+	focus, _ := remote.RedactText(t.Focus, redact)
+	goalText := ""
+	if t.Goal != nil {
+		goalText, _ = remote.RedactText(t.Goal.Text, redact)
+	}
+	scope, waitsOn, _ := ss.threads.HelperMeta(t.ID)
+	pending := 0
+	if t.Status == agent.Asking {
+		if _, rawEntries, rerr := ss.threads.Read(ctx, t.ID); rerr == nil {
+			for _, raw := range rawEntries {
+				var e agent.Entry
+				if json.Unmarshal(raw, &e) == nil {
+					if g, ok := buildGateView(ss.project.ID, t, e, redact); ok && !g.Forbidden {
+						pending++
+					}
+				}
+			}
+		}
+	}
+	return remote.SubagentSummary{
 		ID:           t.ID,
 		Agent:        t.Agent,
-		Title:        t.Title,
-		Updated:      t.Updated,
+		Title:        title,
 		Status:       t.Status,
-		Focus:        t.Focus,
-		Problem:      t.Problem,
-		Pending:      pendingCount > 0 || t.Status == agent.Asking,
-		PendingGates: pendingCount,
-		Turns:        t.Turns,
+		Focus:        focus,
+		Goal:         goalText,
+		Scope:        scope,
+		WaitsOn:      waitsOn,
+		PendingGates: pending,
+		Updated:      t.Updated,
 	}
+}
+
+func toAgentImages(in []remote.ImageAttachment) []agent.Image {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]agent.Image, len(in))
+	for i, img := range in {
+		out[i] = agent.Image{Data: img.Data, Mime: img.Mime, Name: img.Name}
+	}
+	return out
 }
 
 func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (remote.GateView, bool) {
@@ -324,6 +387,23 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 	p := ss.project
 	out.Project = &p
 	heads := ss.threads.List()
+	type childStat struct {
+		count, asking, working int
+	}
+	childStats := map[string]childStat{}
+	for _, th := range heads {
+		if th.Parent == "" {
+			continue
+		}
+		cs := childStats[th.Parent]
+		cs.count++
+		if th.Status == agent.Asking || th.Status == agent.SignIn {
+			cs.asking++
+		} else if th.Status == agent.Working || th.Status == agent.Checking || th.Status == agent.Starting {
+			cs.working++
+		}
+		childStats[th.Parent] = cs
+	}
 	for _, th := range heads {
 		pending := 0
 		if th.Status == agent.Asking {
@@ -339,7 +419,13 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 				}
 			}
 		}
-		out.Threads = append(out.Threads, remoteThreadSummary(th, pending))
+		sum := remoteThreadSummary(th, pending)
+		if cs, ok := childStats[th.ID]; ok {
+			sum.ChildCount = cs.count
+			sum.ChildAsking = cs.asking
+			sum.ChildWorking = cs.working
+		}
+		out.Threads = append(out.Threads, sum)
 	}
 	return out, nil
 }
@@ -377,6 +463,18 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			Ended: e.Ended,
 			Files: e.Files,
 		}
+		if len(e.Images) > 0 {
+			ev.ImageCount = len(e.Images)
+			names := make([]string, 0, len(e.Images))
+			for i, img := range e.Images {
+				if n := strings.TrimSpace(img.Name); n != "" {
+					names = append(names, n)
+				} else {
+					names = append(names, fmt.Sprintf("photo-%d", i+1))
+				}
+			}
+			ev.ImageNames = names
+		}
 		ev.Text, _ = remote.RedactText(e.Text, redact)
 		if e.Tool != nil {
 			cp := *e.Tool
@@ -413,10 +511,34 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 		}
 		entries = append(entries, ev)
 	}
+	sum := remoteThreadSummary(head, len(gates))
+	if sum.Goal != "" {
+		sum.Goal, _ = remote.RedactText(sum.Goal, redact)
+	}
+	var parent *remote.SubagentSummary
+	var children []remote.SubagentSummary
+	for _, other := range ss.threads.List() {
+		if head.Parent != "" && other.ID == head.Parent {
+			ps := buildSubagentSummary(ctx, ss, other, redact)
+			parent = &ps
+		}
+		if other.Parent == head.ID {
+			cs := buildSubagentSummary(ctx, ss, other, redact)
+			children = append(children, cs)
+			sum.ChildCount++
+			if other.Status == agent.Asking || other.Status == agent.SignIn {
+				sum.ChildAsking++
+			} else if other.Status == agent.Working || other.Status == agent.Checking || other.Status == agent.Starting {
+				sum.ChildWorking++
+			}
+		}
+	}
 	return remote.ThreadDetail{
-		Thread:  remoteThreadSummary(head, len(gates)),
-		Entries: entries,
-		Gates:   gates,
+		Thread:   sum,
+		Entries:  entries,
+		Gates:    gates,
+		Parent:   parent,
+		Children: children,
 	}, nil
 }
 
@@ -517,7 +639,7 @@ func (h remoteHost) StopThread(_ context.Context, id string) error {
 	return ss.threads.Stop(id)
 }
 
-func (h remoteHost) NewThread(ctx context.Context, agentID, text string) (remote.ThreadSummary, error) {
+func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment) (remote.ThreadSummary, error) {
 	ss, err := h.currentSession()
 	if err != nil {
 		return remote.ThreadSummary{}, err
@@ -535,23 +657,23 @@ func (h remoteHost) NewThread(ctx context.Context, agentID, text string) (remote
 	if err != nil {
 		return remote.ThreadSummary{}, err
 	}
-	if strings.TrimSpace(text) != "" {
-		if err := ss.threads.Ask(th.ID, agent.Request{Text: text}); err != nil {
+	if strings.TrimSpace(text) != "" || len(images) > 0 {
+		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images)}); err != nil {
 			return remote.ThreadSummary{}, err
 		}
 	}
 	return remoteThreadSummary(th, 0), nil
 }
 
-func (h remoteHost) SendThread(_ context.Context, id, text string) error {
+func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment) error {
 	ss, err := h.currentSession()
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("message text is empty")
 	}
-	return ss.threads.Ask(id, agent.Request{Text: text})
+	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images)})
 }
 
 func (h remoteHost) Diffs(ctx context.Context, threadID string) ([]remote.RawDiff, error) {

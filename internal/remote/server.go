@@ -36,6 +36,7 @@ type wsClient struct {
 	out      chan []byte
 	final    chan []byte // single terminal event (locked/revoked) flushed BEFORE cancelling Read ctx
 	shutdown chan struct{}
+	done     chan struct{}
 	once     sync.Once
 	cancel   context.CancelFunc
 }
@@ -193,7 +194,11 @@ func (m *Manager) Handler() http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxRemoteBody)
+			limit := int64(maxRemoteBody)
+			if r.Method == http.MethodPost && (r.URL.Path == "/remote/api/thread/send" || r.URL.Path == "/remote/api/thread/new") {
+				limit = int64(MaxImageRequestBody)
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -411,7 +416,7 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	case listening:
 		runState = "listening"
 	}
-	ts := CheckTailscale(ctx, prefs.Port)
+	ts := tailscaleStatusWithRunner(ctx, m.tsRunner(), prefs.Port, m.readOwnedRoute(ctx))
 	return DesktopStatus{
 		Enabled:   enabled,
 		State:     runState,
@@ -771,6 +776,12 @@ func (m *Manager) disconnectDevice(deviceID string, msg WSMessage) {
 	for _, c := range drop {
 		c.closeWith(b)
 	}
+	for _, c := range drop {
+		select {
+		case <-c.done:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 func (m *Manager) broadcastAndClose(msg WSMessage) {
@@ -784,6 +795,12 @@ func (m *Manager) broadcastAndClose(msg WSMessage) {
 	m.mu.Unlock()
 	for _, c := range drop {
 		c.closeWith(b)
+	}
+	for _, c := range drop {
+		select {
+		case <-c.done:
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 }
 
@@ -1309,20 +1326,40 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		AgentID string `json:"agentId"`
-		Text    string `json:"text"`
+		AgentID string             `json:"agentId"`
+		Text    string             `json:"text"`
+		Images  []RemoteImageInput `json:"images"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "Request exceeds 24 MiB limit.")
+			return
+		}
 		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
 		return
 	}
-	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text)
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+		return
+	}
+	imgs, err := ValidateAndStripImages(in.Images)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "denied", err.Error())
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images)
 	if err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	m.audit.Record(r.Context(), dev.Label, "thread/new", th.ID, "ok", "")
+	detail := ""
+	if len(imgs.Images) > 0 {
+		detail = fmt.Sprintf("images=%d bytes=%d", len(imgs.Images), imgs.TotalBytes)
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/new", th.ID, "ok", detail)
 	writeJSON(w, http.StatusOK, map[string]any{"thread": th})
 }
 
@@ -1332,19 +1369,43 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
+		ID     string             `json:"id"`
+		Text   string             `json:"text"`
+		Images []RemoteImageInput `json:"images"`
 	}
-	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "Request exceeds 24 MiB limit.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	if strings.TrimSpace(in.ID) == "" {
 		writeErr(w, http.StatusBadRequest, "Missing thread id.")
 		return
 	}
-	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text); err != nil {
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+		return
+	}
+	imgs, err := ValidateAndStripImages(in.Images)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "denied", err.Error())
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images); err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "ok", "")
+	detail := ""
+	if len(imgs.Images) > 0 {
+		detail = fmt.Sprintf("images=%d bytes=%d", len(imgs.Images), imgs.TotalBytes)
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "ok", detail)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1433,11 +1494,18 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 		out:      make(chan []byte, 128),
 		final:    make(chan []byte, 1),
 		shutdown: make(chan struct{}),
+		done:     make(chan struct{}),
 		cancel:   cancel,
 	}
+	defer close(cl.done)
 	m.mu.Lock()
 	if m.locked {
 		m.mu.Unlock()
+		b, _ := json.Marshal(WSMessage{Type: "locked", Data: map[string]bool{"locked": true}})
+		wctx, wcancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = c.Write(wctx, websocket.MessageText, b)
+		wcancel()
+		_ = c.Close(websocket.StatusPolicyViolation, "remote locked")
 		return
 	}
 	m.clients[cl] = struct{}{}

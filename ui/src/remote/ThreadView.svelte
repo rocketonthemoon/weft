@@ -1,5 +1,6 @@
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
+  import { onDestroy, untrack } from "svelte";
   import {
     ApiError,
     answerGate,
@@ -7,33 +8,60 @@
     stopThread,
     type RemoteEntry,
     type RemoteGate,
+    type RemoteImageInput,
     type RemoteScope,
     type RemoteThreadSummary,
+    type SubagentSummary,
   } from "./api.ts";
   import StatusDot from "./StatusDot.svelte";
+
+  const MAX_IMAGES = 4;
+  const MAX_RAW_BYTES = 8 * 1024 * 1024;
+  const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
+  const MAX_EDGE_PX = 1600;
+  const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
+  const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+  interface PendingAttachment {
+    id: string;
+    name: string;
+    mime: string;
+    data: string; // raw base64, no data: prefix
+    bytes: number;
+    previewUrl: string;
+  }
 
   let {
     thread,
     entries,
     gates,
+    parent = null,
+    children = [],
     scope,
     onback,
     ondiffs,
     onrefresh,
     onlocked,
+    onopenThread,
+    onstopChild,
   }: {
     thread: RemoteThreadSummary;
     entries: RemoteEntry[];
     gates: RemoteGate[];
+    parent?: SubagentSummary | null;
+    children?: SubagentSummary[];
     scope: RemoteScope;
     onback: () => void;
     ondiffs: () => void;
     onrefresh: () => void;
     onlocked: () => void;
+    onopenThread?: (id: string) => void;
+    onstopChild?: (id: string) => void;
   } = $props();
 
   let streamEl = $state<HTMLElement>();
   let composerEl = $state<HTMLTextAreaElement>();
+  let fileInputEl = $state<HTMLInputElement>();
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -42,9 +70,14 @@
   let gateText = $state<Record<string, string>>({});
 
   let draft = $state("");
+  let attachments = $state<PendingAttachment[]>([]);
+  let attachBusy = $state(false);
+  let attachError = $state("");
   let sending = $state(false);
   let sendError = $state("");
   let stopping = $state(false);
+  let subagentsOpen = $state(false);
+  let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
 
   const isWorking = $derived(
@@ -52,6 +85,9 @@
   );
   const canApprove = $derived(scope === "approve" || scope === "prompt");
   const canPrompt = $derived(scope === "prompt");
+  const canSend = $derived(
+    canPrompt && !sending && !attachBusy && (draft.trim().length > 0 || attachments.length > 0),
+  );
 
   const activeTool = $derived.by(() => {
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -77,6 +113,30 @@
     }[thread.status] ?? thread.status,
   );
 
+  const childAsking = $derived(
+    children.filter((c) => c.status === "asking" || c.status === "signin" || (c.pendingGates ?? 0) > 0),
+  );
+  const childWorking = $derived(
+    children.filter((c) => c.status === "working" || c.status === "starting" || c.status === "checking"),
+  );
+  const childBroken = $derived(children.filter((c) => c.status === "broken" || c.status === "failed"));
+  const subagentsAggregateStatus = $derived(
+    childAsking.length > 0
+      ? "asking"
+      : childWorking.length > 0
+        ? "working"
+        : childBroken.length > 0
+          ? "broken"
+          : "idle",
+  );
+  const subagentsSummary = $derived.by(() => {
+    const parts = [String(children.length)];
+    if (childAsking.length > 0) parts.push(`${childAsking.length} asking`);
+    else if (childWorking.length > 0) parts.push(`${childWorking.length} working`);
+    return parts.join(" · ");
+  });
+  const visibleChildren = $derived(subagentsOpen ? children : childAsking);
+
   // Auto-scroll when new entries or gates arrive and user is already near bottom.
   $effect(() => {
     const count = entries.length + gates.length;
@@ -99,6 +159,201 @@
     composerEl.style.height = "auto";
     composerEl.style.height = `${Math.min(120, Math.max(44, composerEl.scrollHeight))}px`;
   });
+
+  let prevThreadId = "";
+  $effect(() => {
+    const id = thread.id;
+    if (prevThreadId && prevThreadId !== id) {
+      untrack(() => {
+        draft = "";
+        clearAttachments();
+        sendError = "";
+        openTools = {};
+        openThoughts = {};
+        subagentsOpen = false;
+        lastCount = 0;
+      });
+    }
+    prevThreadId = id;
+  });
+
+  // Revoke any remaining attachment preview URLs only on component unmount.
+  onDestroy(() => {
+    for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
+  });
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function blobToBase64(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(new Error("Could not read encoded image."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("Could not encode image."));
+        },
+        mime,
+        quality,
+      );
+    });
+  }
+
+  function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Could not decode image."));
+      img.src = url;
+    });
+  }
+
+  function hasTransparency(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+    try {
+      const data = ctx.getImageData(0, 0, w, h).data;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] < 255) return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  async function processImageFile(file: File): Promise<PendingAttachment> {
+    if (!ALLOWED_MIMES.has(file.type)) {
+      throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, or WebP.`);
+    }
+    if (file.size > MAX_RAW_BYTES) {
+      throw new Error(`"${file.name || "Image"}" is larger than 8 MB.`);
+    }
+
+    const srcUrl = URL.createObjectURL(file);
+    try {
+      const img = await loadImageFromUrl(srcUrl);
+      const natW = img.naturalWidth || img.width;
+      const natH = img.naturalHeight || img.height;
+      if (!natW || !natH) throw new Error(`Could not read dimensions for "${file.name || "image"}".`);
+
+      const scale = Math.min(1, MAX_EDGE_PX / Math.max(natW, natH));
+      const dstW = Math.max(1, Math.round(natW * scale));
+      const dstH = Math.max(1, Math.round(natH * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas is unavailable on this browser.");
+      // Drawing onto canvas strips EXIF/GPS metadata automatically.
+      ctx.drawImage(img, 0, 0, dstW, dstH);
+
+      let outBlob: Blob | null = null;
+      let outMime = "image/jpeg";
+
+      if (file.type === "image/png" && hasTransparency(ctx, dstW, dstH)) {
+        const pngBlob = await canvasToBlob(canvas, "image/png");
+        if (pngBlob.size <= PNG_ALPHA_MAX_BYTES) {
+          outBlob = pngBlob;
+          outMime = "image/png";
+        }
+      }
+
+      if (!outBlob) {
+        // Fill transparent pixels with crisp white before JPEG encode.
+        const jpgCanvas = document.createElement("canvas");
+        jpgCanvas.width = dstW;
+        jpgCanvas.height = dstH;
+        const jctx = jpgCanvas.getContext("2d");
+        if (!jctx) throw new Error("Canvas is unavailable on this browser.");
+        jctx.fillStyle = "#ffffff";
+        jctx.fillRect(0, 0, dstW, dstH);
+        jctx.drawImage(canvas, 0, 0);
+        outBlob = await canvasToBlob(jpgCanvas, "image/jpeg", 0.82);
+        outMime = "image/jpeg";
+      }
+
+      if (outBlob.size > MAX_ENCODED_BYTES) {
+        throw new Error(`"${file.name || "Image"}" is still larger than 4 MB after resizing.`);
+      }
+
+      const data = await blobToBase64(outBlob);
+      const previewUrl = URL.createObjectURL(outBlob);
+      return {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || (outMime === "image/png" ? "photo.png" : "photo.jpg"),
+        mime: outMime,
+        data,
+        bytes: outBlob.size,
+        previewUrl,
+      };
+    } finally {
+      URL.revokeObjectURL(srcUrl);
+    }
+  }
+
+  async function handleFilesPicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (!files.length) return;
+
+    attachError = "";
+    const remaining = MAX_IMAGES - attachments.length;
+    if (remaining <= 0) {
+      attachError = `You can attach up to ${MAX_IMAGES} photos per message.`;
+      return;
+    }
+
+    const toProcess = files.slice(0, remaining);
+    if (files.length > remaining) {
+      attachError = `Only the first ${remaining} ${remaining === 1 ? "photo was" : "photos were"} added (max ${MAX_IMAGES}).`;
+    }
+
+    attachBusy = true;
+    const added: PendingAttachment[] = [];
+    const errors: string[] = [];
+    try {
+      for (const f of toProcess) {
+        try {
+          added.push(await processImageFile(f));
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : "Could not attach photo.");
+        }
+      }
+      if (added.length) attachments = [...attachments, ...added];
+      if (errors.length) attachError = errors[0];
+    } finally {
+      attachBusy = false;
+    }
+  }
+
+  function removeAttachment(id: string) {
+    const target = attachments.find((a) => a.id === id);
+    if (target) URL.revokeObjectURL(target.previewUrl);
+    attachments = attachments.filter((a) => a.id !== id);
+    if (attachments.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
+  }
+
+  function clearAttachments() {
+    for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
+    attachments = [];
+    attachError = "";
+  }
 
   function gateKey(gate: RemoteGate): string {
     return gate.nonce || `${gate.threadId}:${gate.entryId ?? 0}:${gate.kind}`;
@@ -212,15 +467,42 @@
     }
   }
 
+  async function handleStopChild(childId: string) {
+    if (!canApprove || stoppingChild[childId]) return;
+    stoppingChild = { ...stoppingChild, [childId]: true };
+    try {
+      if (onstopChild) {
+        onstopChild(childId);
+      } else {
+        await stopThread(childId);
+        onrefresh();
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      sendError = err instanceof Error ? err.message : "Could not stop subagent.";
+    } finally {
+      stoppingChild = { ...stoppingChild, [childId]: false };
+    }
+  }
+
   async function handleSend(e: SubmitEvent) {
     e.preventDefault();
     const text = draft.trim();
-    if (!canPrompt || !text || sending) return;
+    if (!canSend) return;
     sending = true;
     sendError = "";
+    const images: RemoteImageInput[] = attachments.map((a) => ({
+      data: a.data,
+      mime: a.mime,
+      name: a.name,
+    }));
     try {
-      await sendThreadMessage(thread.id, text);
+      await sendThreadMessage(thread.id, text, images.length ? images : undefined);
       draft = "";
+      clearAttachments();
       onrefresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -236,7 +518,7 @@
   function handleComposerKey(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (draft.trim() && !sending) {
+      if (canSend) {
         const form = (e.currentTarget as HTMLTextAreaElement).form;
         form?.requestSubmit();
       }
@@ -249,6 +531,10 @@
 
   function toggleThought(id: number) {
     openThoughts = { ...openThoughts, [id]: !openThoughts[id] };
+  }
+
+  function isChildActive(status: string): boolean {
+    return status === "working" || status === "starting" || status === "checking" || status === "asking";
   }
 
   // Matches ui/src/live/ToolCard.svelte icon maps.
@@ -319,6 +605,20 @@
     </button>
   </header>
 
+  {#if parent}
+    <button
+      class="parent-bar"
+      type="button"
+      onclick={() => onopenThread?.(parent.id)}
+      disabled={!onopenThread}
+    >
+      <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+      <span class="parent-text">
+        Started by <strong>{parent.agent || "agent"}</strong> in “{parent.title || "Untitled thread"}”
+      </span>
+    </button>
+  {/if}
+
   <main class="stream" bind:this={streamEl}>
     {#if !entries.length && !gates.length}
       <div class="empty">
@@ -330,7 +630,19 @@
       {#if entry.type === "user"}
         <article class="request">
           <div class="msg-label">You</div>
-          <div class="msg-body">{entry.text ?? ""}</div>
+          {#if entry.text}
+            <div class="msg-body">{entry.text}</div>
+          {/if}
+          {#if (entry.imageCount ?? 0) > 0}
+            <div class="img-pills">
+              <span class="img-pill">
+                <i aria-hidden="true" class="codicon codicon-file-media"></i>
+                <span>
+                  {entry.imageCount} {entry.imageCount === 1 ? "photo" : "photos"}{#if entry.imageNames?.length}{" · " + entry.imageNames.join(", ")}{/if}
+                </span>
+              </span>
+            </div>
+          {/if}
           {#if entry.files?.length}
             <div class="file-tags">
               {#each entry.files as f (f)}
@@ -629,12 +941,122 @@
     {/if}
   </main>
 
+  <!-- Collapsible Subagents dock directly above composer -->
+  {#if children.length > 0}
+    <section class="subagents-dock" aria-label="Subagents">
+      <button
+        class="subagents-head"
+        type="button"
+        aria-expanded={subagentsOpen}
+        onclick={() => (subagentsOpen = !subagentsOpen)}
+      >
+        <StatusDot status={subagentsAggregateStatus} />
+        <span class="subagents-title">Subagents</span>
+        <span class="subagents-sum mono">{subagentsSummary}</span>
+        <i aria-hidden="true" class="codicon codicon-chevron-{subagentsOpen ? 'down' : 'up'}"></i>
+      </button>
+
+      {#if visibleChildren.length > 0}
+        <ul class="subagents-list">
+          {#each visibleChildren as child (child.id)}
+            {@const active = isChildActive(child.status)}
+            <li class="subagent-item">
+              <button
+                class="subagent-row"
+                type="button"
+                onclick={() => onopenThread?.(child.id)}
+                disabled={!onopenThread}
+              >
+                <StatusDot status={child.status} />
+                <div class="subagent-main">
+                  <span class="subagent-name">{child.title || child.agent || "Subagent"}</span>
+                  {#if child.focus || child.goal || child.by}
+                    <span class="subagent-sub">{child.focus || child.goal || child.by}</span>
+                  {/if}
+                </div>
+                {#if (child.pendingGates ?? 0) > 0}
+                  <span class="pill warn">Asking</span>
+                {/if}
+              </button>
+              {#if active && canApprove}
+                <button
+                  class="icon-btn subagent-stop"
+                  type="button"
+                  aria-label="Stop {child.title || 'subagent'}"
+                  disabled={!!stoppingChild[child.id]}
+                  onclick={() => handleStopChild(child.id)}
+                >
+                  <i aria-hidden="true" class="codicon codicon-debug-stop"></i>
+                </button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
   {#if sendError}
     <div class="composer-err" role="alert">{sendError}</div>
   {/if}
 
   {#if canPrompt}
+    {#if attachError}
+      <div class="attach-err" role="alert">
+        <i aria-hidden="true" class="codicon codicon-warning"></i>
+        <span>{attachError}</span>
+      </div>
+    {/if}
+
+    {#if attachments.length > 0}
+      <div class="attach-strip">
+        {#if thread.supportsImages === false}
+          <div class="attach-warn" role="status">
+            <i aria-hidden="true" class="codicon codicon-warning"></i>
+            <span>This agent may not accept images.</span>
+          </div>
+        {/if}
+        <ul class="attach-list" aria-label="Attached photos">
+          {#each attachments as item (item.id)}
+            <li class="attach-item">
+              <img src={item.previewUrl} width="48" height="48" alt={item.name} />
+              <div class="attach-meta">
+                <span class="attach-name">{item.name}</span>
+                <span class="attach-size mono">{formatBytes(item.bytes)}</span>
+              </div>
+              <button
+                class="icon-btn attach-rm"
+                type="button"
+                aria-label="Remove {item.name}"
+                onclick={() => removeAttachment(item.id)}
+              >
+                <i aria-hidden="true" class="codicon codicon-close"></i>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <p class="attach-note">Photos stay on Tailscale and are sent to the selected AI provider.</p>
+      </div>
+    {/if}
+
     <form class="composer" onsubmit={handleSend}>
+      <input
+        bind:this={fileInputEl}
+        class="sr"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        onchange={handleFilesPicked}
+      />
+      <button
+        class="icon-btn attach-btn"
+        type="button"
+        aria-label="Attach photo"
+        disabled={attachBusy || sending || attachments.length >= MAX_IMAGES}
+        onclick={() => fileInputEl?.click()}
+      >
+        <i aria-hidden="true" class="codicon codicon-{attachBusy ? 'loading codicon-modifier-spin' : 'device-camera'}"></i>
+      </button>
       <textarea
         bind:this={composerEl}
         class="composer-input"
@@ -649,7 +1071,7 @@
         class="btn btn-primary send-btn"
         type="submit"
         aria-label="Send message"
-        disabled={!draft.trim() || sending}
+        disabled={!canSend}
       >
         <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
       </button>
@@ -719,6 +1141,40 @@
     flex: none;
   }
 
+  .parent-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    background: var(--raised);
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: 13px;
+    text-align: left;
+    flex: none;
+  }
+
+  .parent-bar i {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
+  }
+
+  .parent-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .parent-text strong {
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
   .stream {
     flex: 1;
     overflow-y: auto;
@@ -750,6 +1206,35 @@
 
   .request:first-child {
     margin-top: 0;
+  }
+
+  .img-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .img-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 3px 8px;
+    background: var(--well);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    color: var(--ink-2);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .img-pill i {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
   }
 
   /* Agent thread rail: signature 2px --orchil left thread matching AgentPanel.svelte */
@@ -1176,6 +1661,208 @@
     flex: none;
   }
 
+  /* Collapsible Subagents dock */
+  .subagents-dock {
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+    flex: none;
+  }
+
+  .subagents-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    text-align: left;
+    background: var(--raised);
+  }
+
+  .subagents-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-hi);
+  }
+
+  .subagents-sum {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagents-head i {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
+  }
+
+  .subagents-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 196px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .subagent-item {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  .subagent-item:last-child {
+    border-bottom: 0;
+  }
+
+  .subagent-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    min-height: 46px;
+    padding: 6px 12px;
+    text-align: left;
+  }
+
+  .subagent-row:hover:enabled,
+  .subagent-row:active:enabled {
+    background: var(--hover);
+  }
+
+  .subagent-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .subagent-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagent-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagent-stop {
+    color: var(--madder);
+    border-left: 1px solid var(--line);
+  }
+
+  /* Attachment preview strip */
+  .attach-err {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--bad);
+    border-top: 1px solid var(--madder);
+    color: var(--ink-hi);
+    font-size: 12px;
+    flex: none;
+  }
+
+  .attach-err i {
+    color: var(--madder);
+    flex: none;
+    margin-top: 1px;
+  }
+
+  .attach-strip {
+    padding: 8px 10px 6px;
+    background: var(--raised);
+    border-top: 1px solid var(--line);
+    flex: none;
+  }
+
+  .attach-warn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 2px 6px;
+    color: var(--weld);
+    font-size: 12px;
+  }
+
+  .attach-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .attach-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 2px 4px 4px;
+    background: var(--panel);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+  }
+
+  .attach-item img {
+    display: block;
+    flex: none;
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 2px;
+    background: var(--well);
+  }
+
+  .attach-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .attach-name {
+    font-size: 13px;
+    color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .attach-size {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .attach-rm {
+    flex: none;
+    color: var(--ink-2);
+  }
+
+  .attach-note {
+    margin: 6px 2px 0;
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-3);
+  }
+
   .composer-err {
     padding: 6px 14px;
     background: var(--bad);
@@ -1188,11 +1875,17 @@
   .composer {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
-    padding: 8px 10px max(10px, var(--safe-b));
+    gap: 6px;
+    padding: 8px 10px max(10px, var(--safe-b)) 6px;
     background: var(--panel);
     border-top: 1px solid var(--line);
     flex: none;
+  }
+
+  .attach-btn {
+    border: 1px solid var(--line-2);
+    background: var(--bg);
+    color: var(--ink-hi);
   }
 
   .composer-input {

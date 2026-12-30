@@ -21,7 +21,7 @@
     "Show all artboards": "fit zoom out", "Show Source Control": "git commit push pull changes diff", "Show Run": "start stop restart server app logs", "Show Images": "pictures assets", "Show Files": "explorer tree folder",
     "Open a folder": "project new", "Close the project": "home welcome quit leave", "Settings": "preferences options configure", "Settings: Look": "theme dark light colours colors font size text", "Settings: Code editor": "font tab wrap",
     "Settings: Terminal": "shell font", "Settings: Agents": "model add login sign in", "Settings: What agents can do": "permissions access allow", "Settings: Web": "search exa api key browser cookies duckduckgo internet", "Settings: Files": "history backup version save", "Settings: Updates": "version upgrade about",
-    "Settings: Notifications": "sound alerts", "Keyboard shortcuts": "keys keybindings hotkeys help",
+    "Settings: Notifications": "sound alerts", "Settings: Remote": "remote phone tailscale pwa pairing devices", "Remote control…": "rc remote phone qr mobile tailscale pair link", "Keyboard shortcuts": "keys keybindings hotkeys help",
   };
   const keys = new Map(shortcuts.flatMap((g) => g.list).map((s) => [s.name, s] as const).reverse()); // the first group wins
   const list = $derived.by(() => {

@@ -10,7 +10,21 @@ export interface TailscaleStatus {
   hostname: string;
   url: string;
   serveCmd: string;
+  backendState?: string;
+  certsEnabled?: boolean;
+  serveActive?: boolean;
+  serveOwned?: boolean;
+  serveUrl?: string;
+  servePort?: number;
+  serveTarget?: string;
+  serveHttpsPort?: number;
+  serveConflict?: boolean;
+  serveError?: string;
+  funnelEnabled?: boolean;
+  unserveCmd?: string;
 }
+
+export type TailscaleViewState = "not-installed" | "stopped" | "certs-disabled" | "conflict" | "serving" | "ready";
 
 export interface RemotePairCode {
   code: string;
@@ -110,6 +124,42 @@ export const isSafeTailscaleUrl = (raw?: string) => {
   }
 };
 
+export const preferredTailscaleUrl = (ts?: TailscaleStatus | null): string => {
+  if (!ts) return "";
+  const serve = isSafeTailscaleUrl(ts.serveUrl);
+  if (serve.startsWith("https://")) return serve;
+  return isSafeTailscaleUrl(ts.url);
+};
+
+export const tailscaleState = (ts?: TailscaleStatus | null): TailscaleViewState => {
+  if (!ts || !ts.installed) return "not-installed";
+  if (!ts.running) return "stopped";
+  if (ts.serveConflict) return "conflict";
+  if (ts.serveActive) return "serving";
+  if (ts.certsEnabled === false) return "certs-disabled";
+  return "ready";
+};
+
+export const formatPairCode = (code: string, sep = "-"): string => {
+  const raw = code.replace(/[\s-]+/g, "").toUpperCase();
+  return raw.length === 8 ? `${raw.slice(0, 4)}${sep}${raw.slice(4)}` : raw;
+};
+
+/** Build an HTTPS fragment pairing URL (`/#code=XXXX-XXXX`). Never emits loopback or HTTP links. */
+export const pairingLink = (tailscaleUrl: string, code: string): string => {
+  const formatted = formatPairCode(code, "-");
+  if (!tailscaleUrl || !formatted) return "";
+  try {
+    const u = new URL(tailscaleUrl);
+    if (u.protocol !== "https:") return "";
+    const host = u.hostname.toLowerCase();
+    if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return "";
+    return `${u.origin}/#code=${formatted}`;
+  } catch {
+    return "";
+  }
+};
+
 // Direct API client matching /live/remote/* contract.
 export const getRemoteStatus = () => call<RemoteStatus>("GET", "/live/remote/status");
 export const setRemoteEnabled = (enabled: boolean, port?: number) =>
@@ -128,6 +178,8 @@ export const lockRemote = () => call<RemoteStatus>("POST", "/live/remote/lock", 
 export const unlockRemote = () => call<RemoteStatus>("POST", "/live/remote/unlock", {});
 export const clearRemoteAudit = (keepLatest = 20) =>
   call<RemoteStatus>("POST", "/live/remote/audit/clear", { keepLatest });
+export const postTailscaleServe = (enabled: boolean, httpsPort?: number) =>
+  call<RemoteStatus>("POST", "/live/remote/tailscale/serve", httpsPort === undefined ? { enabled } : { enabled, httpsPort });
 
 function isRemoteStatus(x: unknown): x is RemoteStatus {
   return !!x && typeof x === "object" && "prefs" in x && "devices" in x;
@@ -148,6 +200,18 @@ function normalizeStatus(s: RemoteStatus): RemoteStatus {
       hostname: s.tailscale?.hostname ?? "",
       url: s.tailscale?.url ?? "",
       serveCmd: s.tailscale?.serveCmd ?? "",
+      backendState: s.tailscale?.backendState,
+      certsEnabled: s.tailscale?.certsEnabled,
+      serveActive: s.tailscale?.serveActive,
+      serveOwned: s.tailscale?.serveOwned,
+      serveUrl: s.tailscale?.serveUrl,
+      servePort: s.tailscale?.servePort,
+      serveTarget: s.tailscale?.serveTarget,
+      serveHttpsPort: s.tailscale?.serveHttpsPort,
+      serveConflict: s.tailscale?.serveConflict,
+      serveError: s.tailscale?.serveError,
+      funnelEnabled: s.tailscale?.funnelEnabled,
+      unserveCmd: s.tailscale?.unserveCmd,
     },
     pending: Array.isArray(s.pending) ? s.pending : [],
     devices: Array.isArray(s.devices) ? s.devices : [],
@@ -240,6 +304,8 @@ export class RemoteStore {
   lock = () => this.#run("lock", () => lockRemote());
   unlock = () => this.#run("unlock", () => unlockRemote());
   clearAudit = (keepLatest = 20) => this.#run("audit-clear", () => clearRemoteAudit(keepLatest));
+  setTailscaleServe = (enabled: boolean, httpsPort?: number) =>
+    this.#run("ts-serve", () => postTailscaleServe(enabled, httpsPort));
 }
 
 export const remote = new RemoteStore();

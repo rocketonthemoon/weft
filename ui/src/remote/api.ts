@@ -75,6 +75,26 @@ export interface RemoteGate {
   expiresAt?: string | number;
 }
 
+export interface RemoteImageInput {
+  data: string;
+  mime: string;
+  name?: string;
+}
+
+export interface SubagentSummary {
+  id: string;
+  agent?: string;
+  title: string;
+  status: string;
+  focus?: string;
+  goal?: string;
+  by?: string;
+  scope?: string[];
+  waitsOn?: string[];
+  pendingGates?: number;
+  updated?: number | string;
+}
+
 export interface RemoteThreadSummary {
   id: string;
   agent?: string;
@@ -88,6 +108,12 @@ export interface RemoteThreadSummary {
   pending?: number | boolean;
   turns?: number;
   problem?: string;
+  supportsImages?: boolean;
+  parentId?: string;
+  goal?: string;
+  childCount?: number;
+  childAsking?: number;
+  childWorking?: number;
 }
 
 export interface RemoteStateResponse {
@@ -125,6 +151,8 @@ export interface RemoteEntry {
   plan?: { text: string; status: string }[];
   checks?: { name: string; status: string; output?: string }[];
   files?: string[];
+  imageCount?: number;
+  imageNames?: string[];
   began?: number;
   ended?: number;
 }
@@ -133,6 +161,8 @@ export interface RemoteThreadDetail {
   thread: RemoteThreadSummary;
   entries: RemoteEntry[];
   gates: RemoteGate[];
+  parent?: SubagentSummary;
+  children?: SubagentSummary[];
 }
 
 export interface RemoteDiffFile {
@@ -264,11 +294,13 @@ export const answerGate = (payload: {
 export const stopThread = (id: string) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/stop", { body: { id } });
 
-export const createThread = (payload: { agentId?: string; text: string }) =>
+export const createThread = (payload: { agentId?: string; text: string; images?: RemoteImageInput[] }) =>
   request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", { body: payload });
 
-export const sendThreadMessage = (id: string, text: string) =>
-  request<{ ok?: boolean }>("POST", "/remote/api/thread/send", { body: { id, text } });
+export const sendThreadMessage = (id: string, text: string, images?: RemoteImageInput[]) =>
+  request<{ ok?: boolean }>("POST", "/remote/api/thread/send", {
+    body: images?.length ? { id, text, images } : { id, text },
+  });
 
 export const getDiffs = (threadId: string, signal?: AbortSignal) =>
   request<RemoteDiffsResponse>(

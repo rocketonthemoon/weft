@@ -122,11 +122,12 @@ func IsGateActionForbidden(weftTool, terminalID, access string) bool {
 
 // Config configures a remote Manager.
 type Config struct {
-	Store    *store.Store
-	StateDir string
-	UI       fs.FS
-	Host     Host
-	Now      func() time.Time
+	Store     *store.Store
+	StateDir  string
+	UI        fs.FS
+	Host      Host
+	Tailscale TailscaleRunner
+	Now       func() time.Time
 }
 
 // Prefs are persisted privacy and listener preferences.
@@ -137,13 +138,25 @@ type Prefs struct {
 	Port             int  `json:"port"`
 }
 
-// TailscaleStatus is the read-only status of the local Tailscale daemon/CLI.
+// TailscaleStatus is the read-only status of the local Tailscale daemon/CLI and optional Serve route.
 type TailscaleStatus struct {
-	Installed bool   `json:"installed"`
-	Running   bool   `json:"running"`
-	Hostname  string `json:"hostname"`
-	URL       string `json:"url"`
-	ServeCmd  string `json:"serveCmd"`
+	Installed      bool   `json:"installed"`
+	Running        bool   `json:"running"`
+	BackendState   string `json:"backendState,omitempty"`
+	Hostname       string `json:"hostname"`
+	URL            string `json:"url"`
+	ServeCmd       string `json:"serveCmd"`
+	CertsEnabled   bool   `json:"certsEnabled,omitempty"`
+	ServeActive    bool   `json:"serveActive,omitempty"`
+	ServeOwned     bool   `json:"serveOwned,omitempty"`
+	ServeURL       string `json:"serveUrl,omitempty"`
+	ServePort      int    `json:"servePort,omitempty"`
+	ServeTarget    string `json:"serveTarget,omitempty"`
+	ServeHTTPSPort int    `json:"serveHttpsPort,omitempty"`
+	ServeConflict  bool   `json:"serveConflict,omitempty"`
+	ServeError     string `json:"serveError,omitempty"`
+	FunnelEnabled  bool   `json:"funnelEnabled,omitempty"`
+	UnserveCmd     string `json:"unserveCmd,omitempty"`
 }
 
 // Device is the safe public view of a paired remote device (never includes token hash).
@@ -240,16 +253,37 @@ type MeResponse struct {
 
 // ThreadSummary is a compact thread row for the mobile home view.
 type ThreadSummary struct {
-	ID           string `json:"id"`
-	Agent        string `json:"agent"`
-	Title        string `json:"title"`
-	Updated      int64  `json:"updated"`
-	Status       string `json:"status"`
-	Focus        string `json:"focus,omitempty"`
-	Problem      string `json:"problem,omitempty"`
-	Pending      bool   `json:"pending,omitempty"`
-	PendingGates int    `json:"pendingGates,omitempty"`
-	Turns        int    `json:"turns,omitempty"`
+	ID             string `json:"id"`
+	Agent          string `json:"agent"`
+	Title          string `json:"title"`
+	Updated        int64  `json:"updated"`
+	Status         string `json:"status"`
+	Focus          string `json:"focus,omitempty"`
+	Problem        string `json:"problem,omitempty"`
+	Pending        bool   `json:"pending,omitempty"`
+	PendingGates   int    `json:"pendingGates,omitempty"`
+	Turns          int    `json:"turns,omitempty"`
+	SupportsImages bool   `json:"supportsImages,omitempty"`
+	ParentID       string `json:"parentId,omitempty"`
+	Goal           string `json:"goal,omitempty"`
+	ChildCount     int    `json:"childCount,omitempty"`
+	ChildAsking    int    `json:"childAsking,omitempty"`
+	ChildWorking   int    `json:"childWorking,omitempty"`
+}
+
+// SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
+type SubagentSummary struct {
+	ID           string   `json:"id"`
+	Agent        string   `json:"agent"`
+	Title        string   `json:"title"`
+	Status       string   `json:"status"`
+	Focus        string   `json:"focus,omitempty"`
+	Goal         string   `json:"goal,omitempty"`
+	By           string   `json:"by,omitempty"`
+	Scope        []string `json:"scope,omitempty"`
+	WaitsOn      []string `json:"waitsOn,omitempty"`
+	PendingGates int      `json:"pendingGates,omitempty"`
+	Updated      int64    `json:"updated"`
 }
 
 // GateChoice is one allowed remote decision option (never allow_always/reject_always).
@@ -294,16 +328,18 @@ type GateView struct {
 
 // EntryView is a sanitized/redacted thread entry sent to mobile clients.
 type EntryView struct {
-	ID     int             `json:"id"`
-	Type   string          `json:"type"`
-	Text   string          `json:"text,omitempty"`
-	From   string          `json:"from,omitempty"`
-	Began  int64           `json:"began,omitempty"`
-	Ended  int64           `json:"ended,omitempty"`
-	Tool   json.RawMessage `json:"tool,omitempty"`
-	Plan   json.RawMessage `json:"plan,omitempty"`
-	Checks json.RawMessage `json:"checks,omitempty"`
-	Files  []string        `json:"files,omitempty"`
+	ID         int             `json:"id"`
+	Type       string          `json:"type"`
+	Text       string          `json:"text,omitempty"`
+	From       string          `json:"from,omitempty"`
+	Began      int64           `json:"began,omitempty"`
+	Ended      int64           `json:"ended,omitempty"`
+	Tool       json.RawMessage `json:"tool,omitempty"`
+	Plan       json.RawMessage `json:"plan,omitempty"`
+	Checks     json.RawMessage `json:"checks,omitempty"`
+	Files      []string        `json:"files,omitempty"`
+	ImageCount int             `json:"imageCount,omitempty"`
+	ImageNames []string        `json:"imageNames,omitempty"`
 }
 
 // DiffFileView is a redacted unified diff entry for mobile review.
@@ -327,9 +363,11 @@ type RemoteState struct {
 
 // ThreadDetail is returned by GET /remote/api/thread.
 type ThreadDetail struct {
-	Thread  ThreadSummary `json:"thread"`
-	Entries []EntryView   `json:"entries"`
-	Gates   []GateView    `json:"gates"`
+	Thread   ThreadSummary     `json:"thread"`
+	Entries  []EntryView       `json:"entries"`
+	Gates    []GateView        `json:"gates"`
+	Parent   *SubagentSummary  `json:"parent,omitempty"`
+	Children []SubagentSummary `json:"children,omitempty"`
 }
 
 // WSMessage is pushed over /remote/ws.
@@ -357,6 +395,13 @@ type GateAnswerInput struct {
 	Selected    []string
 }
 
+// ImageAttachment is a validated, metadata-stripped image passed to Host.NewThread / Host.SendThread.
+type ImageAttachment struct {
+	Data string // raw base64 (no data: prefix)
+	Mime string // sniffed from magic bytes: image/png, image/jpeg, image/webp
+	Name string
+}
+
 // Host bridges package remote to the live desktop Server without creating an import cycle.
 type Host interface {
 	State(ctx context.Context) (RemoteState, error)
@@ -365,8 +410,8 @@ type Host interface {
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
-	NewThread(ctx context.Context, agentID, text string) (ThreadSummary, error)
-	SendThread(ctx context.Context, id, text string) error
+	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error)
+	SendThread(ctx context.Context, id, text string, images []ImageAttachment) error
 	Diffs(ctx context.Context, threadID string) ([]RawDiff, error)
 	Screenshot(ctx context.Context) ([]byte, error)
 }

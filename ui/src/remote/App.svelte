@@ -16,6 +16,7 @@
     openProject,
     scopeLabel,
     setSessionToken,
+    stopThread,
     submitPair,
     type ConnState,
     type DeviceInfo,
@@ -26,6 +27,7 @@
     type RemoteStateResponse,
     type RemoteThreadSummary,
     type RemoteWsEvent,
+    type SubagentSummary,
   } from "./api.ts";
   import DiffView from "./DiffView.svelte";
   import MobileSheet from "./MobileSheet.svelte";
@@ -42,6 +44,8 @@
   let pairingOpen = $state(false);
   let pairError = $state("");
   let pairBusy = $state(false);
+  let initialPairCode = $state("");
+  let didStripUrl = false;
   let pendingId = $state("");
   let pollToken = $state("");
   let pairExpiresAt = $state(0);
@@ -58,6 +62,8 @@
   let activeThreadId = $state("");
   let threadEntries = $state<RemoteEntry[]>([]);
   let threadGates = $state<RemoteGate[]>([]);
+  let threadParent = $state<SubagentSummary | null>(null);
+  let threadChildren = $state<SubagentSummary[]>([]);
   let threadLoading = $state(false);
   let homeError = $state("");
 
@@ -261,6 +267,8 @@
       if (activeThreadId !== id) return;
       threadEntries = detail.entries ?? [];
       threadGates = detail.gates ?? [];
+      threadParent = detail.parent ?? null;
+      threadChildren = detail.children ?? [];
       if (detail.thread) {
         const idx = remoteState.threads.findIndex((x) => x.id === id);
         const list = [...remoteState.threads];
@@ -377,7 +385,24 @@
     screen = "pair";
   }
 
+  function consumeLinkCode() {
+    if (didStripUrl) return;
+    didStripUrl = true;
+    const hashParams = new URLSearchParams(location.hash.startsWith("#") ? location.hash.slice(1) : location.hash);
+    const searchParams = new URLSearchParams(location.search);
+    const raw = hashParams.get("code") ?? searchParams.get("code") ?? "";
+    if (!raw && !hashParams.has("code") && !searchParams.has("code")) return;
+    try {
+      window.history.replaceState(null, "", location.pathname);
+    } catch {
+      // ignore
+    }
+    const sanitized = raw.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    if (sanitized) initialPairCode = sanitized;
+  }
+
   $effect(() => {
+    consumeLinkCode();
     void boot();
     return () => {
       stopSocket();
@@ -422,8 +447,25 @@
     activeThreadId = id;
     threadEntries = [];
     threadGates = [];
+    threadParent = null;
+    threadChildren = [];
     screen = "thread";
     await loadThread(id);
+  }
+
+  async function handleStopChild(childId: string) {
+    try {
+      await stopThread(childId);
+      if (activeThreadId) await loadThread(activeThreadId, true);
+      void refreshState();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        stopSocket();
+        screen = "locked";
+        return;
+      }
+      homeError = err instanceof Error ? err.message : "Could not stop subagent.";
+    }
   }
 
   function handleJumpToGate(gate: RemoteGate) {
@@ -543,6 +585,7 @@
     expiresAt={pairExpiresAt}
     error={pairError}
     busy={pairBusy}
+    initialCode={initialPairCode}
     onpair={handlePair}
     oncancel={handleCancelWaiting}
     onretry={boot}
@@ -559,6 +602,8 @@
     thread={activeThread ?? { id: activeThreadId, title: "Thread", status: threadLoading ? "starting" : "idle", updated: "" }}
     entries={threadEntries}
     gates={threadGates}
+    parent={threadParent}
+    children={threadChildren}
     scope={me?.scope ?? "read"}
     onback={() => {
       screen = "home";
@@ -573,6 +618,8 @@
       stopSocket();
       screen = "locked";
     }}
+    onopenThread={(tid) => void openThread(tid)}
+    onstopChild={(cid) => void handleStopChild(cid)}
   />
 {:else}
   <div class="home-shell">
@@ -676,6 +723,15 @@
                   {/if}
                 </div>
                 <div class="row-meta">
+                  {#if (t.childCount ?? 0) > 0}
+                    {#if (t.childAsking ?? 0) > 0}
+                      <span class="pill warn">{t.childAsking} asking</span>
+                    {:else if (t.childWorking ?? 0) > 0}
+                      <span class="pill accent">{t.childWorking} working</span>
+                    {:else}
+                      <span class="pill">{t.childCount} {t.childCount === 1 ? "subagent" : "subagents"}</span>
+                    {/if}
+                  {/if}
                   {#if pending || t.unread}
                     <span class="unread-dot" class:ask={pending} aria-label={pending ? "Pending approval" : "Unread"}></span>
                   {/if}

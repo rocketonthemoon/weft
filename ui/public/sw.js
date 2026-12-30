@@ -1,6 +1,6 @@
 // Minimal app-shell service worker for weft remote.
-// NEVER caches /remote/api/*, /remote/ws, /live/*, or /agent/* responses.
-const CACHE_NAME = "weft-remote-shell-v2";
+// NEVER caches /remote/api/*, /remote/ws, /live/*, /agent/*, /sw.js, or parameterized navigations (?code=...).
+const CACHE_NAME = "weft-remote-shell-v3";
 const SHELL_URLS = [
   "/",
   "/remote.html",
@@ -60,6 +60,17 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (isNeverCached(url) || !isShellAsset(url)) return;
+
+  // Never cache navigation requests carrying query strings (e.g. ?code=...).
+  if ((url.pathname === "/" || url.pathname === "/remote.html" || req.mode === "navigate") && url.search) {
+    event.respondWith(
+      fetch(req).catch(async () => {
+        const cached = (await caches.match("/remote.html")) ?? (await caches.match("/"));
+        return cached ?? Response.error();
+      }),
+    );
+    return;
+  }
 
   // Network-first for HTML documents so updates arrive immediately; cache-first for hashed /assets/*.
   if (url.pathname === "/" || url.pathname === "/remote.html" || req.mode === "navigate") {

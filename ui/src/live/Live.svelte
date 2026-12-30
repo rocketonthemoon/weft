@@ -43,6 +43,7 @@
   import RunView from "./RunView.svelte";
   import type { Chosen } from "./ChecksList.svelte";
   import SettingsTab, { type Part } from "./SettingsTab.svelte";
+  import RemoteQuickSheet from "./RemoteQuickSheet.svelte";
   import Schedules from "./Schedules.svelte";
   import { begun as newSchedule, moment } from "./schedule.ts";
   import type { Mark, Schedule, Spot } from "./agentTypes.ts";
@@ -688,6 +689,7 @@
   let committing = $state(0); // grows when the person goes on to commit
   let picking = $state(false); // a branch
   let asking = $state(false); // for a pull request
+  let remoteQuick = $state(false);
   let shownDiff = $state<Shown | null>(null);
   let diffTab = $state<Shown | null>(null); // it stays when something else is in front
   $effect(() => { if (shownDiff) diffTab = shownDiff; });
@@ -2690,10 +2692,11 @@
     can(true, "Open a folder", "folder-opened", () => { chooseFolder().catch(fail); });
     can(inFiles, "Close the project", "home", () => { goHome().catch(fail); });
     can(true, "Settings", "settings-gear", settingsByKeys);
+    can(true, "Remote control…", "qrcode", () => (remoteQuick = true));
     can(true, "Larger text", "zoom-in", () => textSize(1));
     can(true, "Smaller text", "zoom-out", () => textSize(-1));
     can(chosenSettings.now["look.textSize"] !== 100, "Usual text size", "text-size", () => textSize(0));
-    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
+    for (const [p, name] of [["look", "Look"], ["canvas", "Canvas"], ["editor", "Code editor"], ["terminal", "Terminal"], ["agents", "Agents"], ["access", "What agents can do"], ["web", "Web"], ["files", "Files"], ["notifications", "Notifications"], ["remote", "Remote"], ["updates", "Updates"]] as [Part, string][]) can(p !== "access" || project, `Settings: ${name}`, "settings-gear", () => openSettings(p), true);
     can(true, "Keyboard shortcuts", "keyboard", () => openSettings("keys"));
     return [...new Map(list.map((c) => [c.name, c])).values()];
   }
@@ -3229,7 +3232,7 @@
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
         {:else}<CodePanel page={Object.keys(sources).find((p) => sources[p] === code.path) ?? ""} onpage={(p) => { const a = canvas.artboards.find((x) => x.path === p); toCanvas(); if (a) show(a); else addPath(p); }} {code} {git} gone={!!room.gone} note={design.layer?.from.file ? { path: design.layer.from.file, line: design.layer.from.line!, text: `${design.layer.from.name || design.layer.label}${design.same.length > 1 ? `, used ${design.same.length} times` : ""} on ${shown(design.frame)}` } : null} onwrote={wrote} onerror={fail} onnote={say} />{/if}</div>{/if}
-      {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || !!leaving || !!askingSure || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
+      {#if webTab && !settings && core.shell}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><WebPage {webs} tab={webTab} shell={core.shell} hidden={calling || going || picking || asking || remoteQuick || !!leaving || !!askingSure || !!exporting || taking} note={toast.text} onerror={fail} /></div>{/if}
       {#if settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}><SettingsTab bind:part bind:file={settingsFile} {agents} project={project?.name ?? ""} id={project?.id ?? 0} version={core.shell?.version ?? ""} {newer} onstart={(id) => { shutSettings(); openSide("agent"); tick().then(() => agentPanel?.begin(id)); }} onrun={() => { settings = false; openLeft("run"); }} onclose={shutSettings} onerror={fail} /></div>{/if}
       {#if toast.text && !taking && !inWeb}{#key toast}<Toast text={toast.text} above={facing !== "canvas" || home ? 30 : hint && !draw.path ? 63 + hintHeight : 60} onclose={() => (toast = { text: "" })} />{/key}{/if}
     </div>
@@ -3239,6 +3242,7 @@
       <div class="closing"><button class="second" data-first onclick={() => askingSure?.answer(false)}>{askingSure.cancel}</button><button class="go" onclick={() => askingSure?.answer(true)}>{askingSure.ok}</button></div></Sheet>{/if}
     {#if exporting && !settings}<ExportForm project={exporting.drawn ? draw.path.replace(/^.*\/|\.weft$/gi, "") : (project?.name ?? URL.parse(canvas.origin)?.hostname ?? "")} drawn={exporting.drawn} part={!!exporting.drawn && draw.chosen.some((e) => !draw.isBoard(e))} page={exporting.page} all={exporting.all} element={exporting.element} {progress} width={model.WIDTH} height={model.HEIGHT} picture={pictureNow} away={taking} onclose={() => (exporting = null)} />{/if}
     {#if asking && !settings}<RequestForm {git} agent={agents.agent?.id ?? ""} onclose={() => (asking = false)} onagent={() => openSettings("agents")} onerror={fail} onconflict={() => { openLeft("git"); say("Both sides changed the same lines. Solve the conflicts, then commit. What you wrote for the pull request is kept."); }} />{/if}
+    {#if remoteQuick}<RemoteQuickSheet onsettings={() => { remoteQuick = false; openSettings("remote"); }} onclose={() => (remoteQuick = false)} onerror={fail} />{/if}
     {#if processes.length && panel}
       <TerminalPanel {processes} {terminals} {busy} bind:chosen onrestart={(id) => act(core.restart(id))} onstop={(id) => act(core.stop(id))} onnew={project ? newTerminal : undefined} onend={(id) => act(core.closeShell(id))} onuse={() => { untouched = false; openedFor = ""; }} onclose={() => useTerminal(false)} height={size("bottom")}>
         {#snippet edge()}<Sash side="bottom" name="the terminal" size={size("bottom")} min={least.bottom} max={most.bottom} usual={usual.bottom} onsize={(n) => (sizes.bottom = n)} onshut={(shut) => useTerminal(!shut)} ondone={keepLayout} />{/snippet}

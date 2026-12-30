@@ -9,6 +9,7 @@
     expiresAt,
     error,
     busy,
+    initialCode = "",
     onpair,
     oncancel,
     onretry,
@@ -19,6 +20,7 @@
     expiresAt: number;
     error: string;
     busy: boolean;
+    initialCode?: string;
     onpair: (code: string, label: string) => void;
     oncancel: () => void;
     onretry: () => void;
@@ -26,7 +28,48 @@
 
   let codeInput = $state("");
   let labelInput = $state("");
+  let labelEl = $state<HTMLInputElement>();
+  let prefilledFromLink = $state(false);
+  let didCheckUrl = false;
   let now = $state(Date.now());
+
+  function extractLinkCode(): string {
+    const hashParams = new URLSearchParams(location.hash.startsWith("#") ? location.hash.slice(1) : location.hash);
+    const hashCode = hashParams.get("code");
+    if (hashCode !== null) return hashCode;
+    const searchParams = new URLSearchParams(location.search);
+    return searchParams.get("code") ?? "";
+  }
+
+  // Apply initialCode stripped by App before any fetch, or read #code= / ?code= directly as fallback.
+  $effect(() => {
+    if (didCheckUrl) return;
+    didCheckUrl = true;
+    const fromProp = initialCode.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    if (fromProp) {
+      codeInput = fromProp;
+      prefilledFromLink = true;
+      queueMicrotask(() => {
+        labelEl?.focus();
+      });
+      return;
+    }
+    const raw = extractLinkCode();
+    if (!raw && !location.hash.includes("code=") && !location.search.includes("code=")) return;
+    const sanitized = raw.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 8);
+    try {
+      window.history.replaceState(null, "", location.pathname);
+    } catch {
+      // ignore
+    }
+    if (sanitized) {
+      codeInput = sanitized;
+      prefilledFromLink = true;
+      queueMicrotask(() => {
+        labelEl?.focus();
+      });
+    }
+  });
 
   $effect(() => {
     if (mode !== "waiting") return;
@@ -117,6 +160,13 @@
         <h1>Pair this device</h1>
         <p class="lead">Open <strong>Settings › Remote</strong> in weft on your Mac and enter the 8-character pairing code.</p>
 
+        {#if prefilledFromLink}
+          <div class="note-box link-note" role="status">
+            <i aria-hidden="true" class="codicon codicon-info"></i>
+            <span>Code filled from link — tap Pair to request approval on your Mac.</span>
+          </div>
+        {/if}
+
         {#if conn === "offline"}
           <div class="err-box" role="alert">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
@@ -155,6 +205,7 @@
             <label for="pair-label">Device label <span class="opt">(optional)</span></label>
             <input
               id="pair-label"
+              bind:this={labelEl}
               class="text-input"
               type="text"
               maxlength="48"
