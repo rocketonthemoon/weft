@@ -402,6 +402,8 @@ func (s *Server) handTools() {
 				gitCached = &cp
 				gitAt = u.ss.git.summaryAt
 			}
+			designsCached := slices.Clone(u.ss.designs)
+			designsAt := u.ss.designsAt
 			s.mu.Unlock()
 
 			// Slow / filesystem / git work happens strictly outside s.mu.
@@ -409,9 +411,18 @@ func (s *Server) handTools() {
 			if real, err := filepath.EvalSymlinks(rawFolder); err == nil {
 				folder = real
 			}
-			dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			designs := listDesigns(dctx, rawFolder)
-			dcancel()
+			var designs []string
+			if !designsAt.IsZero() && time.Since(designsAt) < designsTTL {
+				designs = designsCached
+			} else {
+				dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				designs = listDesigns(dctx, rawFolder)
+				dcancel()
+				s.mu.Lock()
+				u.ss.designs = slices.Clone(designs)
+				u.ss.designsAt = time.Now()
+				s.mu.Unlock()
+			}
 
 			var activeGoal *goalInfo
 			busyThreads := 0
@@ -601,7 +612,10 @@ func listDesigns(ctx context.Context, folder string) []string {
 	return out
 }
 
-const gitSummaryTTL = 5 * time.Second
+const (
+	designsTTL    = 5 * time.Second
+	gitSummaryTTL = 5 * time.Second
+)
 
 // cachedGitSummary returns a cached git summary without holding s.mu.
 // On a stale cache hit it refreshes in the background; on first miss it tries briefly inline.
@@ -620,11 +634,18 @@ func (s *Server) cachedGitSummary(ctx context.Context, ss *session, trusted bool
 				ss.git.summary = nil
 				ss.git.summaryAt = time.Now()
 				s.mu.Unlock()
+			} else if !errors.Is(err, errNoTrust) {
+				s.mu.Lock()
+				ss.git.summaryAt = time.Now()
+				s.mu.Unlock()
 			}
 			return nil
 		}
 		st, err := r.Status(rctx)
 		if err != nil {
+			s.mu.Lock()
+			ss.git.summaryAt = time.Now()
+			s.mu.Unlock()
 			return nil
 		}
 		gs := &gitSummary{
@@ -642,11 +663,18 @@ func (s *Server) cachedGitSummary(ctx context.Context, ss *session, trusted bool
 		s.mu.Unlock()
 		return gs
 	}
+	baseCtx := ss.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	if cached != nil {
+		if baseCtx.Err() != nil {
+			return cached
+		}
 		if ss.git.summaryBusy.CompareAndSwap(false, true) {
 			go func() {
 				defer ss.git.summaryBusy.Store(false)
-				rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				rctx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
 				defer cancel()
 				refresh(rctx)
 			}()

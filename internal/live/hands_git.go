@@ -42,9 +42,27 @@ func (s *Server) gitTools() {
 			if len(st.Changes) > 0 {
 				workStat, _ = r.Numstat(ctx, false)
 			}
-			hookFiles := r.HooksActive()
+			curHooks := r.HookState(ctx)
+			s.mu.Lock()
+			baseHooks := u.ss.git.hooksBase
+			s.mu.Unlock()
+			var hookFiles []string
+			hookKeys := make([]string, 0, len(curHooks))
+			for k := range curHooks {
+				hookKeys = append(hookKeys, k)
+			}
+			slices.Sort(hookKeys)
+			for _, k := range hookKeys {
+				if baseSig, ok := baseHooks[k]; !ok || baseSig != curHooks[k] {
+					if k == "core.hooksPath" {
+						hookFiles = append(hookFiles, "core.hooksPath="+curHooks[k])
+					} else {
+						hookFiles = append(hookFiles, k)
+					}
+				}
+			}
 			hooksPrefix := ""
-			if slices.ContainsFunc(hookFiles, func(h string) bool { return strings.HasPrefix(h, "core.hooksPath=") }) {
+			if curHooks["core.hooksPath"] != "" {
 				hooksPrefix = r.Hooks(ctx)
 			}
 			for _, f := range slices.Concat(st.Staged, st.Changes, st.Conflicts) {

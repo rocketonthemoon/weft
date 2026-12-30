@@ -236,7 +236,7 @@ func safeCut(past []byte, cut int) int {
 	if cut >= len(past) {
 		return len(past)
 	}
-	lookStart := max(0, cut-256)
+	lookStart := max(0, cut-512)
 	if esc := bytes.LastIndexByte(past[lookStart:cut], 0x1b); esc >= 0 {
 		abs := lookStart + esc
 		if abs+1 < len(past) && past[abs+1] == '\\' && abs+2 > cut {

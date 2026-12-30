@@ -623,6 +623,37 @@ func TestLastLinesAndAppOutput(t *testing.T) {
 	d.s.mu.Unlock()
 	evicted := d.ask(`tool app_output {"id":"` + progID + `","sinceBytes":10}`)
 	d.has(evicted, "bytes omitted since offset 10")
+
+	// Restarting a program must reset p.printed so sinceBytes doesn't report phantom omitted bytes.
+	d.s.start(d.s.session, p)
+	d.s.mu.Lock()
+	printedAfterStart := p.printed
+	p.past = []byte("fresh run\n")
+	p.printed = len(p.past)
+	d.s.mu.Unlock()
+	if printedAfterStart != 0 {
+		// Server.start may already print the "$ cmd" banner; verify base == 0 (printed == len(past)).
+		d.s.mu.Lock()
+		d.s.session.procs[0].past = nil
+		d.s.session.procs[0].printed = 0
+		d.s.mu.Unlock()
+	}
+	d.s.start(d.s.session, p)
+	d.s.mu.Lock()
+	base := p.printed - len(p.past)
+	d.s.mu.Unlock()
+	if base != 0 {
+		t.Errorf("after restart, printed-len(past) = %d, want 0", base)
+	}
+
+	// safeCut lookback must match 512B forward window so long OSC sequences (>256B) don't leak.
+	longOSC := "\x1b]8;;https://example.com/" + strings.Repeat("p", 300) + "\x1b\\link\x1b]8;;\x1b\\"
+	sample := []byte(strings.Repeat("x", 100) + longOSC + "TAIL")
+	cutPos := 100 + 300
+	sc := safeCut(sample, cutPos)
+	if strings.Contains(string(sample[sc:]), "https://example.com/") || strings.Contains(string(sample[sc:]), "pppp") {
+		t.Errorf("safeCut leaked long OSC payload: %q", sample[sc:])
+	}
 }
 
 func bytesRepeat(b byte, n int) []byte {

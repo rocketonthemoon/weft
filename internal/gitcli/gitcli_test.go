@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 var clean = append(Clean(os.Environ()), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
@@ -456,5 +457,47 @@ func TestRejectsLeadingDashArgs(t *testing.T) {
 	must(t, os.WriteFile(cfgPath, cfg, 0o600))
 	if args, err := r.PushArgs(ctx); err == nil {
 		t.Errorf("PushArgs accepted leading-dash remote: %v", args)
+	}
+}
+
+func TestGitHooksActiveAndRawDiff(t *testing.T) {
+	r, dir := repo(t)
+	cfgPath := filepath.Join(dir, ".git", "config")
+	cfg, err := os.ReadFile(cfgPath)
+	must(t, err)
+
+	// [other] hooksPath must be ignored by both HooksActive and HookState.
+	must(t, os.WriteFile(cfgPath, append(cfg, []byte("\n[other]\n\thooksPath = .evil\n")...), 0o600))
+	if got := r.HooksActive(); len(got) != 0 {
+		t.Errorf("HooksActive false-positived on [other]: %v", got)
+	}
+	if st := r.HookState(t.Context()); st["core.hooksPath"] != "" {
+		t.Errorf("HookState false-positived on [other]: %v", st)
+	}
+
+	// [core] hooksPath must be detected.
+	must(t, os.WriteFile(cfgPath, append(cfg, []byte("\n[core]\n\thooksPath = .githooks\n")...), 0o600))
+	if got := r.HooksActive(); !reflect.DeepEqual(got, []string{"core.hooksPath=.githooks"}) {
+		t.Errorf("HooksActive missed [core]: %v", got)
+	}
+	if st := r.HookState(t.Context()); st["core.hooksPath"] != ".githooks" {
+		t.Errorf("HookState missed [core]: %v", st)
+	}
+
+	// RawDiff capped inside a multi-byte UTF-8 line without newlines must stay valid UTF-8.
+	longLine := strings.Repeat("🚀", 400)
+	put(t, dir, "utf8.txt", "start\n")
+	git(t, dir, "add", "utf8.txt")
+	git(t, dir, "commit", "-q", "-m", "utf8")
+	put(t, dir, "utf8.txt", longLine)
+	for limit := 100; limit < 120; limit++ {
+		out, cut, err := r.RawDiff(t.Context(), []string{"utf8.txt"}, false, false, limit)
+		must(t, err)
+		if !cut {
+			t.Fatalf("expected cut=true for limit=%d", limit)
+		}
+		if !utf8.ValidString(out) {
+			t.Fatalf("limit=%d produced invalid UTF-8: %q", limit, out)
+		}
 	}
 }
