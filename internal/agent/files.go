@@ -55,6 +55,7 @@ func (m *Manager) look(t *thread) error {
 		m.mu.Unlock()
 		return nil
 	}
+	t.lastTree = now
 	t.lost = slices.DeleteFunc(lost, func(p string) bool {
 		return !t.ran && !t.touched[p] && !(strings.HasSuffix(p, "/") && slices.ContainsFunc(slices.Collect(maps.Keys(t.touched)), func(f string) bool { return strings.HasPrefix(f, p) }))
 	})

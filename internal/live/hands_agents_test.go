@@ -2,9 +2,11 @@ package live
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 )
@@ -110,5 +112,69 @@ func TestAgentTools(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected disambiguated untitled entry %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestThreadReadSummary(t *testing.T) {
+	d := newDeck(t, nil)
+	target := d.begin()
+	file(t, filepath.Join(d.dir, "app.txt"), "ok\n")
+
+	// Set two approved checks that both pass initially, then break the second during the turn.
+	file(t, filepath.Join(d.dir, "app.txt"), "ok unchanged\n")
+	d.call("POST", "/live/checks", map[string]any{
+		"repair": false,
+		"list": []map[string]any{
+			{"name": "Pass", "command": grep("ok"), "on": true, "own": true},
+			{"name": "Fail", "command": grep("unchanged"), "on": true, "own": true},
+		},
+	}, nil, 200)
+	// Wait until both checks have recorded baseline passed status.
+	for range 400 {
+		st := d.checks()
+		passed := 0
+		for _, r := range st.Last {
+			if r.Status == agent.CheckPassed {
+				passed++
+			}
+		}
+		if passed == 2 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Start a goal on target that edits a file (breaking Fail) and pause it.
+	d.call("POST", "/live/threads/ask", map[string]any{"thread": target, "text": "/goal keep checks green"}, nil, 200)
+	d.call("POST", "/live/threads/ask", map[string]any{"thread": target, "text": "write app.txt ok\nwrite notes.txt updated line"}, nil, 200)
+	d.call("POST", "/live/threads/goal", map[string]any{"thread": target, "do": "pause"}, nil, 200)
+	d.until(target, agent.Idle)
+
+	// Trigger checks on target and wait for completion.
+	d.call("POST", "/live/threads/check", map[string]string{"thread": target}, nil, 200)
+	for range 400 {
+		h, _ := d.read(target)
+		if h.Status == agent.Idle && len(h.Failing) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	out := d.ask(`tool thread_read {"thread":"` + target + `"}`)
+	d.has(out,
+		"It is done.",
+		"goal: paused",
+		"keep checks green",
+		"checks: 1 passed, 1 failed [Fail]",
+		"changedFiles: 2 files (",
+		"notes.txt (",
+	)
+
+	// Also cover CheckSummary formatting helpers directly.
+	if got := formatChecksSummary(&agent.ChecksSummary{Offered: true}); got != "checks: offered" {
+		t.Errorf("formatChecksSummary(offered) = %q", got)
+	}
+	if got := formatChecksSummary(&agent.ChecksSummary{Passed: 2, Failed: 1, Before: 1, Stopped: 1, Running: 1, Failing: []string{"Lint"}}); got != "checks: 2 passed, 1 failed, 1 before, 1 stopped, 1 running [Lint]" {
+		t.Errorf("formatChecksSummary(all) = %q", got)
 	}
 }

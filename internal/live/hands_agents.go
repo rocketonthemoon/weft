@@ -68,20 +68,55 @@ func (s *Server) agentTools() {
 			Wait   bool   `json:"wait,omitempty"`
 			All    bool   `json:"all,omitempty" about:"the whole thread, not only the last answer"`
 		}) (tools.Result, error) {
-			h, text, err := u.Told(ctx, in.Thread, in.All, in.Wait)
+			h, checks, text, err := u.ToldSummary(ctx, in.Thread, in.All, in.Wait)
 			if err != nil {
 				return tools.Result{}, err
 			}
-			out := "It is " + state(h) + "."
+			var lines []string
+			lines = append(lines, "It is "+state(h)+".")
+			if g := h.Goal; g != nil {
+				gState := "active"
+				if g.Paused {
+					gState = "paused"
+				} else if g.Checks {
+					gState = "waiting for checks"
+				}
+				line := fmt.Sprintf("goal: %s (turn %d): %s", gState, g.Turns, oneLine(g.Text))
+				if g.Paused && g.Why != "" {
+					line += " — " + oneLine(g.Why)
+				}
+				lines = append(lines, line)
+			}
+			if checks != nil {
+				lines = append(lines, formatChecksSummary(checks))
+			}
 			if len(h.Files) > 0 {
+				var plus, minus int
+				for _, f := range h.Files {
+					plus += f.Plus
+					minus += f.Minus
+				}
 				var files []string
 				for _, f := range h.Files[:min(30, len(h.Files))] {
-					files = append(files, f.Path)
+					if f.Binary {
+						files = append(files, f.Path+" (binary)")
+					} else {
+						files = append(files, fmt.Sprintf("%s (+%d -%d)", f.Path, f.Plus, f.Minus))
+					}
 				}
-				out += fmt.Sprintf(" It changed %s: %s.", count(len(h.Files), "file"), strings.Join(files, ", "))
+				extra := ""
+				if len(h.Files) > 30 {
+					extra = fmt.Sprintf(", +%d more", len(h.Files)-30)
+				}
+				lines = append(lines, fmt.Sprintf("changedFiles: %s (+%d -%d): %s%s", count(len(h.Files), "file"), plus, minus, strings.Join(files, ", "), extra))
 			}
+			out := strings.Join(lines, "\n")
 			if text == "" {
-				return tools.Result{Text: out + " It said nothing yet."}, nil
+				sep := " "
+				if len(lines) > 1 {
+					sep = "\n"
+				}
+				return tools.Result{Text: out + sep + "It said nothing yet."}, nil
 			}
 			return tools.Result{Text: out + "\n" + quoted("from another agent", text)}, nil
 		})
@@ -160,6 +195,35 @@ func (s *Server) agentTools() {
 			}
 			return tools.Result{Text: "Stopped."}, nil
 		})
+}
+
+// formatChecksSummary formats the latest check counts and failing names for thread_read.
+func formatChecksSummary(cs *agent.ChecksSummary) string {
+	if cs.Offered && cs.Passed == 0 && cs.Failed == 0 && cs.Before == 0 && cs.Stopped == 0 && cs.Running == 0 {
+		return "checks: offered"
+	}
+	parts := []string{
+		fmt.Sprintf("%d passed", cs.Passed),
+		fmt.Sprintf("%d failed", cs.Failed),
+	}
+	if cs.Before > 0 {
+		parts = append(parts, fmt.Sprintf("%d before", cs.Before))
+	}
+	if cs.Stopped > 0 {
+		parts = append(parts, fmt.Sprintf("%d stopped", cs.Stopped))
+	}
+	if cs.Running > 0 {
+		parts = append(parts, fmt.Sprintf("%d running", cs.Running))
+	}
+	out := "checks: " + strings.Join(parts, ", ")
+	if len(cs.Failing) > 0 {
+		var names []string
+		for _, n := range cs.Failing {
+			names = append(names, oneLine(n))
+		}
+		out += " [" + strings.Join(names, ", ") + "]"
+	}
+	return out
 }
 
 // state is how a thread is, for another agent.
