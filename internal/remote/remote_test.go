@@ -74,6 +74,16 @@ func (f *fakeHost) Thread(_ context.Context, id string, redact bool) (ThreadDeta
 	return cp, nil
 }
 
+func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
+	if threadID == "t1" && entryID == 1 && idx == 0 {
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, "image/png", nil
+	}
+	if threadID == "t1" && entryID == 2 && idx == 0 {
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), "image/svg+xml", nil
+	}
+	return nil, "", os.ErrNotExist
+}
+
 func (f *fakeHost) PendingGate(_ context.Context, projectID int64, threadID string, entryID int, _ bool) (GateView, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,11 +159,26 @@ func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []I
 	return ThreadSummary{ID: "t-new", Agent: agentID, Title: text, Status: "starting"}, nil
 }
 
-func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment, files []string) error {
+func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment, files []string, now bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sentPrompts = append(f.sentPrompts, id+":"+text+strings.Join(files, ","))
+	flag := ""
+	if now {
+		flag = "[now]"
+	}
+	f.sentPrompts = append(f.sentPrompts, id+":"+text+strings.Join(files, ",")+flag)
 	f.sentImages = append(f.sentImages, images...)
+	return nil
+}
+
+func (f *fakeHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	action := "take"
+	if send {
+		action = "send"
+	}
+	f.sentPrompts = append(f.sentPrompts, fmt.Sprintf("queue:%s:%d:%s", id, waiting, action))
 	return nil
 }
 
@@ -1476,5 +1501,87 @@ func TestThreadOptionAndAccessRoutes(t *testing.T) {
 	var sum ThreadSummary
 	if err := json.Unmarshal(rr.Body.Bytes(), &sum); err != nil || len(sum.Options) != 1 || sum.Options[0].Value != "sonnet-4" {
 		t.Fatalf("unexpected option summary: %+v err=%v", sum, err)
+	}
+}
+
+func TestThreadInterruptAndQueueRoutes(t *testing.T) {
+	mgr, _, fake, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	approveTok, _ := pairAndApprove(t, mgr, ScopeApprove, "approver")
+	promptTok, _ := pairAndApprove(t, mgr, ScopePrompt, "prompter")
+
+	// Queue requires ScopePrompt and CSRF header.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", readTok, map[string]any{"id": "t1", "waiting": 1, "send": true}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", approveTok, map[string]any{"id": "t1", "waiting": 1, "send": false}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("approve /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 1, "send": true}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 0, "send": true}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid waiting id /thread/queue = %d, want 400", rr.Code)
+	}
+
+	// Send with now: true forwards interrupt flag.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", promptTok, map[string]any{"id": "t1", "text": "stop that", "now": true}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("send now=true = %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 7, "send": true}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("queue send = %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 8, "send": false}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("queue remove = %d: %s", rr.Code, rr.Body.String())
+	}
+
+	fake.mu.Lock()
+	got := strings.Join(fake.sentPrompts, "|")
+	fake.mu.Unlock()
+	for _, want := range []string{"t1:stop that[now]", "queue:t1:7:send", "queue:t1:8:take"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in sentPrompts %q", want, got)
+		}
+	}
+}
+
+func TestThreadImageRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=0", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /thread/image = %d, want 401", rr.Code)
+	}
+	// Invalid index -> 400.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=-1", readTok, nil, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("negative idx = %d, want 400", rr.Code)
+	}
+	// Out of range -> 404.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=9", readTok, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("missing idx = %d, want 404", rr.Code)
+	}
+	// SVG payload rejected -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=2&idx=0", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg /thread/image = %d, want 415", rr.Code)
+	}
+	// Valid PNG -> 200 with strict headers.
+	rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=0", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
 	}
 }

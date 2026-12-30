@@ -276,6 +276,8 @@ type ThreadSummary struct {
 	Commands       []agent.Command `json:"commands,omitempty"`
 	Access         string          `json:"access,omitempty"`
 	Options        []agent.Option  `json:"options,omitempty"`
+	Stopping       bool            `json:"stopping,omitempty"`
+	Queue          []agent.Waiting `json:"queue,omitempty"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
@@ -455,6 +457,7 @@ type Host interface {
 	State(ctx context.Context) (RemoteState, error)
 	OpenProject(ctx context.Context, folder string) (RemoteState, error)
 	Thread(ctx context.Context, id string, redact bool) (ThreadDetail, error)
+	ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
@@ -462,7 +465,8 @@ type Host interface {
 	SetThreadOption(ctx context.Context, id, option, value string, redact bool) (ThreadSummary, error)
 	SetThreadAccess(ctx context.Context, id, access string, redact bool) (ThreadSummary, error)
 	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
-	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string) error
+	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string, now bool) error
+	QueueAction(ctx context.Context, id string, waiting int, send bool) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
 	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)

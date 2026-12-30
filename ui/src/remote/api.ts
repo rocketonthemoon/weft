@@ -128,6 +128,14 @@ export interface RemoteOption {
   asks?: string;
 }
 
+export interface RemoteWaiting {
+  id: number;
+  text: string;
+  given?: boolean;
+  kept?: boolean;
+  from?: string;
+}
+
 export interface RemoteThreadSummary {
   id: string;
   agent?: string;
@@ -153,6 +161,8 @@ export interface RemoteThreadSummary {
   commands?: RemoteCommand[];
   access?: string;
   options?: RemoteOption[];
+  stopping?: boolean;
+  queue?: RemoteWaiting[];
 }
 
 export interface ThreadUsageResponse {
@@ -494,6 +504,7 @@ export const sendThreadMessage = (
   images?: RemoteImageInput[],
   idempotencyKey?: string,
   files?: string[],
+  now = false,
 ) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/send", {
     body: {
@@ -501,9 +512,16 @@ export const sendThreadMessage = (
       text,
       ...(images?.length ? { images } : {}),
       ...(files?.length ? { files } : {}),
+      ...(now ? { now: true } : {}),
     },
     timeoutMs: images?.length ? 60000 : 15000,
     headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+
+export const queueThreadAction = (id: string, waiting: number, send: boolean) =>
+  request<{ ok?: boolean }>("POST", "/remote/api/thread/queue", {
+    body: { id, waiting, send },
+    timeoutMs: 15000,
   });
 
 export const listFiles = (query = "", signal?: AbortSignal) =>
@@ -539,6 +557,34 @@ export const getDiffs = (threadId: string, signal?: AbortSignal) =>
     `/remote/api/diffs?threadId=${encodeURIComponent(threadId)}`,
     { signal, timeoutMs: 15000 },
   );
+
+export function getThreadImageUrl(threadId: string, entryId: number, idx: number): string {
+  return `/remote/api/thread/image?threadId=${encodeURIComponent(threadId)}&entryId=${encodeURIComponent(String(entryId))}&idx=${encodeURIComponent(String(idx))}`;
+}
+
+export async function fetchThreadImageBlob(
+  threadId: string,
+  entryId: number,
+  idx: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
+  const merged = mergeSignal(signal, 20000);
+  try {
+    const res = await fetch(getThreadImageUrl(threadId, entryId, idx), {
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: merged.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw await parseError(res);
+    return await res.blob();
+  } finally {
+    merged.cleanup();
+  }
+}
 
 export async function getScreenshot(signal?: AbortSignal): Promise<Blob> {
   const headers: Record<string, string> = {};

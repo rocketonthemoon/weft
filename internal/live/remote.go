@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -345,6 +346,24 @@ func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
 	return out
 }
 
+func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
+	if len(q) == 0 {
+		return nil
+	}
+	out := make([]agent.Waiting, 0, len(q))
+	for _, w := range q {
+		txt, _ := remote.RedactText(w.Text, redact)
+		out = append(out, agent.Waiting{
+			ID:    w.ID,
+			Text:  txt,
+			Given: w.Given,
+			Kept:  w.Kept,
+			From:  w.From,
+		})
+	}
+	return out
+}
+
 func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
@@ -370,6 +389,8 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 		Commands:       sanitizeCommands(t.Commands, redact),
 		Access:         t.Access,
 		Options:        sanitizeOptions(t.Options, redact),
+		Stopping:       t.Stopping,
+		Queue:          sanitizeQueue(t.Queue, redact),
 	}
 }
 
@@ -764,6 +785,40 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 	}, nil
 }
 
+func (h remoteHost) ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, "", err
+	}
+	_, rawEntries, err := ss.threads.Read(ctx, threadID)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) != nil || e.ID != entryID {
+			continue
+		}
+		if idx < 0 || idx >= len(e.Images) {
+			return nil, "", os.ErrNotExist
+		}
+		img := e.Images[idx]
+		b64 := strings.TrimSpace(img.Data)
+		if comma := strings.IndexByte(b64, ','); strings.HasPrefix(b64, "data:") && comma > 0 {
+			b64 = b64[comma+1:]
+		}
+		data, derr := base64.StdEncoding.DecodeString(b64)
+		if derr != nil {
+			data, derr = base64.RawStdEncoding.DecodeString(b64)
+			if derr != nil {
+				return nil, "", os.ErrNotExist
+			}
+		}
+		return data, http.DetectContentType(data), nil
+	}
+	return nil, "", os.ErrNotExist
+}
+
 func (h remoteHost) PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (remote.GateView, bool, error) {
 	ss, err := h.currentSession()
 	if err != nil {
@@ -1046,7 +1101,7 @@ func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images 
 	return remoteThreadSummary(th, 0, true), nil
 }
 
-func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string) error {
+func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string, now bool) error {
 	ss, err := h.currentSession()
 	if err != nil {
 		return err
@@ -1054,7 +1109,19 @@ func (h remoteHost) SendThread(_ context.Context, id, text string, images []remo
 	if strings.TrimSpace(text) == "" && len(images) == 0 && len(files) == 0 {
 		return errors.New("message text is empty")
 	}
-	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images), Files: files})
+	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images), Files: files, Now: now})
+}
+
+func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	if send {
+		return ss.threads.SendNow(id, waiting)
+	}
+	_, err = ss.threads.Take(id, waiting)
+	return err
 }
 
 func (h remoteHost) SaveUpload(ctx context.Context, name string, data []byte) (remote.UploadResult, error) {

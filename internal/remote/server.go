@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -990,6 +991,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/project/create", m.handleProjectCreate)
 	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
+	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
 	mux.HandleFunc("POST /remote/api/thread/usage", m.handleThreadUsage)
@@ -997,6 +999,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/thread/access", m.handleThreadAccess)
 	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
+	mux.HandleFunc("POST /remote/api/thread/queue", m.handleThreadQueue)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
 	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
 	mux.HandleFunc("POST /remote/api/file/upload", m.handleFileUpload)
@@ -1482,6 +1485,56 @@ func (m *Manager) handleThread(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+func sniffAllowedImageMIME(data []byte) string {
+	if len(data) < 12 {
+		return ""
+	}
+	if data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' && data[4] == 0x0d && data[5] == 0x0a && data[6] == 0x1a && data[7] == 0x0a {
+		return "image/png"
+	}
+	if data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	if string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return ""
+}
+
+func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	entryID, errE := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("entryId")))
+	idx, errI := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("idx")))
+	if threadID == "" || errE != nil || entryID < 0 || errI != nil || idx < 0 {
+		writeErr(w, http.StatusBadRequest, "Invalid thread image parameters.")
+		return
+	}
+	data, _, err := m.cfg.Host.ThreadImage(r.Context(), threadID, entryID, idx)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "Image not found.")
+			return
+		}
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	mime := sniffAllowedImageMIME(data)
+	if mime == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
 	if !ok {
@@ -1913,6 +1966,8 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		Images      []RemoteImageInput `json:"images"`
 		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
+		Now         bool               `json:"now"`
+		Interrupt   bool               `json:"interrupt"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -2002,6 +2057,8 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		Images      []RemoteImageInput `json:"images"`
 		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
+		Now         bool               `json:"now"`
+		Interrupt   bool               `json:"interrupt"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -2066,7 +2123,7 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
-	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images, files); err != nil {
+	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images, files, in.Now || in.Interrupt); err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -2079,6 +2136,33 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]bool{"ok": true}
 	m.storeIdempotency(dev.ID, idemKey, resp)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID      string `json:"id"`
+		Waiting int    `json:"waiting"`
+		Send    bool   `json:"send"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting <= 0 {
+		writeErr(w, http.StatusBadRequest, "Missing thread id or waiting id.")
+		return
+	}
+	if err := m.cfg.Host.QueueAction(r.Context(), strings.TrimSpace(in.ID), in.Waiting, in.Send); err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	action := "remove"
+	if in.Send {
+		action = "send"
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "ok", fmt.Sprintf("waiting=%d action=%s", in.Waiting, action))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (m *Manager) handleDiffs(w http.ResponseWriter, r *http.Request) {

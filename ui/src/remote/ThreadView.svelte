@@ -1,10 +1,14 @@
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
-  import { untrack } from "svelte";
+  import { setContext, untrack } from "svelte";
+  import Says from "../live/Says.svelte";
+  import { extractQuickChoices } from "../live/markdown.ts";
   import {
     ApiError,
     answerGate,
+    getThreadImageUrl,
     listFiles,
+    queueThreadAction,
     scopeLabel,
     sendThreadMessage,
     setThreadAccess,
@@ -126,6 +130,93 @@
   let usageOpenReq = $state(0);
   let slashDismissed = $state(false);
   let slashIndex = $state(0);
+  let copiedEntryId = $state<number | null>(null);
+  let copyEntryTimer = 0;
+  let copyNotice = $state("");
+  let copyNoticeTimer = 0;
+  let failedImages = $state<Record<string, boolean>>({});
+  let lightbox = $state<{ url: string; name: string } | null>(null);
+  let lightboxZoom = $state(false);
+  let sendingQuick = $state(false);
+
+  const threadDiffPaths = $derived.by(() => {
+    const set = new Set<string>();
+    for (const e of entries) {
+      for (const d of e.tool?.diffs ?? []) {
+        if (d.path) set.add(d.path.replace(/\\/g, "/"));
+      }
+    }
+    return set;
+  });
+
+  function hasThreadDiff(path: string): boolean {
+    const norm = path.replace(/\\/g, "/");
+    if (threadDiffPaths.has(norm)) return true;
+    for (const dp of threadDiffPaths) {
+      if (dp.endsWith("/" + norm) || norm.endsWith("/" + dp)) return true;
+    }
+    return false;
+  }
+
+  function showCopyNotice(msg: string) {
+    copyNotice = msg;
+    window.clearTimeout(copyNoticeTimer);
+    copyNoticeTimer = window.setTimeout(() => {
+      if (copyNotice === msg) copyNotice = "";
+    }, 1800);
+  }
+
+  async function handleFileChipClick(path: string) {
+    if (hasThreadDiff(path)) {
+      ondiffs(path);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(path);
+      showCopyNotice(`Copied ${baseName(path)}`);
+    } catch {
+      showCopyNotice(path);
+    }
+  }
+
+  setContext("file", (path: string) => {
+    void handleFileChipClick(path);
+  });
+
+  async function copyAssistantText(entryId: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copiedEntryId = entryId;
+      window.clearTimeout(copyEntryTimer);
+      copyEntryTimer = window.setTimeout(() => {
+        if (copiedEntryId === entryId) copiedEntryId = null;
+      }, 1600);
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
+  function openLightbox(url: string, name: string) {
+    lightboxZoom = false;
+    lightbox = { url, name };
+  }
+
+  function closeLightbox() {
+    lightbox = null;
+    lightboxZoom = false;
+  }
+
+  function setupLightbox(node: HTMLDialogElement) {
+    const before = document.activeElement as HTMLElement | null;
+    node.showModal();
+    node.querySelector<HTMLElement>('[aria-label="Close"]')?.focus();
+    return {
+      destroy() {
+        node.close();
+        if (before?.isConnected) before.focus();
+      },
+    };
+  }
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -158,9 +249,46 @@
   );
   const canApprove = $derived(scope === "approve" || scope === "prompt");
   const canPrompt = $derived(scope === "prompt");
-  const canSend = $derived(
-    canPrompt && !sending && !attachBusy && (draft.trim().length > 0 || attachments.length > 0 || files.length > 0),
+  const isComposerEmpty = $derived(
+    !draft.trim() && !attachments.length && !files.length,
   );
+  const queuedMessages = $derived(thread.queue ?? []);
+  let queueBusy = $state<Record<number, boolean>>({});
+  const canSend = $derived(
+    canPrompt && !sending && !attachBusy && !isComposerEmpty,
+  );
+  const lastEntry = $derived(entries.at(-1));
+  const quickChoices = $derived(
+    canPrompt &&
+      !isWorking &&
+      !gates.length &&
+      lastEntry?.type === "text" &&
+      lastEntry.text
+      ? extractQuickChoices(lastEntry.text)
+      : null,
+  );
+
+  async function sendQuickChoice(opt: string) {
+    if (!canPrompt || sendingQuick || sending) return;
+    sendingQuick = true;
+    sendError = "";
+    try {
+      await sendThreadMessage(thread.id, opt);
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
+      sendError = err instanceof Error ? err.message : "Could not send reply.";
+    } finally {
+      sendingQuick = false;
+    }
+  }
 
   const activeTool = $derived.by(() => {
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -478,6 +606,10 @@
         optionError = "";
         slashDismissed = false;
         slashIndex = 0;
+        failedImages = {};
+        lightbox = null;
+        copyNotice = "";
+        copiedEntryId = null;
         closeFilePicker();
         subagentsOpen = false;
         lastCount = 0;
@@ -1071,8 +1203,7 @@
     }
   }
 
-  async function handleSend(e: SubmitEvent) {
-    e.preventDefault();
+  async function sendComposerMessage(now = false) {
     const text = draft.trim();
     if (!canSend) return;
     if (!attachments.length && !files.length) {
@@ -1086,13 +1217,16 @@
       mime: a.mime,
       name: a.name,
     }));
+    // Include interrupt/queue intent in idempotency key? Keep distinct key for now=true retries.
+    const key = now ? undefined : idempotencyKey || undefined;
     try {
       await sendThreadMessage(
         thread.id,
         text,
         images.length ? images : undefined,
-        idempotencyKey || undefined,
+        key,
         files.length ? files : undefined,
+        now,
       );
       for (const a of attachments) URL.revokeObjectURL(a.previewUrl);
       onDraftChange?.("");
@@ -1113,6 +1247,33 @@
       sendError = err instanceof Error ? err.message : "Could not send message.";
     } finally {
       sending = false;
+    }
+  }
+
+  async function handleSend(e: SubmitEvent) {
+    e.preventDefault();
+    await sendComposerMessage(false);
+  }
+
+  async function handleQueueAction(waitingId: number, send: boolean) {
+    if (!canPrompt || queueBusy[waitingId]) return;
+    queueBusy = { ...queueBusy, [waitingId]: true };
+    sendError = "";
+    try {
+      await queueThreadAction(thread.id, waitingId, send);
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        onunauthorized?.();
+        return;
+      }
+      sendError = err instanceof Error ? err.message : "Could not update queued message.";
+    } finally {
+      queueBusy = { ...queueBusy, [waitingId]: false };
     }
   }
 
@@ -1453,19 +1614,6 @@
         <span class="status-text">{statusText}{#if thread.agent}<span class="status-sep" aria-hidden="true">&nbsp;·&nbsp;</span>{thread.agent}{/if}</span>
       </div>
     </div>
-    {#if isWorking && canApprove}
-      <button
-        class="btn btn-danger stop-btn"
-        type="button"
-        onclick={handleStop}
-        disabled={stopping}
-        aria-label="Stop thread"
-        title="Stop"
-      >
-        <i aria-hidden="true" class="codicon codicon-debug-stop"></i>
-        <span class="btn-lbl">Stop</span>
-      </button>
-    {/if}
     <UsageButton
       {thread}
       openRequest={usageOpenReq}
@@ -1534,27 +1682,58 @@
             <div class="msg-body">{entry.text}</div>
           {/if}
           {#if (entry.imageCount ?? 0) > 0}
-            <div class="img-pills">
-              <span class="img-pill" title={entry.imageNames?.join(", ") || ""}>
-                <i aria-hidden="true" class="codicon codicon-file-media"></i>
-                <span>
-                  {entry.imageCount} {entry.imageCount === 1 ? "photo" : "photos"}{#if entry.imageNames?.length}{" · " + entry.imageNames.join(", ")}{/if}
-                </span>
-              </span>
-            </div>
+            {@render entryImages(entry)}
           {/if}
           {#if entry.files?.length}
             <div class="file-tags">
               {#each entry.files as f (f)}
-                <span class="file-tag mono">{f}</span>
+                <button
+                  class="file-tag mono"
+                  type="button"
+                  title={hasThreadDiff(f) ? `Open diff for ${f}` : `Copy ${f}`}
+                  onclick={() => void handleFileChipClick(f)}
+                >{f}</button>
               {/each}
             </div>
           {/if}
         </article>
       {:else if entry.type === "text"}
         <article class="on-thread agent-msg">
-          <div class="msg-body">{entry.text ?? ""}</div>
+          <div class="agent-msg-head">
+            <span class="agent-msg-who">{thread.agent || "Agent"}</span>
+            {#if entry.text}
+              <button
+                class="icon-btn msg-copy-btn"
+                type="button"
+                aria-label={copiedEntryId === entry.id ? "Copied" : "Copy message"}
+                title={copiedEntryId === entry.id ? "Copied" : "Copy"}
+                onclick={() => void copyAssistantText(entry.id, entry.text ?? "")}
+              >
+                <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
+              </button>
+            {/if}
+          </div>
+          {#if entry.text}
+            <Says text={entry.text} />
+          {/if}
+          {#if (entry.imageCount ?? 0) > 0}
+            {@render entryImages(entry)}
+          {/if}
         </article>
+        {#if quickChoices && entry.id === lastEntry?.id}
+          <div class="quick-choices" role="group" aria-label="Suggested replies">
+            {#each quickChoices.options as opt (opt)}
+              <button
+                class="btn quick-choice-btn"
+                type="button"
+                disabled={sendingQuick || sending}
+                onclick={() => void sendQuickChoice(opt)}
+              >
+                {opt}
+              </button>
+            {/each}
+          </div>
+        {/if}
       {:else if entry.type === "thought"}
         {@const isOpen = !!openThoughts[entry.id]}
         <div class="on-thread thought-card">
@@ -1956,6 +2135,13 @@
     </section>
   {/if}
 
+  {#if copyNotice}
+    <div class="copy-toast" role="status">
+      <i aria-hidden="true" class="codicon codicon-check"></i>
+      <span>{copyNotice}</span>
+    </div>
+  {/if}
+
   {#if sendError}
     <div class="composer-err" role="alert">{sendError}</div>
   {/if}
@@ -2029,6 +2215,38 @@
           <i aria-hidden="true" class="codicon codicon-close"></i>
         </button>
       </div>
+    {/if}
+
+    {#if queuedMessages.length > 0}
+      <ul class="queue-strip" aria-label="Queued messages">
+        {#each queuedMessages as q (q.id)}
+          <li class="queue-row">
+            <span class="queue-text">{q.text || "(attachment)"}</span>
+            {#if canPrompt}
+              <div class="queue-actions">
+                <button
+                  class="btn queue-btn"
+                  type="button"
+                  disabled={!!queueBusy[q.id]}
+                  onclick={() => handleQueueAction(q.id, true)}
+                >
+                  Send now
+                </button>
+                <button
+                  class="icon-btn queue-rm"
+                  type="button"
+                  aria-label="Remove queued message"
+                  title="Remove"
+                  disabled={!!queueBusy[q.id]}
+                  onclick={() => handleQueueAction(q.id, false)}
+                >
+                  <i aria-hidden="true" class="codicon codicon-close"></i>
+                </button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {/if}
 
     <form class="composer" onsubmit={handleSend}>
@@ -2249,14 +2467,45 @@
             {/if}
           </div>
           <div class="composer-right">
-            <button
-              class="btn btn-primary send-btn"
-              type="submit"
-              aria-label="Send message"
-              disabled={!canSend}
-            >
-              <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
-            </button>
+            {#if isWorking && isComposerEmpty}
+              <button
+                class="btn btn-danger composer-stop-btn"
+                type="button"
+                onclick={handleStop}
+                disabled={stopping || thread.stopping || !canApprove}
+                aria-label="Stop"
+                title={thread.stopping ? "Stopping" : "Stop"}
+              >
+                <i aria-hidden="true" class="codicon codicon-{stopping || thread.stopping ? 'loading codicon-modifier-spin' : 'debug-stop'}"></i>
+              </button>
+            {:else if isWorking && !isComposerEmpty && !gates.length}
+              <button
+                class="btn queue-send-btn"
+                type="button"
+                disabled={!canSend}
+                onclick={() => sendComposerMessage(false)}
+              >
+                Queue
+              </button>
+              <button
+                class="btn btn-primary interrupt-btn"
+                type="button"
+                disabled={!canSend || thread.stopping}
+                onclick={() => sendComposerMessage(true)}
+              >
+                <span class="int-long">Interrupt &amp; send</span>
+                <span class="int-short">Interrupt</span>
+              </button>
+            {:else}
+              <button
+                class="btn btn-primary send-btn"
+                type="submit"
+                aria-label="Send message"
+                disabled={!canSend}
+              >
+                <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
+              </button>
+            {/if}
           </div>
         </div>
       </div>
@@ -2407,11 +2656,109 @@
         <span>{scope === "approve" ? "Approve only" : "Read-only"}</span>
       </span>
       {#if canApprove}
-        {@render guardControl()}
+        <div class="scope-actions">
+          {#if isWorking}
+            <button
+              class="btn btn-danger composer-stop-btn"
+              type="button"
+              onclick={handleStop}
+              disabled={stopping || thread.stopping}
+              aria-label="Stop"
+              title={thread.stopping ? "Stopping" : "Stop"}
+            >
+              <i aria-hidden="true" class="codicon codicon-{stopping || thread.stopping ? 'loading codicon-modifier-spin' : 'debug-stop'}"></i>
+            </button>
+          {/if}
+          {@render guardControl()}
+        </div>
       {/if}
     </footer>
   {/if}
 </div>
+
+{#snippet entryImages(entry: RemoteEntry)}
+  {@const count = entry.imageCount ?? 0}
+  {@const idxs = Array.from({ length: count }, (_, i) => i)}
+  <div class="msg-thumbs" aria-label="{count} {count === 1 ? 'image' : 'images'}">
+    {#each idxs as idx (idx)}
+      {@const imgKey = `${thread.id}:${entry.id}:${idx}`}
+      {@const imgName = entry.imageNames?.[idx] || `photo-${idx + 1}`}
+      {@const imgUrl = getThreadImageUrl(thread.id, entry.id, idx)}
+      {#if failedImages[imgKey]}
+        <span class="img-pill" title={imgName}>
+          <i aria-hidden="true" class="codicon codicon-file-media"></i>
+          <span>{imgName}</span>
+        </span>
+      {:else}
+        <button
+          class="thumb-btn"
+          type="button"
+          aria-label="Open image {imgName}"
+          title={imgName}
+          onclick={() => openLightbox(imgUrl, imgName)}
+        >
+          <img
+            src={imgUrl}
+            alt={imgName}
+            loading="lazy"
+            onerror={() => {
+              failedImages = { ...failedImages, [imgKey]: true };
+            }}
+          />
+        </button>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
+{#if lightbox}
+  <dialog
+    class="lightbox"
+    aria-label={lightbox.name}
+    use:setupLightbox
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeLightbox();
+    }}
+    oncancel={(e) => {
+      e.preventDefault();
+      closeLightbox();
+    }}
+    onkeydown={(e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeLightbox();
+      }
+    }}
+  >
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <span class="lightbox-name mono" title={lightbox.name}>{lightbox.name}</span>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label={lightboxZoom ? "Fit to screen" : "Actual size"}
+          title={lightboxZoom ? "Fit" : "Actual size"}
+          onclick={() => (lightboxZoom = !lightboxZoom)}
+        >
+          <i aria-hidden="true" class="codicon codicon-{lightboxZoom ? 'zoom-out' : 'zoom-in'}"></i>
+        </button>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="Close"
+          title="Close (Esc)"
+          onclick={closeLightbox}
+        >
+          <i aria-hidden="true" class="codicon codicon-close"></i>
+        </button>
+      </div>
+      <div class="lightbox-frame" class:zoomed={lightboxZoom}>
+        <img src={lightbox.url} alt={lightbox.name} />
+      </div>
+    </div>
+  </dialog>
+{/if}
 
 {#snippet guardControl()}
   <div class="set-guard">
@@ -2817,27 +3164,288 @@
     color: var(--ink-3);
   }
 
-  .stop-btn {
-    min-height: 44px;
-    padding: 0 10px;
-    font-size: 13px;
-    gap: 5px;
+  .composer-stop-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
     flex: none;
   }
 
-  @media (max-width: 380px) {
-    .stop-btn {
-      min-width: 44px;
-      padding: 0;
-    }
+  .queue-send-btn,
+  .interrupt-btn {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
 
-    .btn-lbl {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
+  .int-short {
+    display: none;
+  }
+
+  @media (max-width: 380px) {
+    .int-long {
+      display: none;
     }
+    .int-short {
+      display: inline;
+    }
+  }
+
+  .queue-strip {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--line);
+    background: var(--raised);
+    flex: none;
+  }
+
+  .queue-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 4px 6px 4px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .queue-row:last-child {
+    border-bottom: 0;
+  }
+
+  .queue-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .queue-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  .queue-btn {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .queue-rm {
+    width: 44px;
+    height: 44px;
+    color: var(--ink-3);
+  }
+
+  .scope-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .agent-msg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+
+  .agent-msg-who {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .msg-copy-btn {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -10px -10px -10px 0;
+    color: var(--ink-3);
+  }
+
+  .agent-msg :global(.says) {
+    max-width: 100%;
+    font-size: 14px;
+    line-height: 21px;
+  }
+
+  .agent-msg :global(.code-box pre),
+  .agent-msg :global(.table-wrap),
+  .agent-msg :global(.mm-wrap) {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .agent-msg :global(.copy) {
+    min-height: 36px;
+  }
+
+  .file-tag {
+    cursor: pointer;
+    text-align: left;
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .file-tag:hover,
+  .file-tag:active {
+    border-color: var(--ink-hi);
+    color: var(--ink-hi);
+  }
+
+  .quick-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 8px 22px;
+  }
+
+  .quick-choice-btn {
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .msg-thumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .thumb-btn {
+    display: block;
+    padding: 0;
+    width: 96px;
+    height: 72px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--well);
+    overflow: hidden;
+    flex: none;
+  }
+
+  .thumb-btn:hover,
+  .thumb-btn:active {
+    border-color: var(--ink-hi);
+  }
+
+  .thumb-btn img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .copy-toast {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    background: var(--added);
+    border-top: 1px solid var(--lichen);
+    color: var(--ink-hi);
+    font-size: 12px;
+    flex: none;
+  }
+
+  .copy-toast i {
+    color: var(--lichen);
+    flex: none;
+  }
+
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: var(--scrim);
+    color: var(--ink-hi);
+  }
+
+  .lightbox::backdrop {
+    background: var(--scrim);
+  }
+
+  .lightbox-inner {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  }
+
+  .lightbox-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 52px;
+    padding: 4px 6px 4px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line-2);
+    flex: none;
+  }
+
+  .lightbox-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lightbox-frame {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+    padding: 12px;
+    touch-action: pan-x pan-y pinch-zoom;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .lightbox-frame img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid var(--line-2);
+    background: var(--well);
+  }
+
+  .lightbox-frame.zoomed {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  .lightbox-frame.zoomed img {
+    max-width: none;
+    max-height: none;
   }
 
   .parent-bar {
