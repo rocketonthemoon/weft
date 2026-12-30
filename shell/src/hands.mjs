@@ -131,18 +131,6 @@ export function hands({ win, app, tell, ask }) {
   const logs = new Map(); // persistent slot key (origin+path+search or frame name) -> structured entries[]
   const frameSlots = new Map(); // frame name -> last slot key
   const came = new Map(); // slot key -> when what it shows began to load
-  const inRunCounts = new Map(); // frame name -> active page_run count
-  const isInRun = (name) => (inRunCounts.get(name) ?? 0) > 0;
-  async function markInRun(name, fn) {
-    inRunCounts.set(name, (inRunCounts.get(name) ?? 0) + 1);
-    try {
-      return await fn();
-    } finally {
-      const next = (inRunCounts.get(name) ?? 1) - 1;
-      if (next <= 0) inRunCounts.delete(name);
-      else inRunCounts.set(name, next);
-    }
-  }
   const resolveFrame = (frame) => {
     try {
       let cur = frame;
@@ -178,8 +166,7 @@ export function hands({ win, app, tell, ask }) {
   const record = (frame, entry) => {
     const resolved = resolveFrame(frame);
     if (!resolved) return;
-    const { name, slot } = resolved;
-    if (entry.kind === "console" && entry.level === "error" && isInRun(name)) return;
+    const { slot } = resolved;
     const list = logs.get(slot) ?? [];
     touchLru(logs, slot, list);
     const now = Date.now();
@@ -565,7 +552,6 @@ export function hands({ win, app, tell, ask }) {
   return {
     mine,
     pressed,
-    markInRun,
     writes(on) { writing = on; },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },

@@ -143,6 +143,7 @@
   let showAgentSheet = $state(false);
   let usageOpenReq = $state(0);
   let slashDismissed = $state(false);
+  let slashHintDismissed = $state(false);
   let slashIndex = $state(0);
   let atDismissed = $state(false);
   let atIndex = $state(0);
@@ -558,6 +559,10 @@
   );
   const queuedMessages = $derived(thread.queue ?? []);
   let queueBusy = $state<Record<number, boolean>>({});
+  let queueExpanded = $state(false);
+  $effect(() => {
+    if (queuedMessages.length <= 1) queueExpanded = false;
+  });
   const canSend = $derived(
     canPrompt && !sending && !attachBusy && !isComposerEmpty,
   );
@@ -857,6 +862,51 @@
       filteredCommands.length > 0,
   );
 
+  function editDistance(a: string, b: string): number {
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    let prev = Array.from({ length: n + 1 }, (_, i) => i);
+    for (let i = 1; i <= m; i++) {
+      const curr = [i];
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      }
+      prev = curr;
+    }
+    return prev[n];
+  }
+
+  const slashSuggestion = $derived.by<SlashCommandItem | null>(() => {
+    if (slashHintDismissed || slashOpen || showPlusMenu || showModelMenu || showGuardMenu || drawerOpen) {
+      return null;
+    }
+    const raw = draft.trim();
+    const dbl = raw.match(/^\/\/([a-z0-9_-]+)$/i);
+    if (dbl) {
+      const target = dbl[1].toLowerCase();
+      return allSlashCommands.find((c) => c.name.toLowerCase() === target) ?? null;
+    }
+    if (slashMatch && filteredCommands.length === 0 && slashQuery.length >= 2) {
+      const maxDist = slashQuery.length <= 3 ? 1 : 2;
+      let best: SlashCommandItem | null = null;
+      let bestDist = maxDist + 1;
+      for (const cmd of allSlashCommands) {
+        const name = cmd.name.toLowerCase();
+        if (name === slashQuery) return null;
+        const d = editDistance(slashQuery, name);
+        if (d > 0 && d <= maxDist && d < bestDist) {
+          bestDist = d;
+          best = cmd;
+        }
+      }
+      return best;
+    }
+    return null;
+  });
+
   const atPrefix = $derived(draft.slice(0, Math.min(draftCaret, draft.length)));
   const atMatch = $derived(atPrefix.match(/(?:^|\s)(@([^\s]*))$/));
   const atQuery = $derived(atMatch ? atMatch[2] : "");
@@ -1059,6 +1109,7 @@
         showAgentSheet = false;
         optionError = "";
         slashDismissed = false;
+        slashHintDismissed = false;
         slashIndex = 0;
         atDismissed = false;
         atIndex = 0;
@@ -1068,6 +1119,7 @@
         lightbox = null;
         closeDocSheet();
         copyNotice = "";
+        queueExpanded = false;
         copiedEntryId = null;
         closeFilePicker();
         subagentsOpen = false;
@@ -1510,6 +1562,7 @@
     const val = el.value;
     draftCaret = el.selectionStart ?? val.length;
     slashDismissed = false;
+    slashHintDismissed = false;
     atDismissed = false;
     onDraftChange?.(val);
     if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
@@ -1669,6 +1722,11 @@
     const text = draft.trim();
     if (!canSend) return;
     if (!attachments.length && !files.length) {
+      const dblBuiltin = text.match(/^\/\/(usage|diffs|files|new)$/i);
+      if (dblBuiltin && !slashHintDismissed) {
+        slashHintDismissed = false;
+        return;
+      }
       const m = text.match(/^\/(usage|diffs|files|new)$/i);
       if (m && runBuiltinCommand(m[1].toLowerCase())) return;
     }
@@ -2180,7 +2238,7 @@
     {#each entries as entry (entry.id)}
       {#if entry.type === "user"}
         <article class="request">
-          <div class="msg-label">You</div>
+          <span class="sr">You</span>
           {#if entry.text}
             <div class="msg-body">{entry.text}</div>
           {/if}
@@ -2202,9 +2260,14 @@
         </article>
       {:else if entry.type === "text"}
         <article class="on-thread agent-msg">
-          <div class="agent-msg-head">
-            <span class="agent-msg-who">{thread.agent || "Agent"}</span>
-            {#if entry.text}
+          {#if entry.text}
+            <Says text={entry.text} />
+          {/if}
+          {#if (entry.imageCount ?? 0) > 0}
+            {@render entryImages(entry)}
+          {/if}
+          {#if entry.text}
+            <div class="agent-msg-foot">
               <button
                 class="icon-btn msg-copy-btn"
                 type="button"
@@ -2214,28 +2277,25 @@
               >
                 <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
               </button>
-            {/if}
-          </div>
-          {#if entry.text}
-            <Says text={entry.text} />
-          {/if}
-          {#if (entry.imageCount ?? 0) > 0}
-            {@render entryImages(entry)}
+            </div>
           {/if}
         </article>
         {#if quickChoices && entry.id === lastEntry?.id}
-          <div class="quick-choices" role="group" aria-label="Suggested replies">
-            {#each quickChoices.options as opt (opt)}
-              <button
-                class="btn quick-choice-btn"
-                type="button"
-                disabled={sendingQuick || sending}
-                onclick={() => void sendQuickChoice(opt)}
-              >
-                {opt}
-              </button>
-            {/each}
-          </div>
+          <section class="gate-card q-card quick-q-card" role="group" aria-label="Suggested replies">
+            <div class="q-opts">
+              {#each quickChoices.options as opt, qi (opt)}
+                <button
+                  class="q-opt"
+                  type="button"
+                  disabled={sendingQuick || sending}
+                  onclick={() => void sendQuickChoice(opt)}
+                >
+                  <span class="q-num mono">{qi + 1}</span>
+                  <span class="q-label">{opt}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
         {/if}
       {:else if entry.type === "thought"}
         {@const isOpen = !!openThoughts[entry.id]}
@@ -2274,9 +2334,9 @@
               {t.words || t.title || t.command || "Tool"}
             </span>
             {#if t.status === "failed" || t.status === "rejected"}
-              <span class="pill bad">{t.status}</span>
+              <span class="tool-bad">{t.status}</span>
             {:else if t.status === "in_progress" || t.status === "pending"}
-              <span class="pill accent">Running</span>
+              <StatusDot status="working" label="Running" />
             {/if}
             {#if hasDetails}
               <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'} chev"></i>
@@ -2379,11 +2439,24 @@
           <div class="msg-label">Checks</div>
           <ul>
             {#each entry.checks as c, i (i)}
-              <li>
-                <span class="pill {c.status === 'passed' ? 'good' : c.status === 'failed' ? 'bad' : ''}">
-                  {c.status}
-                </span>
+              <li class="check-row">
+                {#if c.status === "passed"}
+                  <i aria-hidden="true" class="codicon codicon-pass check-ok"></i>
+                {:else if c.status === "failed"}
+                  <i aria-hidden="true" class="codicon codicon-error check-bad"></i>
+                {:else if c.status === "running" || c.status === "in_progress"}
+                  <StatusDot status="working" label={c.status} />
+                {:else}
+                  <i aria-hidden="true" class="codicon codicon-circle-outline"></i>
+                {/if}
                 <span class="mono">{c.name}</span>
+                {#if c.status === "failed"}
+                  <span class="check-bad-text">failed</span>
+                {:else if c.status === "passed"}
+                  <span class="check-ok-text">passed</span>
+                {:else}
+                  <span class="check-dim-text">{c.status}</span>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -2409,7 +2482,7 @@
         <section class="gate-card q-card" role="group" aria-label="Agent question">
           <div class="gate-head">
             <StatusDot status="asking" label="Question" />
-            <h2>Agent asks</h2>
+            <h2>{thread.agent || "Agent"} asks you</h2>
             {#if q?.multi}
               <span class="pill">Choose one or more</span>
             {/if}
@@ -2733,38 +2806,88 @@
     {/if}
 
     {#if queuedMessages.length > 0}
-      <ul class="queue-strip" aria-label="Queued messages">
-        {#each queuedMessages as q (q.id)}
-          <li class="queue-row">
-            <span class="queue-text">{q.text || "(attachment)"}</span>
-            {#if canPrompt}
-              <div class="queue-actions">
-                <button
-                  class="btn queue-btn"
-                  type="button"
-                  disabled={!!queueBusy[q.id]}
-                  onclick={() => handleQueueAction(q.id, true)}
-                >
-                  Send now
-                </button>
-                <button
-                  class="icon-btn queue-rm"
-                  type="button"
-                  aria-label="Remove queued message"
-                  title="Remove"
-                  disabled={!!queueBusy[q.id]}
-                  onclick={() => handleQueueAction(q.id, false)}
-                >
-                  <i aria-hidden="true" class="codicon codicon-close"></i>
-                </button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
+      {@const qn = queuedMessages.length}
+      <div class="queue" role="group" aria-label="Messages that wait">
+        {#if qn > 1}
+          {@const top = queuedMessages[qn - 1]}
+          <div class="queued pile" class:three={qn > 2} class:line={queueExpanded}>
+            <button
+              class="what pile-btn"
+              type="button"
+              aria-expanded={queueExpanded}
+              aria-label="{qn} messages waiting"
+              title={queueExpanded ? "Show them as one" : "Show each"}
+              onclick={() => (queueExpanded = !queueExpanded)}
+            >
+              {#if !queueExpanded}
+                <span>{top.text || "(attachment)"}</span>
+              {/if}
+              <small>
+                <span class="say">{qn} waiting</span>
+                <i aria-hidden="true" class="codicon codicon-chevron-{queueExpanded ? 'down' : 'up'}"></i>
+              </small>
+            </button>
+          </div>
+        {/if}
+        {#if qn === 1 || queueExpanded}
+          {#each queuedMessages as q (q.id)}
+            <div class="queued">
+              <i aria-hidden="true" class="codicon codicon-clock"></i>
+              <span class="what">
+                <span title={q.text || "(attachment)"}>{q.text || "(attachment)"}</span>
+              </span>
+              {#if canPrompt}
+                <div class="queue-actions">
+                  <button
+                    class="btn queue-btn"
+                    type="button"
+                    disabled={!!queueBusy[q.id]}
+                    onclick={() => handleQueueAction(q.id, true)}
+                  >
+                    Send now
+                  </button>
+                  <button
+                    class="icon-btn queue-rm"
+                    type="button"
+                    aria-label="Remove queued message"
+                    title="Remove"
+                    disabled={!!queueBusy[q.id]}
+                    onclick={() => handleQueueAction(q.id, false)}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-close"></i>
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/each}
+        {/if}
+      </div>
     {/if}
 
     <form class="composer" onsubmit={handleSend}>
+      {#if slashSuggestion}
+        <div class="slash-suggest" role="status">
+          <button
+            class="slash-suggest-btn"
+            type="button"
+            onclick={() => {
+              slashHintDismissed = false;
+              selectSlashCommand(slashSuggestion);
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-lightbulb"></i>
+            <span>Did you mean <strong class="mono">/{slashSuggestion.name}</strong>?</span>
+          </button>
+          <button
+            class="icon-btn slash-suggest-rm"
+            type="button"
+            aria-label="Dismiss suggestion"
+            onclick={() => (slashHintDismissed = true)}
+          >
+            <i aria-hidden="true" class="codicon codicon-close"></i>
+          </button>
+        </div>
+      {/if}
       <input
         bind:this={cameraInputEl}
         class="sr"
@@ -3497,35 +3620,39 @@
             <span class="pill warn">Redacted</span>
           {/if}
         </div>
-        <div class="doc-actions">
-          <button
-            class="btn doc-act-btn"
-            type="button"
-            disabled={!docSheet.text}
-            onclick={() => void copyDocText()}
-          >
-            <i aria-hidden="true" class="codicon codicon-{docCopied ? 'check' : 'copy'}"></i>
-            <span>{docCopied ? "Copied" : "Copy"}</span>
-          </button>
-          <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
-            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
-            <span>Download</span>
-          </a>
-          {#if showDiffBtn}
-            <button
-              class="btn doc-act-btn"
-              type="button"
-              onclick={() => {
-                const p = docSheet?.path ?? "";
-                closeDocSheet();
-                if (p) ondiffs(p);
-              }}
-            >
-              <i aria-hidden="true" class="codicon codicon-diff"></i>
-              <span>Diff</span>
-            </button>
-          {/if}
-        </div>
+        {#if !docSheet.tooLarge || showDiffBtn}
+          <div class="doc-actions">
+            {#if !docSheet.tooLarge}
+              <button
+                class="btn doc-act-btn"
+                type="button"
+                disabled={!docSheet.text}
+                onclick={() => void copyDocText()}
+              >
+                <i aria-hidden="true" class="codicon codicon-{docCopied ? 'check' : 'copy'}"></i>
+                <span>{docCopied ? "Copied" : "Copy"}</span>
+              </button>
+              <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
+                <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+                <span>Download</span>
+              </a>
+            {/if}
+            {#if showDiffBtn}
+              <button
+                class="btn doc-act-btn"
+                type="button"
+                onclick={() => {
+                  const p = docSheet?.path ?? "";
+                  closeDocSheet();
+                  if (p) ondiffs(p);
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-diff"></i>
+                <span>Diff</span>
+              </button>
+            {/if}
+          </div>
+        {/if}
         {#if docSheet.loading}
           <p class="doc-note">Loading document…</p>
         {:else if docSheet.tooLarge}
@@ -4021,36 +4148,120 @@
     }
   }
 
-  .queue-strip {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--line);
-    background: var(--raised);
+  .queue {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     flex: none;
+    margin: 6px 8px 0;
+    color: var(--ink-3);
   }
 
-  .queue-row {
+  .queued {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 48px;
-    padding: 4px 6px 4px 12px;
-    border-bottom: 1px solid var(--line);
+    min-height: 44px;
+    padding: 2px 4px 2px 10px;
+    border: 1px dashed var(--edge);
+    border-radius: 2px;
+    background: var(--panel);
+    color: var(--ink-3);
   }
 
-  .queue-row:last-child {
-    border-bottom: 0;
+  .queued > i {
+    flex: none;
+    font-size: 14px;
   }
 
-  .queue-text {
+  .queued .what {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    justify-content: center;
     min-width: 0;
-    font-size: 13px;
-    color: var(--ink-hi);
+    min-height: 44px;
+    text-align: left;
+  }
+
+  .queued .what > * {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .queued .what > span {
+    font-size: 13px;
+    color: var(--ink);
+  }
+
+  .pile {
+    position: relative;
+  }
+
+  .pile .pile-btn {
+    gap: 2px;
+    width: 100%;
+    padding: 2px 6px 2px 0;
+  }
+
+  .pile small {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .pile small .say {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pile small i {
+    flex: none;
+    font-size: 13px;
+  }
+
+  .pile .pile-btn:hover :is(small, span),
+  .pile .pile-btn:active :is(small, span) {
+    color: var(--ink-hi);
+  }
+
+  .pile:not(.line) {
+    margin-top: 6px;
+  }
+
+  .pile.three:not(.line) {
+    margin-top: 11px;
+  }
+
+  .pile:not(.line)::before,
+  .pile.three:not(.line)::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: calc(100% + 1px);
+    left: 6px;
+    height: 4px;
+    border: 1px dashed var(--edge);
+    border-bottom: 0;
+    border-radius: 2px 2px 0 0;
+  }
+
+  .pile.three:not(.line)::after {
+    right: 12px;
+    bottom: calc(100% + 6px);
+    left: 12px;
+  }
+
+  .pile.line {
+    border-color: transparent;
+    background: transparent;
+    padding-left: 2px;
   }
 
   .queue-actions {
@@ -4080,25 +4291,48 @@
     flex: none;
   }
 
-  .agent-msg-head {
+  .agent-msg-foot {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 2px;
-  }
-
-  .agent-msg-who {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--ink-3);
+    justify-content: flex-end;
+    margin-top: 2px;
   }
 
   .msg-copy-btn {
-    min-width: 44px;
-    min-height: 44px;
-    margin: -10px -10px -10px 0;
+    min-width: 36px;
+    min-height: 36px;
     color: var(--ink-3);
+  }
+
+  .quick-q-card {
+    margin: 4px 0 6px;
+  }
+
+  .tool-bad {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--madder);
+    flex: none;
+  }
+
+  .check-row {
+    align-items: center;
+  }
+
+  .check-ok,
+  .check-ok-text {
+    color: var(--lichen);
+    font-size: 12px;
+  }
+
+  .check-bad,
+  .check-bad-text {
+    color: var(--madder);
+    font-size: 12px;
+  }
+
+  .check-dim-text {
+    color: var(--ink-3);
+    font-size: 12px;
   }
 
   .agent-msg :global(.says) {
@@ -4117,12 +4351,13 @@
 
   .agent-msg :global(.copy) {
     min-height: 36px;
+    padding: 0 10px;
   }
 
   .file-tag {
     cursor: pointer;
     text-align: left;
-    min-height: 32px;
+    min-height: 36px;
     display: inline-flex;
     align-items: center;
   }
@@ -4409,8 +4644,8 @@
   .on-thread::before {
     position: absolute;
     left: -12px;
-    top: -6px;
-    bottom: -2px;
+    top: -8px;
+    bottom: 0;
     width: 2px;
     background: var(--orchil);
     content: "";
@@ -4828,14 +5063,23 @@
   }
 
   .live-status {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-left: -12px;
-    padding: 10px 12px;
-    background: var(--raised);
+    gap: 8px;
+    padding: 6px 0;
     color: var(--ink-2);
     font-size: 13px;
+  }
+
+  .live-status::before {
+    position: absolute;
+    left: -12px;
+    top: -8px;
+    bottom: 0;
+    width: 2px;
+    background: var(--orchil);
+    content: "";
   }
 
   .live-text {
@@ -4850,9 +5094,9 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    margin-left: -12px;
     padding: 10px 12px;
-    background: var(--bad);
+    background: var(--over);
+    box-shadow: 0 0 0 3px var(--panel);
     color: var(--ink-hi);
     font-size: 13px;
   }
@@ -5690,6 +5934,47 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .slash-suggest {
+    display: flex;
+    align-items: center;
+    margin-bottom: 6px;
+    background: var(--warn);
+    border: 1px solid var(--line-2);
+    border-left: 2px solid var(--weld);
+    border-radius: 0;
+  }
+
+  .slash-suggest-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    text-align: left;
+    font-size: 13px;
+    color: var(--ink-hi);
+  }
+
+  .slash-suggest-btn i {
+    color: var(--weld);
+    font-size: 15px;
+    flex: none;
+  }
+
+  .slash-suggest-btn:hover,
+  .slash-suggest-btn:active {
+    background: var(--hover-2);
+  }
+
+  .slash-suggest-rm {
+    width: 44px;
+    height: 44px;
+    color: var(--ink-2);
+    flex: none;
   }
 
   .at-menu {

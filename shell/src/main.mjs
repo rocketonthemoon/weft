@@ -887,13 +887,11 @@ ${code}
     win.webContents.on("did-frame-navigate", gone);
   });
   try {
-    return await agentHands.markInRun(name, async () => {
-      let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-      if (result?.__csp) {
-        result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-      }
-      return plain(result);
-    });
+    let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    if (result?.__csp) {
+      result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    }
+    return plain(result);
   } finally {
     clearTimeout(runTimer);
     if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);

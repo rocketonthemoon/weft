@@ -777,20 +777,28 @@ function reader() {
     return "";
   };
 
+  const errorOrLiveRole = /^(alert|status|log|progressbar|timer)$/;
+  const isErrorOrLive = (el, r) => errorOrLiveRole.test(r) || Boolean(el.getAttribute?.("aria-live")) || el.getAttribute?.("aria-invalid") === "true";
+
   // The page, or what is inside of an element, as lines of text.
   const outlineInfo = (root, mode = "full", prefix = "", iframeDepth = 0, maxLines = MAX_OUTLINE_LINES) => {
     const lines = [];
     let truncated = false;
     let text = "";
+    let lastStatic = "";
     const indent = (deep) => (mode === "compact" ? "  ".repeat(Math.min(deep, 2)) : "  ".repeat(deep));
     const flush = (deep) => {
       if (mode === "interactive") {
         text = "";
         return;
       }
-      const t = line(text, 2000);
-      if (t) lines.push(indent(deep) + t);
+      const maxLen = mode === "compact" ? 120 : 2000;
+      const t = line(text, maxLen);
       text = "";
+      if (!t) return;
+      if (mode === "compact" && (!/[\p{L}\p{N}]/u.test(t) || t === lastStatic)) return;
+      lastStatic = t;
+      lines.push(indent(deep) + t);
     };
     const appendIframe = (iframeEl, deep) => {
       if (iframeDepth >= MAX_IFRAME_DEPTH || lines.length >= maxLines) return;
@@ -859,9 +867,22 @@ function reader() {
         }
         return;
       }
+      if (mode === "compact") {
+        const keep = keepInteractive(node, r) || isErrorOrLive(node, r);
+        if (!keep) {
+          const flows = cs.display.startsWith("inline");
+          if (!flows) flush(deep);
+          if (node.localName !== "svg" && node.localName !== "img") {
+            for (const c of inside(node)) walk(c, deep, inClickable, nextShadow);
+          }
+          if (!flows) flush(deep);
+          return;
+        }
+      }
       flush(deep);
       const parts = whole.test(node.localName) && !(node.querySelector?.("a, button, input, select, textarea"));
       const t = parts || /^(input|select|textarea|iframe)$/.test(node.localName) || r === "field" || r === "element" || r === "clickable" ? title(node) : line(node.getAttribute("aria-label"), 160);
+      lastStatic = "";
       lines.push(`${indent(deep)}[${nameOf(node, prefix)}] ${r}${t ? ` “${t}”` : ""}${state(node)}`);
       if (node.localName === "iframe") {
         appendIframe(node, deep);
@@ -984,6 +1005,13 @@ function reader() {
         }
         return true;
       });
+      // An element that stayed on the page and changed state/label belongs only in "fresh", not "gone".
+      const idOf = (l) => l.match(/^\[([\w:]+)\]\s*/)?.[1] ?? "";
+      const freshIds = new Set(fresh.map(idOf).filter(Boolean));
+      const goneFiltered = gone.filter((l) => {
+        const id = idOf(l);
+        return !id || !freshIds.has(id);
+      });
       const beforeRaw = countBy(beforeT, (l) => l);
       const matchedBefore = countBy(beforeT, stripId);
       const unmatchedNow = [];
@@ -1007,7 +1035,7 @@ function reader() {
         }
       }
       before = null;
-      return { fresh, gone, reid };
+      return { fresh, gone: goneFiltered, reid };
     },
     name(n) {
       const res = resolveOne(n);
