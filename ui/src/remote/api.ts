@@ -553,7 +553,7 @@ export const listFolders = (dir = "", signal?: AbortSignal) =>
   request<RemoteFolderList>(
     "GET",
     dir.trim() ? `/remote/api/folders?dir=${encodeURIComponent(dir.trim())}` : "/remote/api/folders",
-    { signal, timeoutMs: 10000 },
+    { signal, timeoutMs: 15000 },
   );
 
 export const createProject = (parent: string, name: string) =>
