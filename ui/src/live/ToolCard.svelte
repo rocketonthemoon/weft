@@ -8,7 +8,7 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
 
-  let { tool, by, may, note, full = false, onanswer }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string) => void } = $props();
+  let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string) => void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
   let picked = $state<string[]>([]);
@@ -51,6 +51,9 @@
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
   const always = $derived(tool.choices?.find((c) => c.kind === "allow_always" && tool.choices!.length > 1));
+  const isEditPermission = $derived(tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete"));
+  const allowOnceChoice = $derived(tool.choices?.find((c) => c.kind === "allow_once") ?? tool.choices?.find((c) => c.kind.startsWith("allow") && c.kind !== "allow_always"));
+  const canAllowTurn = $derived(isEditPermission && !tool.outside && !!allowOnceChoice && !!onallowturn);
   const quiet = $derived(isQuiet(tool));
   // A title that does not fit opens too.
   let name: HTMLElement | undefined = $state();
@@ -132,6 +135,7 @@
       {/each}
     </div>
     {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if canAllowTurn}<p><button class="always" title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={() => onallowturn?.(allowOnceChoice!.id)}>Allow similar edits this turn</button> covers edit approvals in this turn only.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}

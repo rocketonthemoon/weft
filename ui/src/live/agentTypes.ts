@@ -45,6 +45,8 @@ export interface Thread {
   halted?: boolean; goal?: Goal; quota?: Quota; failing?: string[]; // checks that failed at the end
   turns: number; // how many ended. A quick turn can be over before anyone sees the thread working.
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
+  /** Optional live phase summary and helper metadata (compatible before & after PR-B5). */
+  focus?: string; scope?: string; lastMessage?: string;
 }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
 export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week"; at: string; day: number; date?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }
