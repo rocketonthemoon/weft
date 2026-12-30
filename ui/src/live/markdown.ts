@@ -11,7 +11,7 @@ export type Block =
   | { kind: "alert"; alert: AlertKind; parts: Inline[] }
   | { kind: "carousel"; slides: Block[][] }
   | { kind: "hr" }
-  | { kind: "list"; ordered: boolean; items: { depth: number; mark: string; parts: Inline[] }[] }
+  | { kind: "list"; ordered: boolean; items: { depth: number; mark: string; checked?: boolean; parts: Inline[] }[] }
   | { kind: "code"; lang: string; text: string }
   | { kind: "table"; rows: Inline[][][] };
 
@@ -199,16 +199,20 @@ function parseNodeToken(tok: string): { id: string; label: string; shape: Mermai
   return null;
 }
 
+function clipLabel(label: string, max: number): string {
+  return label.length > max ? `${label.slice(0, max - 1)}…` : label;
+}
+
 function measureLabel(label: string, shape: MermaidNodeShape): { w: number; h: number } {
   const len = Math.min(34, Math.max(4, label.length));
   if (shape === "circle") {
-    const d = Math.max(36, Math.min(92, Math.round(len * 6.5 + 18)));
+    const d = Math.max(40, Math.min(104, Math.round(len * 7.5 + 24)));
     return { w: d, h: d };
   }
   if (shape === "diamond") {
-    return { w: Math.max(76, Math.min(180, Math.round(len * 7.2 + 34))), h: 48 };
+    return { w: Math.max(88, Math.min(220, Math.round(len * 8 + 44))), h: 52 };
   }
-  return { w: Math.max(68, Math.min(200, Math.round(len * 6.8 + 24))), h: 36 };
+  return { w: Math.max(76, Math.min(260, Math.round(len * 7.5 + 28))), h: 38 };
 }
 
 /** Pure, zero-dependency parser for safe inline SVG rendering of common Mermaid diagrams. Never returns HTML. */
@@ -237,10 +241,10 @@ export function parseMermaid(source: string): MermaidDiagram | null {
     if (!pMap.size) return null;
     const colW = 148;
     const padX = 24;
-    const participants = [...pMap.entries()].map(([id, label], idx) => ({ id, label: label.slice(0, 28), x: padX + 56 + idx * colW }));
+    const participants = [...pMap.entries()].map(([id, label], idx) => ({ id, label: clipLabel(label, 28), x: padX + 56 + idx * colW }));
     const msgGap = 40;
     const topY = 58;
-    const messages = rawMsgs.map((m, idx) => ({ ...m, label: m.label.slice(0, 48), y: topY + 26 + idx * msgGap }));
+    const messages = rawMsgs.map((m, idx) => ({ ...m, label: clipLabel(m.label, 48), y: topY + 26 + idx * msgGap }));
     const width = Math.max(240, padX * 2 + Math.max(1, participants.length) * colW);
     const height = Math.max(120, topY + 34 + messages.length * msgGap);
     return { kind: "sequence", participants, messages, width, height };
@@ -303,7 +307,7 @@ export function parseMermaid(source: string): MermaidDiagram | null {
         edges.push({
           from: a.id,
           to: b.id,
-          label: (segments[idx].label || (idx === segments.length - 2 ? trailingLabel : "")).slice(0, 32),
+          label: clipLabel(segments[idx].label || (idx === segments.length - 2 ? trailingLabel : ""), 32),
           style: op === "-.->" ? "dashed" : op === "==>" ? "thick" : "solid",
         });
       }
@@ -351,7 +355,7 @@ export function parseMermaid(source: string): MermaidDiagram | null {
 
   const sized = new Map<string, { id: string; label: string; shape: MermaidNodeShape; w: number; h: number }>();
   for (const [id, n] of nodeMap) {
-    const label = n.label.slice(0, 34);
+    const label = clipLabel(n.label, 34);
     const dim = n.shape === "circle" && !label ? { w: 22, h: 22 } : measureLabel(label, n.shape);
     sized.set(id, { ...n, label, ...dim });
   }
@@ -438,9 +442,13 @@ export function markdown(s: string): Block[] {
     } else if (li) {
       flush();
       const last = out.at(-1);
-      const it = { depth: Math.min(4, Math.floor(li[1].length / 2)), mark: /\d/.test(li[2]) ? li[2] : "•", parts: inline(li[3]) };
+      const ordered = /\d/.test(li[2]);
+      const tm = !ordered ? li[3].match(/^\[([ xX])\]\s+(.*)$/) : null;
+      const it = tm
+        ? { depth: Math.min(4, Math.floor(li[1].length / 2)), mark: "•", checked: tm[1].toLowerCase() === "x", parts: inline(tm[2]) }
+        : { depth: Math.min(4, Math.floor(li[1].length / 2)), mark: ordered ? li[2] : "•", parts: inline(li[3]) };
       if (last?.kind === "list") last.items.push(it);
-      else out.push({ kind: "list", ordered: /\d/.test(li[2]), items: [it] });
+      else out.push({ kind: "list", ordered, items: [it] });
     } else if (!line.trim()) flush();
     else text.push(line);
   }

@@ -2,12 +2,14 @@
   // What an agent wrote, with rich Markdown typography, alerts, Mermaid diagrams, carousels, syntax-highlighted code blocks, copy buttons, and clickable file chips.
   import { getContext, onDestroy } from "svelte";
   import { checkBlock, fileLink, growing, highlightCode, parseMermaid, runBlock, type AlertKind, type Block, type Inline, type MermaidDiagram } from "./markdown.ts";
+  import { parseExplicitBlock } from "./artifacts.ts";
   import { fileIcon } from "./icons.ts";
   import type { Process } from "./api.ts";
 
   let { text, onplan, onpropose }: { text: string; onplan?: (list: Process[]) => void; onpropose?: (list: NonNullable<ReturnType<typeof checkBlock>>) => void } = $props();
   const uid = $props.id();
   const openFile = getContext<((path: string, line?: number) => void) | undefined>("file");
+  const openArtifact = getContext<(() => void) | undefined>("artifact");
   const read = growing();
   const blocks = $derived(read(text));
   let copied = $state<string | null>(null);
@@ -36,7 +38,7 @@
   function stepSlide(key: string, delta: number, count: number) {
     if (count <= 1) return;
     const cur = Math.min(count - 1, Math.max(0, slideAt[key] ?? 0));
-    slideAt[key] = (cur + delta + count) % count;
+    slideAt[key] = Math.min(count - 1, Math.max(0, cur + delta));
   }
 
   function carouselKey(e: KeyboardEvent, key: string, count: number) {
@@ -102,7 +104,7 @@
         {#if g}
           <line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} class="mm-edge {edge.style}" marker-end="url(#{markerId})" />
           {#if edge.label}
-            {@const lw = Math.max(24, edge.label.length * 6.5 + 10)}
+            {@const lw = Math.max(24, edge.label.length * 7.2 + 12)}
             <rect x={g.mx - lw / 2} y={g.my - 9} width={lw} height="18" rx="2" class="mm-elabel-bg" />
             <text x={g.mx} y={g.my + 4} text-anchor="middle" class="mm-elabel">{edge.label}</text>
           {/if}
@@ -169,21 +171,20 @@
       </aside>
     {:else if b.kind === "carousel" && !nested && b.slides.length}
       {@const cur = Math.min(b.slides.length - 1, Math.max(0, slideAt[key] ?? 0))}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
-      <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Slides" tabindex="0" onkeydown={(e) => carouselKey(e, key, b.slides.length)}>
+      <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Slides">
         <div class="car-body">{@render blockList(b.slides[cur], `${key}-s${cur}`, true)}</div>
         {#if b.slides.length > 1}
-          <div class="car-nav">
-            <button class="car-btn" aria-label="Previous slide" onclick={() => stepSlide(key, -1, b.slides.length)}>
+          <div class="car-nav" role="toolbar" tabindex="-1" aria-label="Slide controls" onkeydown={(e) => carouselKey(e, key, b.slides.length)}>
+            <button class="car-btn" aria-label="Previous slide" disabled={cur === 0} onclick={() => stepSlide(key, -1, b.slides.length)}>
               <i aria-hidden="true" class="codicon codicon-chevron-left"></i><span>Prev</span>
             </button>
-            <div class="car-dots" role="tablist" aria-label="Slide selector">
+            <div class="car-dots" role="group" aria-label="Slide selector">
               {#each b.slides as _, si (si)}
-                <button class="car-dot" class:on={si === cur} role="tab" aria-selected={si === cur} aria-label="Slide {si + 1}" onclick={() => (slideAt[key] = si)}></button>
+                <button class="car-dot" class:on={si === cur} aria-current={si === cur ? "true" : undefined} aria-label="Slide {si + 1}" onclick={() => (slideAt[key] = si)}></button>
               {/each}
             </div>
             <span class="car-count">{cur + 1} / {b.slides.length}</span>
-            <button class="car-btn" aria-label="Next slide" onclick={() => stepSlide(key, 1, b.slides.length)}>
+            <button class="car-btn" aria-label="Next slide" disabled={cur === b.slides.length - 1} onclick={() => stepSlide(key, 1, b.slides.length)}>
               <span>Next</span><i aria-hidden="true" class="codicon codicon-chevron-right"></i>
             </button>
           </div>
@@ -192,14 +193,29 @@
     {:else if b.kind === "carousel"}
       <pre><code>{b.slides.length} slide{b.slides.length === 1 ? "" : "s"}</code></pre>
     {:else if b.kind === "list"}
-      <ul>{#each b.items as it, j (j)}<li style:margin-left="{it.depth * 16}px"><span class="mark">{it.mark}</span><span>{@render inl(it.parts)}</span></li>{/each}</ul>
+      <ul>{#each b.items as it, j (j)}<li class:task={it.checked !== undefined} class:done={it.checked === true} style:margin-left="{it.depth * 16}px">{#if it.checked !== undefined}<span class="task-box" class:checked={it.checked} role="img" aria-label={it.checked ? "Done" : "To do"}>{#if it.checked}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</span>{:else}<span class="mark">{it.mark}</span>{/if}<span>{@render inl(it.parts)}</span></li>{/each}</ul>
     {:else if b.kind === "table"}
       <div class="wide"><table><tbody>{#each b.rows as r, j (j)}<tr>{#each r as c, k (k)}{#if j}<td>{@render inl(c)}</td>{:else}<th>{@render inl(c)}</th>{/if}{/each}</tr>{/each}</tbody></table></div>
     {:else}
       {@const plan = b.lang === "weft-run" && onplan ? runBlock(b.text) : null}
       {@const wish = b.lang === "weft-checks" && onpropose ? checkBlock(b.text) : null}
+      {@const art = /^(?:weft-artifact|weft-plan|artifact)$/i.test(b.lang) ? parseExplicitBlock(b.lang.toLowerCase(), b.text) : null}
       {@const diagram = b.lang.toLowerCase() === "mermaid" ? parseMermaid(b.text) : null}
-      {#if wish}
+      {#if art}
+        {@const kindName = art.kind === "plan" ? "Plan" : art.kind === "report" ? "Report" : "Artifact"}
+        {#if openArtifact}
+          <button class="art-card" onclick={openArtifact}>
+            <span class="art-top"><i aria-hidden="true" class="codicon codicon-book"></i><span class="art-kind">{kindName}</span>{#if art.requestFeedback}<span class="art-ask">Awaiting feedback</span>{/if}</span>
+            <strong class="art-title">{art.title}</strong>
+            <span class="art-go">Open in Artifact tab <i aria-hidden="true" class="codicon codicon-arrow-right"></i></span>
+          </button>
+        {:else}
+          <div class="art-card static">
+            <span class="art-top"><i aria-hidden="true" class="codicon codicon-book"></i><span class="art-kind">{kindName}</span>{#if art.requestFeedback}<span class="art-ask">Awaiting feedback</span>{/if}</span>
+            <strong class="art-title">{art.title}</strong>
+          </div>
+        {/if}
+      {:else if wish}
         <div class="plan">
           {#each wish as c, j (j)}<div><span>{c.name}</span><code>{c.command}</code>{#if c.dir}<small>in {c.dir}</small>{/if}</div>{/each}
           <button onclick={() => onpropose?.(wish)}>Look at these checks</button>
@@ -258,37 +274,52 @@
   .h4 { font-size: 13px; line-height: 18px; color: var(--ink-2); }
   hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line-2); }
   blockquote { padding: 4px 0 4px 12px; border-left: 2px solid var(--orchil); color: var(--ink-2); white-space: pre-wrap; }
-  .alert { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--alert-tone, var(--ink-3)); border-radius: 3px; background: var(--raised); }
+  .alert { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-left: 2px solid var(--alert-tone, var(--ink-3)); border-radius: 2px; background: var(--raised); }
   .alert-note { --alert-tone: var(--ink-hi); }
   .alert-tip { --alert-tone: var(--lichen); }
   .alert-important { --alert-tone: var(--orchil); }
   .alert-warning { --alert-tone: var(--weld); }
   .alert-caution { --alert-tone: var(--madder); }
-  .alert-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--alert-tone); }
+  .alert-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--alert-tone); }
   .alert-head i { font-size: 14px; }
   .alert-body { color: var(--ink); white-space: pre-wrap; }
-  .carousel { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 4px; background: var(--well); overflow: hidden; }
-  .carousel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .carousel { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); overflow: hidden; }
   .car-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
   .car-nav { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line); background: var(--panel); user-select: none; }
   .car-btn { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; color: var(--ink-2); font-size: 11.5px; }
-  .car-btn:hover { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .car-btn:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .car-btn:disabled { color: var(--off); border-color: var(--line); cursor: default; }
   .car-btn i { font-size: 13px; }
-  .car-dots { display: flex; align-items: center; gap: 5px; margin: 0 auto; }
-  .car-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
-  .car-dot.on { background: var(--ink-hi); }
+  .car-dots { display: flex; align-items: center; gap: 0; margin: 0 auto; }
+  .car-dot { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 2px; background: none; }
+  .car-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--edge); transition: background-color 120ms ease; }
+  .car-dot:hover::before { background: var(--ink-2); }
+  .car-dot.on::before { background: var(--ink-hi); }
   .car-count { font: 11px/16px var(--mono); color: var(--ink-3); }
   ul { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
-  li { display: flex; gap: 8px; }
+  li { display: flex; align-items: flex-start; gap: 8px; }
+  li.task.done > span:last-child { color: var(--ink-3); }
+  .task-box { display: grid; place-items: center; flex: none; width: 14px; height: 14px; margin-top: 3px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--lichen); }
+  .task-box.checked { border-color: var(--lichen); background: var(--added); }
+  .task-box i { font-size: 11px; }
   .mark { flex: none; min-width: 12px; color: var(--ink-3); }
   strong { color: var(--ink-hi); font-weight: 600; }
   del { color: var(--ink-3); }
-  code { font: 12px/18px var(--mono); background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; color: var(--ink-hi); }
-  .file-chip { display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px; max-width: 100%; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--raised); color: var(--ink-hi); font: 11.5px/18px var(--mono); user-select: none; }
+  code { font: 12px/18px var(--mono); background: var(--well); border: 1px solid var(--line); border-radius: 2px; padding: 1px 5px; color: var(--ink-hi); }
+  .file-chip { display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px; max-width: 100%; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-hi); font: 11.5px/18px var(--mono); user-select: none; }
   .file-chip:hover { background: var(--over); border-color: var(--ink-hi); }
   .file-chip i { flex: none; font-size: 12px; color: var(--ink-3); }
   .file-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .code-box { border: 1px solid var(--line-2); border-radius: 4px; background: var(--well); overflow: hidden; }
+  .code-box { border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); overflow: hidden; }
+  .art-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink); text-align: left; white-space: normal; }
+  button.art-card:hover { background: var(--over); border-color: var(--edge); }
+  .art-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; color: var(--ink-3); font-size: 11.5px; }
+  .art-top i { font-size: 14px; color: var(--ink-2); }
+  .art-kind { padding: 0 5px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/16px var(--mono); }
+  .art-ask { color: var(--weld); font-size: 11px; }
+  .art-title { color: var(--ink-hi); font-size: 13.5px; line-height: 19px; font-weight: 600; }
+  .art-go { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 12px; }
+  .art-go i { font-size: 12px; }
   .code-head { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
   .head-acts { display: flex; align-items: center; gap: 2px; }
   .lang { font: 11px/16px var(--mono); color: var(--ink-3); text-transform: lowercase; }
@@ -297,7 +328,7 @@
   .copy.ok { color: var(--lichen); }
   .copy i { font-size: 12px; }
   .mm-wrap { padding: 12px; overflow-x: auto; scrollbar-width: thin; }
-  .mm-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; overflow: visible; }
+  .mm-svg { display: block; height: auto; margin: 0 auto; overflow: visible; }
   .mm-node { fill: var(--raised); stroke: var(--edge-2); stroke-width: 1.25; }
   .mm-node.diamond { fill: var(--over); stroke: var(--orchil); }
   .mm-node.circle.dot { fill: var(--ink-hi); stroke: var(--ink-hi); }
@@ -314,15 +345,15 @@
   .tok-str { color: var(--lichen); }
   .tok-num { color: var(--weld); }
   .tok-com { color: var(--off); font-style: italic; }
-  .tok-type { color: #9ecbff; }
+  .tok-type { color: var(--type); }
   a { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   a:hover { text-decoration-color: var(--ink-hi); }
-  .wide { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 3px; scrollbar-width: thin; }
+  .wide { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 2px; scrollbar-width: thin; }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: normal; }
   th { background: var(--raised); color: var(--ink-hi); font-weight: 600; border-bottom-color: var(--line-2); }
   tr:last-child td { border-bottom: 0; }
-  tbody tr:nth-child(even) td { background: rgb(255 255 255 / 2%); }
+  tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--ink-hi) 3%, transparent); }
   .plan { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 2px; }
   .plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   small { font-size: 12px; color: var(--ink-3); }

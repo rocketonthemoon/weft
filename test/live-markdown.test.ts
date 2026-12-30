@@ -187,6 +187,25 @@ test("mermaid parser produces safe structured flowcharts, state, and sequence di
 
   assert.equal(parseMermaid("erDiagram\n  A ||--o{ B : has"), null);
   assert.equal(parseMermaid(""), null);
+
+  const long = parseMermaid('flowchart TD\n  A["This node label is definitely longer than thirty four characters"]');
+  assert.ok(long && long.kind === "flowchart" && long.nodes[0].label.endsWith("…") && long.nodes[0].label.length === 34);
+});
+
+test("GFM task list items parse checked state safely", () => {
+  const blocks = markdown("- [x] Done item\n- [ ] Open item\n- Plain item");
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].kind, "list");
+  if (blocks[0].kind === "list") {
+    assert.deepEqual(
+      blocks[0].items.map((it) => ({ checked: it.checked, text: it.parts[0].text })),
+      [
+        { checked: true, text: "Done item" },
+        { checked: false, text: "Open item" },
+        { checked: undefined, text: "Plain item" },
+      ],
+    );
+  }
 });
 
 test("streaming alerts, carousels, and mermaid match full markdown parse", () => {

@@ -440,7 +440,7 @@
     changesReady = false;
     asked = null;
     turnShots.clear();
-    ghost = { on: false, file: "", board: "", boards: [], opacity: 0.4, url: "" };
+    ghost = { on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false };
     ghostSeq++;
   };
   const say = (text: string, brief = false, acts?: Bar["acts"]) => {
@@ -880,6 +880,7 @@
     return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
   }
   setContext("file", openFile);
+  setContext("artifact", () => bring("artifact"));
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
   let agentWrote = 0;
@@ -975,7 +976,7 @@
   // While weft is not in front, the person hears when something needs them.
   const turnShots = new TurnShots();
   let wasWorking: Record<string, boolean> = {};
-  let ghost = $state<{ on: boolean; file: string; board: string; boards: string[]; opacity: number; url: string }>({ on: false, file: "", board: "", boards: [], opacity: 0.4, url: "" });
+  let ghost = $state<{ on: boolean; file: string; board: string; boards: string[]; opacity: number; url: string; loading: boolean }>({ on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false });
   let ghostSeq = 0;
 
   /** Captures a live frame headlessly so turn snapshots never disturb the canvas zoom or scroll. */
@@ -1006,11 +1007,16 @@
     const p = project;
     const seq = ++ghostSeq;
     if (!p || !file || !core.shell?.draw) {
-      if (seq === ghostSeq) ghost = { ...ghost, url: "" };
+      if (seq === ghostSeq) ghost = { ...ghost, url: "", loading: false };
       return;
     }
+    ghost = { ...ghost, file, loading: true };
     const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
-    if (seq !== ghostSeq || !f?.text) return;
+    if (seq !== ghostSeq) return;
+    if (!f?.text) {
+      ghost = { ...ghost, file, board: "", boards: [], url: "", loading: false };
+      return;
+    }
     const metas = listArtboards(f.text);
     const names = metas.map((m) => m.name);
     const chosenName = names.includes(board) ? board : (names[0] ?? "");
@@ -1018,12 +1024,12 @@
     const target = all.find((x) => x.path === chosenName) ?? all[0];
     if (seq !== ghostSeq) return;
     if (!target) {
-      ghost = { ...ghost, file, board: chosenName, boards: names, url: "" };
+      ghost = { ...ghost, file, board: chosenName, boards: names, url: "", loading: false };
       return;
     }
     const png = await core.shell.draw(target.html, target.path, 1).catch(() => null);
     if (seq !== ghostSeq) return;
-    ghost = { ...ghost, file, board: chosenName, boards: names, url: png ? `data:image/png;base64,${png}` : "" };
+    ghost = { ...ghost, file, board: chosenName, boards: names, url: png ? `data:image/png;base64,${png}` : "", loading: false };
   }
 
   async function toggleGhost() {
@@ -2514,6 +2520,7 @@
     if (e.key === "Enter" && commenting) { e.preventDefault(); collecting = e.shiftKey; return markHere(e.shiftKey); }
     if (e.key === "Escape") {
       if (approved && (editing || proposed)) { proposed = null; editing = false; }
+      else if (turnShots.on || ghost.on) { turnShots.on = false; if (ghost.on) ghost = { ...ghost, on: false }; }
       else if (choosing || moving || commenting) setWay("use");
       else design.none();
       return;
@@ -2819,7 +2826,7 @@
       {@render where()}
       {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span class="cname">{checkPill.name}</span>{#if checkPill.status}<span class="cstate">{checkPill.status}</span>{/if}</button>{/if}
       <span class="space"></span>
-      {#if turnShots.pair}<button class="overlay-btn" aria-pressed={turnShots.on} title="Compare before and after the last turn" onclick={() => (turnShots.on = !turnShots.on)}><i aria-hidden="true" class="codicon codicon-diff"></i><span>Compare</span></button>{/if}
+      {#if turnShots.pair}<button class="overlay-btn" aria-pressed={turnShots.on} title="Compare before and after the last turn" onclick={() => { if (!turnShots.on) turnShots.mode = "split"; turnShots.on = !turnShots.on; }}><i aria-hidden="true" class="codicon codicon-diff"></i><span>Compare</span></button>{/if}
       {#if designs.length && canvas.artboards.length}<button class="overlay-btn" aria-pressed={ghost.on} title="Overlay a .weft artboard over the page" onclick={() => toggleGhost().catch(fail)}><i aria-hidden="true" class="codicon codicon-layers"></i><span>Ghost</span></button>{/if}
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
@@ -2828,6 +2835,37 @@
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
     <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
+    {#if !home && !draw.path && !covered && ((turnShots.on && turnShots.pair) || ghost.on)}
+      <div class="overlay-strip" inert={appHidden} role="region" aria-label="Canvas overlays">
+        {#if turnShots.on && turnShots.pair}
+          <span class="overlay-path" title="Comparing {turnShots.pair.path}">{turnShots.pair.path}</span>
+          <div class="seg" role="group" aria-label="Turn comparison mode">
+            {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
+          </div>
+          {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" bind:value={turnShots.split} />{/if}
+          {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual change" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
+          <button class="send-back" disabled={turnShots.changed === 0} title={turnShots.changed === 0 ? "No visual change detected" : "Attach diff image to the composer"} onclick={() => sendRegression().catch(fail)}>Send diff to agent</button>
+          <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        {/if}
+        {#if ghost.on}
+          {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
+          <select aria-label="Design file" value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
+            {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
+          </select>
+          {#if ghost.boards.length > 1}
+            <select aria-label="Artboard" value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
+              {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
+            </select>
+          {/if}
+          {#if ghost.loading}<span class="overlay-note" role="status">Loading…</span>
+          {:else if !activeBoard}<span class="overlay-note" role="status">Open a page first</span>
+          {:else if !ghost.url}<span class="overlay-note" role="status">No artboards in this design</span>
+          {:else}<span class="overlay-note" title="Overlaying on {activeBoard.path}">→ {activeBoard.path}</span>{/if}
+          <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" aria-label="Ghost overlay opacity" disabled={!ghost.url || !activeBoard} value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
+          <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => (ghost = { ...ghost, on: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        {/if}
+      </div>
+    {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
@@ -2859,32 +2897,6 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="start" inert={appHidden} onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
           <Home {projects} {about} agent={agents.agent?.name ?? ""} agents={agents.list.length} {busy} onopen={openProject} onstart={startWith} onchoose={chooseFolder} ondesign={makeDesign} onagents={() => openSettings("agents")} running={where} />
-        </div>
-      {/if}
-      {#if !home && !draw.path && ((turnShots.on && turnShots.pair) || ghost.on)}
-        <div class="overlay-strip" inert={appHidden} onpointerdown={(e) => e.stopPropagation()} onwheel={(e) => e.stopPropagation()}>
-          {#if turnShots.on && turnShots.pair}
-            <div class="seg" role="group" aria-label="Turn comparison mode">
-              {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
-            </div>
-            {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" bind:value={turnShots.split} />{/if}
-            {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual diff" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
-            <button class="send-back" onclick={() => sendRegression().catch(fail)}>Send regression back</button>
-            <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
-          {/if}
-          {#if ghost.on}
-            {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
-            <select aria-label="Design file" value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
-              {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
-            </select>
-            {#if ghost.boards.length > 1}
-              <select aria-label="Artboard" value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
-                {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
-              </select>
-            {/if}
-            <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
-            <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => (ghost = { ...ghost, on: false })}><i aria-hidden="true" class="codicon codicon-close"></i></button>
-          {/if}
         </div>
       {/if}
       {#if canvas.artboards.length && !home && !taking && !closeUp && !draw.path && !(project && (!approved || proposed || editing))}<div class="with" inert={appHidden}>{#if hint}<p class="hint" role="status" bind:offsetHeight={hintHeight}>{hint}</p>{/if}<ToolBar {way} onway={setWay} project={!!project} /></div>{/if}
@@ -3136,18 +3148,22 @@
   .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
   @container (max-width: 560px) { .check-pill:not(.bad) { display: none; } .check-pill.bad .cname { display: none; } }
   .overlay-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; font-size: 12px; color: var(--ink); }
-  .overlay-btn:hover, .overlay-btn[aria-pressed="true"] { background: var(--hover-2); color: var(--ink-hi); }
-  .overlay-btn[aria-pressed="true"] { outline: 1px solid var(--edge); }
+  .overlay-btn:hover { background: var(--hover-2); color: var(--ink-hi); }
+  .overlay-btn[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   @container (max-width: 480px) { .overlay-btn span { display: none; } }
-  .overlay-strip { position: absolute; left: 50%; top: 10px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100% - 24px); padding: 4px 6px; transform: translateX(-50%); border: 1px solid var(--line-2); border-radius: 4px; background: var(--over); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); font-size: 12px; }
+  .overlay-strip { position: relative; z-index: 4; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 22px; border: 0; border-radius: 0; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); font-size: 12px; }
+  .overlay-strip .overlay-path { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font: 11.5px/18px var(--mono); }
+  .overlay-strip .overlay-note { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .overlay-strip .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 2px; overflow: hidden; }
   .overlay-strip .seg button { height: 22px; padding: 0 8px; color: var(--ink); }
   .overlay-strip .seg button:hover { background: var(--hover-2); }
   .overlay-strip .seg button[aria-pressed="true"] { background: var(--blue); color: var(--on); font-weight: 600; }
   .overlay-strip .slider { width: 76px; accent-color: var(--blue); }
+  .overlay-strip .slider:disabled { opacity: 0.45; cursor: default; }
   .overlay-strip .px-count { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .overlay-strip .send-back { height: 22px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); white-space: nowrap; }
-  .overlay-strip .send-back:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .overlay-strip .send-back:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .overlay-strip .send-back:disabled { border-color: var(--line-2); color: var(--off); cursor: default; }
   .overlay-strip select { height: 22px; max-width: 150px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; }
   .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .overlay-strip .sep { width: 1px; height: 16px; background: var(--line-2); }

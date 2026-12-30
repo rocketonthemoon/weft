@@ -29,7 +29,7 @@ function classify(title: string, body: string, explicit?: string): Artifact["kin
   return "markdown";
 }
 
-function parseExplicitBlock(lang: string, raw: string): { title: string; body: string; requestFeedback: boolean; kind?: Artifact["kind"] } | null {
+export function parseExplicitBlock(lang: string, raw: string): { title: string; body: string; requestFeedback: boolean; kind?: Artifact["kind"] } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith("{")) {

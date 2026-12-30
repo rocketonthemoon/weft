@@ -450,7 +450,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
+<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key === "Escape") { if (menu) menu = ""; else if (teamOpen) teamOpen = false; } }} />
 
 {#snippet entry(e: Entry)}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
@@ -671,14 +671,14 @@
       <div class="turn-allow" role="status">
         <i aria-hidden="true" class="codicon codicon-check-all"></i>
         <span>Allowing similar edits this turn</span>
-        <button class="link" onclick={() => (allowEditsTurn = null)}>Stop</button>
+        <button class="link" aria-label="Stop allowing edits automatically" onclick={() => (allowEditsTurn = null)}>Stop</button>
       </div>
     {/if}
     {#if team.length}
       <section class="team" aria-label="Team">
         <button class="team-sum" aria-expanded={teamOpen} onclick={() => (teamOpen = !teamOpen)}>
           <i aria-hidden="true" class="codicon codicon-chevron-{teamOpen ? 'down' : 'right'}"></i>
-          <State is={teamAsks ? "asks" : teamWorking ? "working" : "done"} />
+          {#if teamAsks}<State is="asks" />{:else if teamWorking}<State is="working" />{/if}
           <strong>Team</strong>
           <small>{team.length}{#if teamAsks} · <span class="calls">{teamAsks} asking</span>{:else if teamWorking} · {teamWorking} working{/if}</small>
         </button>
@@ -692,13 +692,13 @@
                   <span class="team-meta">
                     <span class="team-title">
                       <b>{x.title || agentName(x.agent)}</b>
-                      {#if x.scope?.trim()}<small class="team-scope">{x.scope.trim()}</small>{/if}
+                      {#if x.scope?.trim()}<small class="team-scope" title={x.scope.trim()}>{x.scope.trim()}</small>{/if}
                     </span>
-                    {#if snippet}<small class="team-snip">{snippet}</small>{/if}
+                    {#if snippet}<small class="team-snip" title={snippet}>{snippet}</small>{/if}
                   </span>
                   <small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || "Done"}</small>
                 </button>
-                {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+                {#if x.status === "working" || x.status === "asking" || x.status === "starting" || x.status === "checking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
               </li>
             {/each}
           </ul>
@@ -797,7 +797,7 @@
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .focus-line { display: flex; align-items: center; gap: 8px; flex: none; min-height: 26px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font-size: 12px; }
   .focus-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .turn-allow { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font-size: 12px; }
+  .turn-allow { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 5px 10px; background: var(--raised); color: var(--ink-2); font-size: 12px; }
   .turn-allow i { color: var(--lichen); font-size: 14px; }
   .turn-allow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender { display: flex; align-items: center; gap: 5px; }
@@ -816,7 +816,7 @@
   .team-meta { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .team-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .team-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink-hi); }
-  .team-scope { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 2px; font: 10.5px/15px var(--mono); color: var(--ink-3); }
+  .team-scope { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 2px; font: 11px/16px var(--mono); color: var(--ink-3); }
   .team-snip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 11.5px; }
   .team-pick > small { flex: none; white-space: nowrap; }
   .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -897,7 +897,7 @@
   .quick-opt span:last-child { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
   .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
   .trouble strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-hi); font-weight: 600; }
-  .auth-badge { padding: 1px 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--panel); color: var(--ink-2); font-size: 10px; font-weight: 500; line-height: 14px; }
+  .auth-badge { padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font-size: 11px; font-weight: 500; line-height: 16px; }
   .choose { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
