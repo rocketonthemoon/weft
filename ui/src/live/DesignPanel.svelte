@@ -69,7 +69,7 @@
         <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft changes a style sheet rule by itself; the rest is left to the agent.</p>{/if}
       {:else}<p>weft can't tell where this is in the code. The agent can look for it.</p>{/if}
-      {#if rule}<span class="rule" title="Style sheet rule{rule.media.length ? ` in ${rule.media.join(', ')}` : ''}{rule.declared ? `: ${rule.declared}` : ''}"><i aria-hidden="true" class="codicon codicon-symbol-ruler"></i><code>{rule.selector}</code></span>{/if}
+      {#if rule}<span class="rule" aria-label="Style sheet rule {rule.selector}" title="Style sheet rule{rule.media.length ? ` in ${rule.media.join(', ')}` : ''}{rule.declared ? `: ${rule.declared}` : ''}"><i aria-hidden="true" class="codicon codicon-code"></i><code>{rule.selector}</code></span>{/if}
     </div>
     {#if design.same.length > 1}
       <fieldset>
@@ -156,7 +156,7 @@
   .file { min-width: 0; overflow: hidden; }
   .file:hover { color: var(--ink-hi); }
   .file span { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
-  .rule { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 22px; color: var(--ink-3); }
+  .rule { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 22px; margin-top: 4px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); }
   .rule code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px var(--mono); }
   fieldset { margin: 0; border-width: 0 0 1px; min-width: 0; }
   legend, h3 { float: left; width: 100%; margin: 0 0 6px; padding: 0; font-size: 11px; font-weight: 700; }

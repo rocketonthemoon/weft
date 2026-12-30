@@ -7,7 +7,7 @@
   --line: #2e2e2e; --line-2: #505050; --rib: #505050; --edge: #7a7a7a; --edge-2: #8e8e8c; --edge-3: #9a9a98; --edge-off: #4a4a4a; /* 2 and 3 are for fields that lie over */
   --hover: rgb(255 255 255 / 6%); --hover-2: rgb(255 255 255 / 11%); --sel: #2e2e2e;
   --blue: #f1f0ed; --blue-hover: #fff; --on: #131313; --focus: #f1f0ed; /* --blue is the accent, which the person can choose */
-  --orchil: #e59bcb; --weld: #e8c95f; --madder: #f68c74; --lichen: #9dcb8e; --red: var(--madder);
+  --orchil: #e59bcb; --weld: #e8c95f; --madder: #f68c74; --lichen: #9dcb8e; --type: #9ecbff; --red: var(--madder);
   --added: #35502f; --taken: #64352b; --bad: #40241d; --warn: #373014;
   --mono: "JetBrains Mono Variable", Menlo, Consolas, monospace;
   /* The menus of the code editor, which lie outside of it. */
@@ -32,7 +32,7 @@ input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* On a light button the ring lies around it, and on a light tool it is dark. */
 button:is(.go, .send, .asks, .qsend):focus-visible { outline-offset: 2px; }
-:is([role="toolbar"] button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"])):focus-visible { outline-color: var(--on); outline-offset: -4px; }
+:is([role="toolbar"] button[aria-pressed="true"], .overlay-strip .seg button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"])):focus-visible { outline-color: var(--on); outline-offset: -4px; }
 ::selection { background: var(--edge); color: var(--ink-hi); }
 /* Lists to choose from open in weft's own look. */
 select, ::picker(select) { appearance: base-select; }

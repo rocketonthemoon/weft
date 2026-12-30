@@ -53,7 +53,7 @@ export async function paint(canvas: HTMLCanvasElement, pair: Pair, mode: Mode, s
 export class TurnShots {
   /** The pair that can be looked at. */
   pair = $state.raw<Pair | null>(null);
-  mode = $state<Mode>("after");
+  mode = $state<Mode>("split");
   split = $state(50);
   /** Whether the overlay is on the page. */
   on = $state(false);
@@ -72,7 +72,7 @@ export class TurnShots {
     if (!after || after.length > MOST) return;
     this.pair = { ...b, after };
     this.changed = null;
-    this.mode = "after";
+    this.mode = "split";
   }
 
   clear() {

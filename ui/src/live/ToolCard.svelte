@@ -135,7 +135,7 @@
       {/each}
     </div>
     {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
-    {#if canAllowTurn}<p><button class="always" title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={() => onallowturn?.(allowOnceChoice!.id)}>Allow similar edits this turn</button> covers edit approvals in this turn only.</p>{/if}
+    {#if canAllowTurn}<p><button class="always" title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={() => onallowturn?.(allowOnceChoice!.id)}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}

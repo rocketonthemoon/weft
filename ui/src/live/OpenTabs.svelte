@@ -41,7 +41,7 @@
   {#if artifact && !home}
     <div class="tab" role="presentation" class:on={front === "artifact"} title={artifact.needsFeedback ? "Artifact awaiting feedback" : artifact.count ? `${artifact.count} artifact${artifact.count === 1 ? "" : "s"}` : "Artifact"}>
       <button class="name" role="tab" aria-selected={front === "artifact"} tabindex={front === "artifact" ? 0 : -1} onclick={() => onfront("artifact")}>
-        <i aria-hidden="true" class="codicon codicon-book"></i><span>Artifact</span>{#if artifact.needsFeedback}<span class="badge" aria-label="awaiting feedback"></span>{:else if artifact.count}<small>{artifact.count}</small>{/if}
+        <i aria-hidden="true" class="codicon codicon-book"></i><span>Artifact</span>{#if artifact.needsFeedback}<span class="badge" aria-hidden="true"></span><span class="sr"> (awaiting feedback)</span>{:else if artifact.count}<small>{artifact.count}</small>{/if}
       </button>
     </div>
   {/if}
@@ -73,7 +73,7 @@
 
   .gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
-  .badge { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--weld); }
+  .badge { flex: none; width: 6px; height: 6px; border-radius: 2px; background: var(--weld); }
   .icon { position: absolute; right: 0; top: 4px; display: grid; opacity: 0; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
   .tab.on > .icon { position: static; opacity: 1; margin: 0 10px 0 -11px; background: none; }
   .tab:not(.on) .name:has(+ .icon) { padding-right: 26px; }
