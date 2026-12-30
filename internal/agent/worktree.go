@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -227,13 +229,14 @@ func (m *Manager) mergeWorktree(t *thread) {
 		t.lastChecks = slices.Clone(results)
 		m.mu.Unlock()
 		if len(failing) > 0 {
-			msg := fmt.Sprintf("Worktree changes on %s were NOT merged because checks failed: %s. The parent project was left untouched.", tree.Branch, strings.Join(failing, ", "))
+			msg := fmt.Sprintf("Worktree changes on %s were NOT merged because checks failed: %s. The parent project was left untouched; branch %s was kept.", tree.Branch, strings.Join(failing, ", "), tree.Branch)
 			m.failMerge(t, tree, msg, failing)
 			return
 		}
 	}
 
 	// Verify the patch applies cleanly to the parent before mutating anything.
+	relPaths := patchPaths(patch, tree)
 	m.files.Lock()
 	checkErr := m.Worktrees.Apply(ctx, patch, true)
 	var applyErr error
@@ -243,28 +246,125 @@ func (m *Manager) mergeWorktree(t *thread) {
 	m.files.Unlock()
 
 	if checkErr != nil {
-		msg := fmt.Sprintf("Merge conflict: worktree changes on %s could not be applied cleanly to the parent project (%s). The parent project was left untouched.", tree.Branch, plain(checkErr))
+		msg := fmt.Sprintf("Merge conflict: worktree changes on %s could not be applied cleanly to the parent project (%s). The parent project was left untouched; branch %s was kept.", tree.Branch, plain(checkErr), tree.Branch)
 		m.failMerge(t, tree, msg, nil)
 		return
 	}
 	if applyErr != nil {
-		msg := fmt.Sprintf("Merge aborted: worktree changes on %s could not be applied (%s). The parent project was left untouched.", tree.Branch, plain(applyErr))
+		errText := plain(applyErr)
+		var msg string
+		if strings.Contains(errText, "could not restore") {
+			msg = fmt.Sprintf("Merge failed: worktree changes on %s could not be applied (%s). Some files in the parent project may have been modified; branch %s was kept.", tree.Branch, errText, tree.Branch)
+		} else {
+			msg = fmt.Sprintf("Merge aborted: worktree changes on %s could not be applied (%s). The parent project was left untouched; branch %s was kept.", tree.Branch, errText, tree.Branch)
+		}
 		m.failMerge(t, tree, msg, nil)
 		return
 	}
 
 	m.mu.Lock()
+	if len(relPaths) > 0 {
+		m.touch(t, false, relPaths...)
+	}
 	if t.h != nil {
 		t.h.applied = commit
 	}
 	t.head.Failing = nil
+	inTurn := t.inTurn && t.before != ""
 	m.mu.Unlock()
+	if inTurn {
+		_ = m.look(t)
+	}
 
 	note := fmt.Sprintf("Merged worktree changes from %s into the project.", tree.Branch)
 	if tree.Keep {
 		note = fmt.Sprintf("Merged worktree changes from %s into the project (branch kept).", tree.Branch)
 	}
+	if risky := riskyWorktreePaths(relPaths); len(risky) > 0 {
+		note += " Warning: merged changes include possible secret or build-artifact files (" + strings.Join(risky, ", ") + "). Review them before committing."
+	}
 	m.finishTree(t, tree, tree.Keep, note)
+}
+
+// patchPaths extracts project-relative file paths touched by a unified git diff.
+func patchPaths(patch []byte, tree Tree) []string {
+	prefix := ""
+	if tree.Dir != "" && tree.Work != "" && tree.Dir != tree.Work {
+		if rel, err := filepath.Rel(tree.Dir, tree.Work); err == nil && rel != "." && filepath.IsLocal(rel) {
+			prefix = filepath.ToSlash(rel) + "/"
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string, trimAB bool) {
+		raw = strings.TrimRight(raw, "\r")
+		if i := strings.IndexByte(raw, '\t'); i >= 0 {
+			raw = raw[:i]
+		}
+		if raw == "" || raw == "/dev/null" {
+			return
+		}
+		if strings.HasPrefix(raw, `"`) {
+			if u, err := strconv.Unquote(raw); err == nil {
+				raw = u
+			}
+		}
+		if trimAB && (strings.HasPrefix(raw, "a/") || strings.HasPrefix(raw, "b/")) {
+			raw = raw[2:]
+		}
+		if raw == "" || raw == "/dev/null" {
+			return
+		}
+		if prefix != "" {
+			if !strings.HasPrefix(raw, prefix) {
+				return
+			}
+			raw = strings.TrimPrefix(raw, prefix)
+		}
+		raw = path.Clean(raw)
+		if raw == "." || raw == "" || strings.HasPrefix(raw, "/") || raw == ".." || strings.HasPrefix(raw, "../") {
+			return
+		}
+		if !seen[raw] {
+			seen[raw] = true
+			out = append(out, raw)
+		}
+	}
+	for _, line := range strings.Split(string(patch), "\n") {
+		switch {
+		case strings.HasPrefix(line, "--- "):
+			add(line[4:], true)
+		case strings.HasPrefix(line, "+++ "):
+			add(line[4:], true)
+		case strings.HasPrefix(line, "rename from "):
+			add(line[len("rename from "):], false)
+		case strings.HasPrefix(line, "rename to "):
+			add(line[len("rename to "):], false)
+		case strings.HasPrefix(line, "copy to "):
+			add(line[len("copy to "):], false)
+		}
+	}
+	return out
+}
+
+// riskyWorktreePaths flags obvious unignored secrets or build-artifact paths in a helper merge patch.
+func riskyWorktreePaths(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		base := strings.ToLower(path.Base(p))
+		isEnv := (base == ".env" || strings.HasPrefix(base, ".env.")) &&
+			base != ".env.example" && base != ".env.sample" && base != ".env.template"
+		isKey := strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
+			base == "id_rsa" || base == "id_ed25519"
+		parts := strings.Split(strings.ToLower(p), "/")
+		isArtifact := slices.ContainsFunc(parts[:len(parts)-1], func(seg string) bool {
+			return seg == "node_modules" || seg == "dist" || seg == "target" || seg == ".next"
+		})
+		if isEnv || isKey || isArtifact {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m *Manager) failMerge(t *thread, tree Tree, msg string, failing []string) {
@@ -274,9 +374,9 @@ func (m *Manager) failMerge(t *thread, tree Tree, msg string, failing []string) 
 	m.headChanged(t)
 	m.save(t)
 	m.mu.Unlock()
-	// Remove the temporary worktree on failure too so no stale worktree leaks on disk.
-	// If the caller requested workspace "branch", keep the branch for inspection/cherry-pick.
-	m.finishTree(t, tree, tree.Keep, "")
+	// Remove the temporary worktree on failure so no stale worktree leaks on disk,
+	// but keep the branch (even for "share") so the helper's work can be inspected or cherry-picked.
+	m.finishTree(t, tree, true, "")
 }
 
 func (m *Manager) finishTree(t *thread, tree Tree, keep bool, note string) {

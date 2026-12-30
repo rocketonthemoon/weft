@@ -32,6 +32,8 @@ type Checker struct {
 	Now func() (run, repair bool)
 	// Run runs them, and tells about each when it starts and when it is over. One without a status could not be done.
 	Run func(ctx context.Context, how CheckRun, tell func(Check)) error
+	// Signature returns a digest of the enabled checks so greenTree invalidates when checks change.
+	Signature func() string
 }
 
 // CheckRun says what the checks are for.
@@ -144,6 +146,13 @@ func (m *Manager) othersWork(t *thread) bool {
 	return slices.ContainsFunc(m.threads, func(o *thread) bool { return o != t && o.inTurn })
 }
 
+func (m *Manager) checksSig() string {
+	if m.Checks == nil || m.Checks.Signature == nil {
+		return ""
+	}
+	return m.Checks.Signature()
+}
+
 // checkAfter looks at what a turn did. It says whether that takes a while, so that nothing else begins. m.mu is held.
 func (m *Manager) checkAfter(t *thread) bool {
 	if m.Checks == nil || m.closed {
@@ -153,7 +162,7 @@ func (m *Manager) checkAfter(t *thread) bool {
 	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || len(t.lost) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
 		t.unchecked = true
 	}
-	if run && t.unchecked && len(t.lost) == 0 && t.greenTree != "" && t.lastTree != "" && t.greenTree == t.lastTree {
+	if run && t.unchecked && len(t.lost) == 0 && t.greenTree != "" && t.lastTree != "" && t.greenTree == t.lastTree && t.greenSig == m.checksSig() {
 		t.unchecked = false
 		t.repairing = nil
 		t.passed = true
@@ -219,6 +228,7 @@ func (h *Hand) RunChecks(ctx context.Context, names []string, all bool) ([]Check
 
 	tree, since := m.stateNow(ctx, t)
 	m.mu.Lock()
+	sig := m.checksSig()
 	m.recall(t)
 	was := t.was
 	m.mu.Unlock()
@@ -264,14 +274,22 @@ func (h *Hand) RunChecks(ctx context.Context, names []string, all bool) ([]Check
 	if len(results) > 0 && t.turn == turn {
 		if all {
 			t.lastChecks = slices.Clone(results)
-			if got.tree != "" {
-				m.outcome = got
-			}
-			allGreen := !slices.ContainsFunc(results, func(c Check) bool { return c.Status != CheckPassed })
-			if allGreen && got.tree != "" {
-				t.greenTree = got.tree
+			if len(names) == 0 {
+				if got.tree != "" {
+					m.outcome = got
+				}
+				allGreen := !slices.ContainsFunc(results, func(c Check) bool { return c.Status != CheckPassed })
+				if allGreen && got.tree != "" {
+					t.greenTree = got.tree
+					t.greenSig = sig
+				} else {
+					t.greenTree = ""
+					t.greenSig = ""
+				}
 			} else {
+				// Naming checks explicitly skips checkPages in live; never suppress post-turn checkPages.
 				t.greenTree = ""
+				t.greenSig = ""
 			}
 		} else {
 			merged := slices.Clone(t.lastChecks)
@@ -506,7 +524,7 @@ func saidOf(c Check) string { return "failed: " + gist(c.Output) }
 
 // taken forgets what the checks said of changes that are taken back. m.mu is held.
 func (t *thread) taken() {
-	t.ours, t.head.Failing, t.lastChecks, t.greenTree = nil, nil, nil, ""
+	t.ours, t.head.Failing, t.lastChecks, t.greenTree, t.greenSig = nil, nil, nil, "", ""
 	if n := len(t.entries); n > 0 && t.entries[n-1].Type == "checks" {
 		t.entries[n-1].Repair = false
 	}
@@ -556,9 +574,23 @@ func writeFailed(b *strings.Builder, list []Check) {
 }
 
 var (
-	reFirstError = regexp.MustCompile(`(?i)^(---\s*FAIL:|FAIL\b|FAILED\b|ERROR\b|panic:|fatal:|Traceback \(most recent call last\):|AssertionError\b|TypeError\b|ReferenceError\b|SyntaxError\b|error(\[E\d+\]|\s+TS\d+):|[^\s:]+:\d+(?::\d+)?:\s+\S|test\s+\S+\s+\.\.\.\s+FAILED|ERR!|×\s)`)
+	reFirstError = regexp.MustCompile(`(?i)^(---\s*FAIL:|FAIL\b|FAILED\b|ERROR\b|panic:|fatal:|Traceback \(most recent call last\):|AssertionError\b|TypeError\b|ReferenceError\b|SyntaxError\b|error(\[E\d+\]|\s+TS\d+):|test\s+\S+\s+\.\.\.\s+FAILED|ERR!|×\s)`)
+	reFileLine   = regexp.MustCompile(`^([^\s:]+):(\d+)(?::\d+)?:\s+\S`)
+	reFileExt    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
 	reStackFrame = regexp.MustCompile(`^(?:at\s+|File\s+"|created\s+by\s+|\S.*:\d+(?::\d+)?(?:\s+\+0x[0-9a-f]+)?$|.*\.go:\d+)`)
 )
+
+func isFileLineError(trim string) bool {
+	if strings.Contains(trim, "://") {
+		return false
+	}
+	m := reFileLine.FindStringSubmatch(trim)
+	if m == nil {
+		return false
+	}
+	file := m[1]
+	return reFileExt.MatchString(file)
+}
 
 // compactFailure puts the first error first, deduplicates repeated stack frames, and trims the middle if still too long.
 func compactFailure(raw string, most int) string {
@@ -586,7 +618,7 @@ func firstErrorLine(lines []string) int {
 		if trim == "" || strings.HasPrefix(trim, "at ") || strings.HasPrefix(trim, `File "`) {
 			continue
 		}
-		if reFirstError.MatchString(trim) {
+		if reFirstError.MatchString(trim) || isFileLineError(trim) {
 			return i
 		}
 	}
@@ -597,25 +629,31 @@ func isFrameLike(line string) bool {
 	if line == "" {
 		return false
 	}
-	indented := strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "  ")
+	return reStackFrame.MatchString(strings.TrimSpace(line))
+}
+
+// isCallSiteLike matches Go stack call-site lines (no whitespace before '(') that precede a file:line frame.
+func isCallSiteLike(line string) bool {
+	if line == "" || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "  ") {
+		return false
+	}
 	trim := strings.TrimSpace(line)
-	if reStackFrame.MatchString(trim) {
-		return true
+	if !strings.HasSuffix(trim, ")") {
+		return false
 	}
-	// Go call-site frame line (no whitespace before '(') immediately above a file:line frame.
-	if !indented && strings.HasSuffix(trim, ")") {
-		if idx := strings.IndexByte(trim, '('); idx > 0 && !strings.ContainsAny(trim[:idx], " \t") {
-			return true
-		}
-	}
-	return false
+	idx := strings.IndexByte(trim, '(')
+	return idx > 0 && !strings.ContainsAny(trim[:idx], " \t")
 }
 
 func isFrameBlock(block []string) bool {
-	for _, line := range block {
-		if !isFrameLike(line) {
-			return false
+	for i, line := range block {
+		if isFrameLike(line) {
+			continue
 		}
+		if isCallSiteLike(line) && i+1 < len(block) && isFrameLike(block[i+1]) {
+			continue
+		}
+		return false
 	}
 	return true
 }

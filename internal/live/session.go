@@ -229,6 +229,7 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.sweepWorktrees(r.Context(), ss)
 	s.mu.Lock()
 	s.session = ss
 	s.mu.Unlock()

@@ -140,3 +140,39 @@ func TestWorktreeParallelAndConflictAndKeepBranch(t *testing.T) {
 		t.Fatalf("expected %s kept", b2)
 	}
 }
+
+func TestParseNumstatZAndRollbackSnapshots(t *testing.T) {
+	raw := []byte("1\t0\ta b.txt\x002\t1\t\x00old name.txt\x00new name.txt\x00-\t-\timg.png\x00")
+	got := parseNumstatZ(raw)
+	want := []string{"a b.txt", "old name.txt", "new name.txt", "img.png"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("parseNumstatZ = %v, want %v", got, want)
+	}
+
+	dir := t.TempDir()
+	orig := filepath.Join(dir, "orig.txt")
+	if err := os.WriteFile(orig, []byte("before"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created := filepath.Join(dir, "created.txt")
+	snaps := []fileSnap{
+		{rel: "orig.txt", exists: true, mode: 0o755, data: []byte("before")},
+		{rel: "created.txt", exists: false},
+	}
+	// Simulate partial apply mutations.
+	_ = os.WriteFile(orig, []byte("mutated"), 0o644)
+	_ = os.WriteFile(created, []byte("leftover"), 0o644)
+
+	if errs := restoreSnapshots(dir, snaps); len(errs) != 0 {
+		t.Fatalf("restoreSnapshots errors: %v", errs)
+	}
+	if data, _ := os.ReadFile(orig); string(data) != "before" {
+		t.Fatalf("orig not restored: %q", data)
+	}
+	if info, err := os.Stat(orig); err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("orig mode not restored: err=%v mode=%v", err, info.Mode())
+	}
+	if _, err := os.Stat(created); !os.IsNotExist(err) {
+		t.Fatalf("created file should be removed, err=%v", err)
+	}
+}

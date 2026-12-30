@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
@@ -198,9 +199,9 @@ func begins(text string) string {
 	return all
 }
 
-// oneLine makes a text fit into one line.
+// oneLine makes a text fit into one line without ANSI escapes, control chars, or bidi overrides.
 func oneLine(text string) string {
-	r := []rune(strings.Join(strings.Fields(text), " "))
+	r := []rune(strings.Join(strings.Fields(agent.Clean(text)), " "))
 	if len(r) > 80 {
 		return string(r[:79]) + "…"
 	}

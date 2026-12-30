@@ -2,6 +2,8 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -382,6 +384,26 @@ func (s *Server) checker(ss *session) *agent.Checker {
 		},
 		Run: func(ctx context.Context, how agent.CheckRun, tell func(agent.Check)) error {
 			return s.runChecks(ctx, ss, how, tell)
+		},
+		Signature: func() string {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			c := &ss.checks
+			if !c.set {
+				return ""
+			}
+			var keys []string
+			for _, x := range c.list {
+				if x.On {
+					keys = append(keys, x.ID+"\x00"+x.Name+"\x00"+x.Command+"\x00"+x.Dir+"\x00"+x.Means)
+				}
+			}
+			if len(keys) == 0 {
+				return ""
+			}
+			slices.Sort(keys)
+			sum := sha256.Sum256([]byte(strings.Join(keys, "\x01")))
+			return hex.EncodeToString(sum[:])
 		},
 	}
 }

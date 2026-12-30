@@ -166,7 +166,11 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 				return none, err
 			}
 		}
-		return none, wroot.WriteFile(resolved, []byte(r.Content), 0o644)
+		mode := os.FileMode(0o644)
+		if info, err := wroot.Stat(resolved); err == nil && info.Mode().IsRegular() {
+			mode = info.Mode().Perm()
+		}
+		return none, wroot.WriteFile(resolved, []byte(r.Content), mode)
 	}
 	_, _, err = c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
 	if err == nil && c.m.OnWrite != nil {
