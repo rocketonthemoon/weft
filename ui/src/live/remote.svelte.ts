@@ -85,6 +85,7 @@ export interface RemoteStatus {
   pending: RemotePendingDevice[];
   devices: RemoteDevice[];
   audit: RemoteAuditEntry[];
+  hasOlderAudit?: boolean;
 }
 
 export interface RemoteBadge {
@@ -244,6 +245,7 @@ function normalizeStatus(s: RemoteStatus): RemoteStatus {
     pending: Array.isArray(s.pending) ? s.pending : [],
     devices: Array.isArray(s.devices) ? s.devices : [],
     audit: Array.isArray(s.audit) ? s.audit : [],
+    hasOlderAudit: typeof s.hasOlderAudit === "boolean" ? s.hasOlderAudit : undefined,
   };
 }
 

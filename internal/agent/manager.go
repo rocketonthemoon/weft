@@ -1114,6 +1114,14 @@ func titleFromRequest(r Request) string {
 		title, _, _ = strings.Cut(r.Text, "\n\n---\n") // the rest is only for the agent
 	}
 	if title = short(title); title == "" {
+		if len(r.Images) == 0 && len(r.Files) > 0 {
+			if len(r.Files) == 1 {
+				if base := short(filepath.Base(r.Files[0])); base != "" && base != "." && base != string(filepath.Separator) {
+					return base
+				}
+			}
+			return "Files"
+		}
 		return "Picture"
 	}
 	return title
@@ -1124,7 +1132,7 @@ func (m *Manager) fallbackTitle(ctx context.Context, id string) string {
 		for _, x := range entries {
 			var e Entry
 			if json.Unmarshal([]byte(x.Body), &e) == nil && e.Type == "user" {
-				return titleFromRequest(Request{Text: e.Text, From: e.From})
+				return titleFromRequest(Request{Text: e.Text, From: e.From, Images: e.Images, Files: e.Files})
 			}
 		}
 	}
@@ -1133,7 +1141,7 @@ func (m *Manager) fallbackTitle(ctx context.Context, id string) string {
 		if json.Unmarshal([]byte(text), &b) == nil {
 			for _, e := range b.Entries {
 				if e != nil && e.Type == "user" {
-					return titleFromRequest(Request{Text: e.Text, From: e.From})
+					return titleFromRequest(Request{Text: e.Text, From: e.From, Images: e.Images, Files: e.Files})
 				}
 			}
 		}

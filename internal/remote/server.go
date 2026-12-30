@@ -497,6 +497,7 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	}
 	devices := []Device{}
 	audit := []AuditEntry{}
+	hasOlderAudit := false
 	if m.cfg.Store != nil {
 		drows, err := m.cfg.Store.RemoteDevices(ctx)
 		if err != nil {
@@ -505,9 +506,13 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 		for _, d := range drows {
 			devices = append(devices, deviceView(d))
 		}
-		arows, err := m.cfg.Store.RemoteAudit(ctx, 20)
+		arows, err := m.cfg.Store.RemoteAudit(ctx, 21)
 		if err != nil {
 			return DesktopStatus{}, err
+		}
+		if len(arows) > 20 {
+			hasOlderAudit = true
+			arows = arows[:20]
 		}
 		for _, r := range arows {
 			audit = append(audit, AuditEntry{
@@ -532,20 +537,21 @@ func (m *Manager) DesktopStatus(ctx context.Context) (DesktopStatus, error) {
 	}
 	ts := m.getTailscaleStatusCached(ctx, prefs.Port, false)
 	return DesktopStatus{
-		Enabled:   enabled,
-		State:     runState,
-		Running:   listening,
-		Listening: listening,
-		Locked:    locked,
-		Addr:      boundAddr,
-		Port:      prefs.Port,
-		Error:     lastErr,
-		Prefs:     prefs,
-		Tailscale: ts,
-		Pairing:   pairing,
-		Pending:   pending,
-		Devices:   devices,
-		Audit:     audit,
+		Enabled:       enabled,
+		State:         runState,
+		Running:       listening,
+		Listening:     listening,
+		Locked:        locked,
+		Addr:          boundAddr,
+		Port:          prefs.Port,
+		Error:         lastErr,
+		Prefs:         prefs,
+		Tailscale:     ts,
+		Pairing:       pairing,
+		Pending:       pending,
+		Devices:       devices,
+		Audit:         audit,
+		HasOlderAudit: hasOlderAudit,
 	}, nil
 }
 
@@ -2582,6 +2588,10 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	files, err := sanitizeRemoteFiles(in.Files)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
 		return
 	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))

@@ -1904,11 +1904,13 @@ func TestFileDocRoute(t *testing.T) {
 
 func TestThreadSummaryZeroValueSerialization(t *testing.T) {
 	raw, err := json.Marshal(ThreadSummary{
-		ID:     "t-zero",
-		Agent:  "a1",
-		Title:  "Zero",
-		Status: "idle",
-		Queue:  []agent.Waiting{},
+		ID:       "t-zero",
+		Agent:    "a1",
+		Title:    "Zero",
+		Status:   "idle",
+		Commands: []agent.Command{},
+		Options:  []agent.Option{},
+		Queue:    []agent.Waiting{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1925,6 +1927,8 @@ func TestThreadSummaryZeroValueSerialization(t *testing.T) {
 		"childCount":   `0`,
 		"childAsking":  `0`,
 		"childWorking": `0`,
+		"commands":     `[]`,
+		"options":      `[]`,
 		"stopping":     `false`,
 		"queue":        `[]`,
 	}
@@ -1938,6 +1942,38 @@ func TestThreadSummaryZeroValueSerialization(t *testing.T) {
 		if string(got) != want {
 			t.Errorf("ThreadSummary.%s = %s, want %s", k, got, want)
 		}
+	}
+}
+
+func TestEmptyThreadSendAndHasOlderAudit(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "phone")
+
+	// Empty /thread/send must return 400 (not 409) and blank /thread/new remains 200.
+	for _, body := range []map[string]any{
+		{"id": "t1", "text": ""},
+		{"id": "t1", "text": "   \n\t  "},
+		{"id": "t1", "text": "", "files": []string{"  "}},
+	} {
+		if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, body, map[string]string{"Idempotency-Key": "k-empty"}); rr.Code != http.StatusBadRequest {
+			t.Errorf("empty /thread/send %v = %d, want 400 (%s)", body, rr.Code, rr.Body.String())
+		}
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/new", tok, map[string]any{"agentId": "a1", "text": ""}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("blank /thread/new = %d, want 200 (%s)", rr.Code, rr.Body.String())
+	}
+
+	// DesktopStatus sets HasOlderAudit=false at <=20 rows and true at >20 rows, trimming Audit to 20.
+	for i := range 25 {
+		mgr.audit.Record(t.Context(), "test", "act", fmt.Sprintf("%d", i), "ok", "")
+	}
+	st, err := mgr.DesktopStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasOlderAudit || len(st.Audit) != 20 {
+		t.Fatalf("HasOlderAudit=%v len(Audit)=%d, want true and 20", st.HasOlderAudit, len(st.Audit))
 	}
 }
 

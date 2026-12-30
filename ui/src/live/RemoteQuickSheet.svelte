@@ -270,30 +270,30 @@
               <span class:warn-text={s.pairing.failedAttempts > 0}>{s.pairing.failedAttempts}/{maxAtt} failed attempts</span>
             </div>
             <code class="pair-code"><span class="sr">Pairing code {s.pairing.code}</span><span aria-hidden="true">{formatPairCode(s.pairing.code, " ")}</span></code>
-            <div class="pair-actions">
-              <button
-                type="button"
-                class="plain copy-btn"
-                disabled={pairExpired || !pairUrl}
-                title={pairExpired ? "Code expired — generate a new code" : pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS in Remote settings first"}
-                onclick={() => copy("link", pairUrl)}
-              >
-                <i aria-hidden="true" class="codicon codicon-{copied === 'link' ? 'check' : 'link'}"></i>{copied === "link" ? "Copied" : "Copy link"}
-              </button>
-              <button
-                type="button"
-                class="plain copy-btn"
-                disabled={pairExpired}
-                title={pairExpired ? "Code expired — generate a new code" : "Copy pairing code"}
-                onclick={() => copy("code", s.pairing?.code ?? "")}
-              >
-                <i aria-hidden="true" class="codicon codicon-{copied === 'code' ? 'check' : 'copy'}"></i>{copied === "code" ? "Copied" : "Copy code"}
-              </button>
-              {#if pairExpired}
-                <button type="button" class="go" disabled={isBusy} onclick={() => remote.startPair().catch(() => {})}>New code</button>
-              {/if}
-              <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
-            </div>
+          </div>
+          <div class="pair-actions">
+            <button
+              type="button"
+              class="plain copy-btn"
+              disabled={pairExpired || !pairUrl}
+              title={pairExpired ? "Code expired — generate a new code" : pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS in Remote settings first"}
+              onclick={() => copy("link", pairUrl)}
+            >
+              <i aria-hidden="true" class="codicon codicon-{copied === 'link' ? 'check' : 'link'}"></i>{copied === "link" ? "Copied" : "Copy link"}
+            </button>
+            <button
+              type="button"
+              class="plain copy-btn"
+              disabled={pairExpired}
+              title={pairExpired ? "Code expired — generate a new code" : "Copy pairing code"}
+              onclick={() => copy("code", s.pairing?.code ?? "")}
+            >
+              <i aria-hidden="true" class="codicon codicon-{copied === 'code' ? 'check' : 'copy'}"></i>{copied === "code" ? "Copied" : "Copy code"}
+            </button>
+            {#if pairExpired}
+              <button type="button" class="go" disabled={isBusy} onclick={() => remote.startPair().catch(() => {})}>New code</button>
+            {/if}
+            <button type="button" class="plain pair-cancel" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
           </div>
         </div>
       {:else if !s.locked && s.enabled && s.running}
@@ -426,7 +426,8 @@
   .pair-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .pair-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ink-3); }
   .pair-code { font: 600 22px/28px var(--mono); letter-spacing: 0.1em; color: var(--ink-hi); user-select: text; }
-  .pair-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pair-actions { grid-column: 1 / -1; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .pair-cancel { margin-left: auto; }
   .copy-btn { min-width: 92px; }
   .gen-btn { align-self: flex-start; }
 

@@ -235,8 +235,9 @@ type DesktopStatus struct {
 	Tailscale TailscaleStatus `json:"tailscale"`
 	Pairing   *PairingSession `json:"pairing"`
 	Pending   []PendingPair   `json:"pending"`
-	Devices   []Device        `json:"devices"`
-	Audit     []AuditEntry    `json:"audit"`
+	Devices       []Device        `json:"devices"`
+	Audit         []AuditEntry    `json:"audit"`
+	HasOlderAudit bool            `json:"hasOlderAudit,omitempty"`
 }
 
 // HealthResponse is returned by GET /remote/api/health.
@@ -292,9 +293,9 @@ type ThreadSummary struct {
 	Used           int64           `json:"used,omitempty"`
 	Size           int64           `json:"size,omitempty"`
 	Quota          *agent.Quota    `json:"quota,omitempty"`
-	Commands       []agent.Command `json:"commands,omitempty"`
+	Commands       []agent.Command `json:"commands"`
 	Access         string          `json:"access,omitempty"`
-	Options        []agent.Option  `json:"options,omitempty"`
+	Options        []agent.Option  `json:"options"`
 	Stopping       bool            `json:"stopping"`
 	Queue          []agent.Waiting `json:"queue"`
 }

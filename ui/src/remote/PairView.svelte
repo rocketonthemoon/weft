@@ -222,7 +222,6 @@
               autocapitalize="characters"
               autocorrect="off"
               spellcheck="false"
-              maxlength="9"
               placeholder="XXXX-XXXX"
               value={formattedCode}
               oninput={handleCodeInput}

@@ -189,7 +189,10 @@
   function openNewThreadSheet() {
     showDrawer = false;
     newThreadError = "";
-    newThreadFailed = false;
+    if (newThreadFailed) {
+      newThreadKey = newIdempotencyKey();
+      newThreadFailed = false;
+    }
     if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
       newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
     }
@@ -288,6 +291,32 @@
   function updateThreadFiles(tid: string, files: string[]) {
     const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, files } };
+  }
+
+  function appendThreadAttachments(tid: string, added: PendingAttachment[]) {
+    if (!added.length) return;
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
+    threadDrafts = {
+      ...threadDrafts,
+      [tid]: {
+        ...existing,
+        attachments: [...existing.attachments, ...added],
+        idempotencyKey: newIdempotencyKey(),
+      },
+    };
+  }
+
+  function appendThreadFiles(tid: string, added: string[]) {
+    if (!added.length) return;
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
+    const merged = [...existing.files];
+    for (const p of added) {
+      if (!merged.includes(p)) merged.push(p);
+    }
+    threadDrafts = {
+      ...threadDrafts,
+      [tid]: { ...existing, files: merged, idempotencyKey: newIdempotencyKey() },
+    };
   }
 
   function rotateThreadKey(tid: string) {
@@ -793,6 +822,7 @@
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
+        clearResumeFallback();
         hiddenAt = Date.now();
         return;
       }
@@ -1122,7 +1152,9 @@
     idempotencyKey={currentDraftState.idempotencyKey}
     onDraftChange={(tid, txt) => updateThreadDraft(tid, txt)}
     onAttachmentsChange={(tid, list) => updateThreadAttachments(tid, list)}
+    onAppendAttachments={(tid, added) => appendThreadAttachments(tid, added)}
     onFilesChange={(tid, list) => updateThreadFiles(tid, list)}
+    onAppendFiles={(tid, added) => appendThreadFiles(tid, added)}
     onRotateIdempotencyKey={(tid) => rotateThreadKey(tid)}
     onback={() => {
       threadError = "";
@@ -2253,7 +2285,7 @@
     min-height: 104px;
     padding: 10px 12px;
     line-height: 22px;
-    resize: vertical;
+    resize: none;
   }
 
   .sheet-err {

@@ -72,7 +72,9 @@
     idempotencyKey = "",
     onDraftChange,
     onAttachmentsChange,
+    onAppendAttachments,
     onFilesChange,
+    onAppendFiles,
     onRotateIdempotencyKey,
     onback,
     ondiffs,
@@ -105,7 +107,9 @@
     idempotencyKey?: string;
     onDraftChange?: (threadId: string, text: string) => void;
     onAttachmentsChange?: (threadId: string, list: PendingAttachment[]) => void;
+    onAppendAttachments?: (threadId: string, added: PendingAttachment[]) => void;
     onFilesChange?: (threadId: string, list: string[]) => void;
+    onAppendFiles?: (threadId: string, added: string[]) => void;
     onRotateIdempotencyKey?: (threadId: string) => void;
     onback: () => void;
     ondiffs: (filePath?: string) => void;
@@ -1113,9 +1117,12 @@
   }
 
   function selectSlashCommand(cmd: SlashCommandItem) {
+    const targetId = thread.id;
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
     const next = `/${cmd.name} `;
-    onDraftChange?.(thread.id, next);
+    onDraftChange?.(targetId, next);
+    nowIdempotencyKey = "";
+    if (sendFailed) rotateComposerKeys(targetId);
     slashDismissed = true;
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1124,11 +1131,14 @@
   }
 
   function openSlashPickerFromMenu() {
+    const targetId = thread.id;
     closePlusMenu();
     slashDismissed = false;
     slashIndex = 0;
     if (!draft.startsWith("/")) {
-      onDraftChange?.(thread.id, "/");
+      onDraftChange?.(targetId, "/");
+      nowIdempotencyKey = "";
+      if (sendFailed) rotateComposerKeys(targetId);
     }
     queueMicrotask(() => {
       composerEl?.focus();
@@ -1442,8 +1452,12 @@
         }
       }
       if (added.length) {
-        onAttachmentsChange?.(targetId, [...attachments, ...added]);
-        rotateComposerKeys(targetId);
+        if (onAppendAttachments) onAppendAttachments(targetId, added);
+        else onAttachmentsChange?.(targetId, [...attachments, ...added]);
+        if (thread.id === targetId) {
+          nowIdempotencyKey = "";
+          sendFailed = false;
+        }
       }
       if (errors.length && thread.id === targetId) attachError = errors[0];
     } finally {
@@ -1583,7 +1597,7 @@
         try {
           const data = await fileToBase64(f);
           const uploaded = await uploadExternalFile(f.name, data);
-          if (!files.includes(uploaded.path) && !addedPaths.includes(uploaded.path)) {
+          if (!addedPaths.includes(uploaded.path)) {
             addedPaths.push(uploaded.path);
             remaining--;
           }
@@ -1602,10 +1616,14 @@
         }
       }
       if (addedPaths.length) {
-        onFilesChange?.(targetId, [...files, ...addedPaths]);
-        rotateComposerKeys(targetId);
+        if (onAppendFiles) onAppendFiles(targetId, addedPaths);
+        else onFilesChange?.(targetId, [...files, ...addedPaths]);
+        if (thread.id === targetId) {
+          nowIdempotencyKey = "";
+          sendFailed = false;
+        }
       }
-      if (imageFiles.length) {
+      if (imageFiles.length && thread.id === targetId) {
         // Route PNG/JPEG/WebP straight into the photo pipeline with inline preview.
         const dt = new DataTransfer();
         for (const img of imageFiles) dt.items.add(img);
@@ -1989,6 +2007,8 @@
           e.preventDefault();
           const next = picked.builtin ? `/${picked.name}` : `/${picked.name} `;
           onDraftChange?.(thread.id, next);
+          nowIdempotencyKey = "";
+          if (sendFailed) rotateComposerKeys(thread.id);
           if (!picked.builtin) slashDismissed = true;
           queueMicrotask(() => {
             composerEl?.focus();
@@ -3376,6 +3396,7 @@
             class="set-opt"
             class:warn={modelUnpicked}
             type="button"
+            aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
             aria-haspopup="menu"
             aria-expanded={showModelMenu}
             disabled={optionBusy}
@@ -4344,7 +4365,9 @@
   }
 
   .queued > i.off {
-    opacity: 0.35;
+    visibility: hidden;
+    width: 0;
+    margin-right: -8px;
   }
 
   .queue-note {
@@ -4483,8 +4506,8 @@
   }
 
   .msg-copy-btn {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     color: var(--ink-3);
   }
 
@@ -5614,7 +5637,6 @@
   }
 
   .composer-set {
-    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -5702,8 +5724,10 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     width: min(310px, calc(100vw - 16px));
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(100dvh - 200px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 4px;
     -webkit-overflow-scrolling: touch;
     padding: 4px;
     background: var(--over);
@@ -5715,11 +5739,11 @@
   }
 
   .model-pop {
-    left: 0;
+    left: 8px;
   }
 
   .guard-pop {
-    right: 0;
+    right: 8px;
   }
 
   .pop-hdr {
@@ -6632,7 +6656,7 @@
     }
 
     .pop-menu {
-      max-height: calc(100dvh - 170px - var(--safe-t) - var(--safe-b));
+      max-height: calc(100dvh - 208px - var(--safe-t) - var(--safe-b));
       padding: 2px 4px;
     }
   }
