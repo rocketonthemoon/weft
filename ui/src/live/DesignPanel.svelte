@@ -66,7 +66,7 @@
     <div class="head">
       <div class="first"><i aria-hidden="true" class="codicon codicon-{layerIcon(l)}" class:part={!!l.from.name}></i><strong>{what}</strong>{#if design.same.length > 1}<span title="{nth} of {design.same.length} on {page}">{nth} of {design.same.length} on {page}</span>{/if}</div>
       {#if l.from.file}
-        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i>{short(l.from.file)}:{l.from.line}<span>{folder(l.from.file)}</span></button>
+        <button class="file" title="{l.from.file}, line {l.from.line}" onclick={() => onopen(l.from.file!, l.from.line!)}><i aria-hidden="true" class="codicon codicon-{fileIcon(l.from.file)}"></i><span class="name">{short(l.from.file)}:{l.from.line}</span><span class="dir">{folder(l.from.file)}</span></button>
         {#if l.from.sure === "likely"}<p>Probably here. weft changes a style sheet rule by itself; the rest is left to the agent.</p>{/if}
       {:else}<p>weft can't tell where this is in the code. The agent can look for it.</p>{/if}
       {#if rule}<span class="rule" aria-label="Style sheet rule {rule.selector}" title="Style sheet rule{rule.media.length ? ` in ${rule.media.join(', ')}` : ''}{rule.declared ? `: ${rule.declared}` : ''}"><i aria-hidden="true" class="codicon codicon-code"></i><code>{rule.selector}</code></span>{/if}
@@ -101,9 +101,9 @@
           <div class="does"><button onclick={onwords}>Ask agent</button><button onclick={() => onfind(said!.now)}>Search in files</button></div>
         {/if}
         {@render size("Size", "font-size", 96)}
-        <label class="line"><span>Weight</span><select value={v["font-weight"]} onchange={(e) => design.save("font-weight", e.currentTarget.value)}>
+        <label class="line"><span>Weight</span><span class="picker"><select value={v["font-weight"]} onchange={(e) => design.save("font-weight", e.currentTarget.value)}>
           {#if !weights.some(([w]) => w === v["font-weight"])}<option value={v["font-weight"]}>{v["font-weight"]}</option>{/if}
-          {#each weights as [w, name] (w)}<option value={w}>{name}</option>{/each}</select></label>
+          {#each weights as [w, name] (w)}<option value={w}>{name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>
         {#if !inline}<div class="line"><span>Align</span><div class="aligns" role="group" aria-label="Align">{#each aligns as [a, name] (a)}<button aria-pressed={side(v["text-align"] ?? "") === a} onclick={() => design.save("text-align", a)}>{name}</button>{/each}</div></div>{/if}
         {@render colour("Colour", "color")}
       </section>
@@ -127,7 +127,7 @@
         </div>
       {:else}
         {#if s?.state === "saving"}<span class="says">Saving</span>
-        {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i>Saved in code<button class="link" title="{s.file}, line {s.line}" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>
+        {:else if s}<span class="says"><i aria-hidden="true" class="codicon codicon-check"></i><span class="label">Saved in code</span><button class="link" title="{s.file}, line {s.line}" onclick={() => onopen(s.file, s.line)}>{short(s.file)}:{s.line}</button></span>
         {:else if last}<span class="says last" title="The last change: {names[last.property]} of {last.on}">Last: {names[last.property]} of {last.on}</span>{/if}
         {#if last}<button class="reset" title="Undo {names[last.property]} of {last.on} ({mac ? '⌘Z' : 'Ctrl+Z'})" onclick={() => turn(false)}><i aria-hidden="true" class="codicon codicon-discard"></i>Undo</button>{/if}
         {#if design.mine > 1}<button class="reset" title="Undo all {design.mine} changes of this one: {list([...new Set(design.done.slice(-design.mine).map((e) => names[e.property]))])}" onclick={() => design.reset().catch(onerror)}>Reset</button>{/if}
@@ -144,18 +144,19 @@
   .go.choose { height: 28px; margin-top: 14px; padding: 0 13px; font-weight: 600; border-radius: 2px; background: var(--blue); color: var(--on); }
   .go.choose:hover:enabled { background: var(--blue-hover); }
   .go.choose:disabled { background: var(--over); color: var(--off); cursor: default; }
-  p { margin: 0; color: var(--ink-3); }
+  p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .head, section, fieldset { padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .first, .file { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 22px; text-align: left; }
   .first strong { font-weight: 600; color: var(--ink-hi); }
   .first strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .first span { min-width: 72px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
-  .head i { font-size: 14px; color: var(--ink-3); }
+  .head i { flex: none; font-size: 14px; color: var(--ink-3); }
   .head .part { color: var(--ink-hi); }
   .file { min-width: 0; overflow: hidden; }
   .file:hover { color: var(--ink-hi); }
-  .file span { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+  .file .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .dir { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .rule { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 22px; margin-top: 4px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); }
   .rule code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px var(--mono); }
   fieldset { margin: 0; border-width: 0 0 1px; min-width: 0; }
@@ -169,15 +170,19 @@
   section .does { margin: 8px 0 4px; }
   .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); display: block !important; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-  .line > span { flex: none; width: 76px; }
-  select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; }
-  .aligns { display: flex; flex: 1; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .aligns button { flex: 1; height: 24px; background: var(--field); color: var(--ink-3); }
+  .line > span:first-child { flex: none; width: 76px; }
+  .picker { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-3); pointer-events: none; }
+  select { appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; line-height: 24px; cursor: pointer; }
+  option { background: var(--field); }
+  .aligns { display: flex; flex: 1; min-width: 0; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
+  .aligns button { flex: 1; min-width: 0; height: 24px; overflow: hidden; text-overflow: ellipsis; background: var(--field); color: var(--ink-3); }
   .aligns button:hover { color: var(--ink-hi); }
   .aligns button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .state { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
   .says { display: flex; flex: 1; min-width: 0; overflow: hidden; align-items: center; gap: 6px; }
-  .says i { color: var(--lichen); }
+  .says i { flex: none; color: var(--lichen); }
+  .says .label { flex: none; white-space: nowrap; }
   .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .reset { display: flex; align-items: center; gap: 5px; }

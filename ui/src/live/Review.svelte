@@ -140,12 +140,12 @@
   .deleted { text-decoration: line-through; }
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
-  .bar { display: flex; align-items: center; gap: 10px; flex: none; height: 52px; padding: 0 16px 0 30px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: none; min-height: 52px; padding: 8px 16px 8px 30px; }
   .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); color: var(--ink-hi); }
   .path:hover:enabled { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .d { color: var(--ink-3); }
   .g { flex: 1; }
-  .wait-note { flex: none; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+  .wait-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
   .plain, .go { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .plain.quiet { border-color: transparent; }
   .plain:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }

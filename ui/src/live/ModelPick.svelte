@@ -62,9 +62,13 @@
   );
 
   function checkRoom() {
-    if (!root) return;
-    const rect = root.getBoundingClientRect();
-    inlineSub = rect.left < 200;
+    if (popEl) {
+      inlineSub = popEl.getBoundingClientRect().left < 198;
+      return;
+    }
+    const anchor = root?.offsetParent ?? root;
+    if (!anchor) return;
+    inlineSub = anchor.getBoundingClientRect().left + 8 < 198;
   }
 
   const targetModel = $derived(hoveredModel || model.value);
@@ -100,6 +104,7 @@
     }
     checkRoom();
     tick().then(() => {
+      checkRoom();
       const on = mainMenu?.querySelector<HTMLElement>("[aria-checked=true]");
       on?.scrollIntoView({ block: "nearest" });
       updateScrollCue();

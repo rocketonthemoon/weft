@@ -71,7 +71,9 @@
   .icon:disabled { opacity: 0.4; cursor: default; }
   .space { flex: 1; }
   .list { display: flex; gap: 3px; min-width: 0; height: 40px; padding-right: 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
-  .row { display: flex; align-items: center; gap: 8px; flex: none; height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 8px; flex: none; max-width: 240px; min-width: 0; height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .row i, .row small { flex: none; }
+  .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row:hover { color: var(--ink-hi); }
   .row.on { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   small { font-size: 12px; color: var(--ink-3); }

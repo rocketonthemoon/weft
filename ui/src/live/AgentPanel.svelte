@@ -503,7 +503,7 @@
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
             {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
-          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span>{p.text}</li>{/each}</ul>
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span><span>{p.text}</span></li>{/each}</ul>
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
@@ -720,7 +720,7 @@
     {#if t?.files.length && !aside}
       <div class="edits">
         <button class="sum" aria-expanded={edits} onclick={() => (edits = !edits)}><i aria-hidden="true" class="codicon codicon-chevron-{edits ? 'down' : 'right'}"></i><strong>Edits</strong><span class="which">{t.files.length === 1 ? short(t.files[0].path) : `${t.files.length} files`}</span><span class="space"></span>{#if plus}<span class="plus">+{plus}</span>{/if}{#if minus}<span class="minus">−{minus}</span>{/if}</button>
-        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small>{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
+        {#if edits}<ul>{#each t.files as f (f.path)}<li title={f.path}><button class="path" disabled={f.kind === "deleted"} onclick={() => openFile(f.path)}>{short(f.path)}</button><small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small><span class="space"></span>{#if f.kind !== "changed"}<small class="kind">{f.kind === "added" ? "New" : "Deleted"}</small>{/if}{#if f.plus}<span class="plus">+{f.plus}</span>{/if}{#if f.minus}<span class="minus">−{f.minus}</span>{/if}</li>{/each}</ul>{/if}
         <div class="tools">
           <button class="see" aria-pressed={reviewing} aria-label="Review changes" title="Review the changes" onclick={onreview}>Review</button><span class="space"></span>
           <button disabled={agents.busy || busyReview} title={agents.busy ? "You can when the agent is done" : "Undo everything it changed"} aria-label="Reject all" onclick={() => rejectAll().catch(onerror)}>{low ? "Reject" : "Reject all"}</button>
@@ -778,6 +778,8 @@
   .menu p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
   .item { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; }
   button.item { padding: 0 8px; justify-content: space-between; }
+  button.item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.item > small { flex: none; white-space: nowrap; }
   .two { position: relative; }
   .two .pick { height: 40px; }
   .two .pick span { line-height: 18px; }
@@ -886,6 +888,7 @@
   .thinking { margin: 6px 0 0; color: var(--ink-3); }
   .steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 8px 0 18px; list-style: none; }
   .steps li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-3); }
+  .steps li > span:not(.how) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .how { flex: none; width: 25px; padding-top: 3.5px; }
   .steps .in_progress { color: var(--ink-hi); }
   .note { margin: 0; color: var(--ink-3); user-select: text; overflow-wrap: anywhere; }
@@ -910,12 +913,15 @@
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .go { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
+  .trouble .go { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .go:hover { background: var(--blue-hover); }
   .queue { display: flex; flex-direction: column; gap: 4px; flex: none; margin: 6px 8px 0; color: var(--ink-3); }
   .of { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; }
   .of span { flex: 1; min-width: 0; }
   .queued .off { visibility: hidden; width: 0; margin-right: -6px; }
   .queued { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
+  .queued > i { flex: none; }
+  .queued .choose { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* Several are one pile. Opened, its row is the head of the list. */
   .pile { position: relative; }
   .pile .what { gap: 1px; min-height: 38px; justify-content: center; text-align: left; }
@@ -959,7 +965,9 @@
   .edits li { display: flex; align-items: center; gap: 6px; height: 26px; }
   .path { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
   .edits li small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edits li .kind { flex: none; }
   .tools { display: flex; align-items: center; gap: 6px; }
+  .offer .tools { flex-wrap: wrap; }
   .request .tools { justify-content: flex-end; }
   .tools .see[aria-pressed="true"] { text-decoration-color: var(--ink-hi); text-decoration-thickness: 2px; }
   /* What goes somewhere is underlined, what does something has a frame. */

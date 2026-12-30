@@ -102,13 +102,13 @@
       <form bind:this={form} aria-label={draft.id ? "Change the task" : "New task"} onsubmit={save}>
         <label class="wide"><span>What should it do?</span><textarea spellcheck="false" rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
         <div class="fields">
-          <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option><option value="cron">Custom cron</option></select></label>
+          <label><span>How often</span><span class="sel-wrap"><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option><option value="cron">Custom cron</option></select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>
           {#if draft.every === "cron"}<label><span>Cron expression</span><input type="text" aria-label="Cron expression" spellcheck="false" placeholder="0 9 * * 1-5" bind:value={draft.cron} /></label>{/if}
-          {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}
+          {#if draft.every === "week"}<label><span>Day</span><span class="sel-wrap"><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>{/if}
           {#if draft.every === "once"}<label><span>Date</span><input type="date" min={draft.id && draft.date && draft.date < dateOf(new Date()) ? undefined : dateOf(new Date())} bind:value={draft.date} /></label>{/if}
-          {#if draft.every === "hour"}<label><span>Minutes past</span><select aria-label="Minutes past" value={draft.at.slice(3)} onchange={(e) => (draft!.at = `00:${e.currentTarget.value}`)}>{#each [...new Set([...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")), draft.at.slice(3)])].sort() as m (m)}<option>{m}</option>{/each}</select></label>
+          {#if draft.every === "hour"}<label><span>Minutes past</span><span class="sel-wrap"><select aria-label="Minutes past" value={draft.at.slice(3)} onchange={(e) => (draft!.at = `00:${e.currentTarget.value}`)}>{#each [...new Set([...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")), draft.at.slice(3)])].sort() as m (m)}<option>{m}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>
           {:else if draft.every !== "cron"}<label><span>Time</span><input type="time" bind:value={draft.at} /></label>{/if}
-          {#if agents.list.length > 1}<label><span>Agent</span><select aria-label="Agent" bind:value={draft.agent}>{#each agents.list as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
+          {#if agents.list.length > 1}<label><span>Agent</span><span class="sel-wrap"><select aria-label="Agent" bind:value={draft.agent}>{#each agents.list as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>{/if}
         </div>
         {#if wrong}<p class="no" role="alert">{wrong}</p>{/if}
         <div class="acts"><button class="go" disabled={busy || !draft.text.trim() || (draft.every === "cron" && !draft.cron?.trim())}>{draft.id ? "Save" : "Schedule"}</button><button type="button" class="plain" onclick={() => (draft = null)}>Cancel</button></div>
@@ -146,10 +146,14 @@
   form { gap: 12px; }
   .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .off h2 { color: var(--ink-3); }
-  label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  label { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
   label span { color: var(--ink-3); }
+  .sel-wrap { position: relative; display: flex; align-items: center; max-width: 100%; min-width: 0; }
+  .sel-wrap > .codicon-chevron-down { position: absolute; right: 6px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
   .fields { display: flex; flex-wrap: wrap; gap: 12px; }
   textarea, input, select { min-height: 28px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; color-scheme: dark; user-select: text; }
+  select { display: block; appearance: none; width: 100%; max-width: 100%; min-width: 0; height: 28px; line-height: 26px; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  option { background: var(--field); }
   textarea { padding: 6px 8px; resize: vertical; }
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
   .acts span { flex: 1 0 100%; color: var(--ink-hi); }

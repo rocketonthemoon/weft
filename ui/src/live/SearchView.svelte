@@ -151,7 +151,7 @@
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.active { background: var(--blue); color: var(--on); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .all { min-height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
+  .all { min-height: 28px; padding: 3px 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
   .all:hover:enabled { background: var(--blue-hover); }
   .ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--over); border-radius: 2px; }
   .ask p { padding: 0; color: var(--ink-hi); }

@@ -27,9 +27,9 @@
   section { break-inside: avoid; padding-bottom: 20px; }
   h2 { margin: 0; font-size: 13px; line-height: 28px; font-weight: 600; color: var(--ink-hi); }
   dl { margin: 0; }
-  dl div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+  dl div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 30px; }
   dt { min-width: 0; color: var(--ink); user-select: text; }
-  dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; margin: 0; }
+  dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; margin: 0; }
   .chord { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
   kbd { min-width: 24px; padding: 0 7px; border: 1px solid var(--line-2, var(--line)); border-radius: 2px; background: var(--field); color: var(--ink); font: 12px/20px var(--mono); font-feature-settings: "liga" 0, "calt" 0; text-align: center; white-space: nowrap; }
   small { margin: 0 3px; font-size: 12px; color: var(--ink-3); }

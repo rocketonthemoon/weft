@@ -80,23 +80,25 @@
   .usage { display: flex; flex-direction: column; gap: 10px; position: absolute; left: 8px; right: 8px; bottom: 0; z-index: 7; max-height: 100%; overflow: auto; padding: 6px 6px 12px 10px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .line, .head, .row { display: flex; align-items: center; gap: 8px; }
   strong, h3, .name, .left { color: var(--ink-hi); }
-  strong { font-weight: 600; }
-  h3 { margin: 0; font-size: inherit; font-weight: 600; }
+  strong { flex: none; font-weight: 600; }
+  h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; font-weight: 600; }
   .space { flex: 1; }
   .by, .when, .head span, p { color: var(--ink-3); }
+  .by, .head span:not(.space), .row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   p { margin: 0; overflow-wrap: anywhere; }
   .told:not(:has(p)) { display: none; }
   .pool { display: flex; flex-direction: column; gap: 8px; padding-right: 6px; }
-  .left { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .left { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .meter { display: flex; flex-direction: column; gap: 4px; }
   .bar { height: 4px; background: var(--hover-2); }
   .bar i { display: block; height: 100%; background: var(--ink-hi); }
   .warn .bar i { background: var(--weld); }
   .over .bar i { background: var(--red); }
   button { min-height: 28px; border-radius: 2px; }
-  .do { padding: 0 10px; border: 1px solid var(--edge); }
+  .do { padding: 3px 10px; border: 1px solid var(--edge); white-space: normal; text-align: left; }
+  .head .do { flex: none; }
   .do:hover { background: var(--hover); border-color: var(--ink-hi); }
-  .link { padding: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .link { flex: none; padding: 0; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
   .icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }

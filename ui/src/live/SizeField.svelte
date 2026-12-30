@@ -24,7 +24,7 @@
 <style>
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span:first-child { flex: none; width: 76px; }
-  .said { flex: 1; color: var(--ink-3); }
+  .said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .box input::placeholder { color: var(--ink-3); }
   button { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   button:hover { text-decoration: underline; }

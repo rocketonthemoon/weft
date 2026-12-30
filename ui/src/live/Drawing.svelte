@@ -449,7 +449,7 @@
   .words::selection { background: rgb(122 122 122 / 45%); color: transparent; }
   .top { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 16px; background: var(--over); color: var(--ink-hi); }
-  .ask span { flex: 1; min-width: 200px; }
+  .ask span { flex: 1; min-width: min(200px, 100%); overflow-wrap: anywhere; }
   .ask button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
   .ask button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .ask button:disabled { opacity: 0.5; cursor: default; }
@@ -459,10 +459,10 @@
   .empty button { justify-self: center; height: 28px; margin-top: 16px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; pointer-events: auto; }
   .empty button:hover { background: var(--blue-hover); }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); text-align: center; pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
-  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 4px; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
-  .tools button { display: grid; place-items: center; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
+  .tools { position: absolute; left: calc(50% - 4px); bottom: 11px; z-index: 1; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 16px); padding: 4px; overflow-x: auto; transform: translateX(-50%); background: var(--panel); cursor: default; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
+  .tools button { display: grid; place-items: center; flex: none; width: 34px; height: 32px; color: var(--ink-3); cursor: pointer; }
   .tools button:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .tools button:disabled { opacity: 0.4; cursor: default; }
   .tools button[aria-pressed="true"] { background: var(--blue); color: var(--on); }
-  .bar { width: 9px; height: 32px; margin: 0 4px; background: var(--seam-down) -2px 0 / 13px 100%; }
+  .bar { flex: none; width: 9px; height: 32px; margin: 0 4px; background: var(--seam-down) -2px 0 / 13px 100%; }
 </style>

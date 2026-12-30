@@ -135,14 +135,13 @@
   .where b { font-weight: inherit; color: var(--ink-hi); }
   .where em { margin-right: 8px; font-style: normal; color: var(--weld); }
   .page { flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
-  .page p { display: grid; gap: 6px; max-width: 420px; margin: 18vh auto 0; padding: 0 24px; color: var(--ink-3); }
+  .page p { display: grid; gap: 6px; max-width: 420px; margin: 18vh auto 0; padding: 0 24px; color: var(--ink-3); overflow-wrap: anywhere; }
   .page strong { font-size: 15px; font-weight: 600; color: var(--ink-hi); }
   img { display: block; width: 100%; height: 100%; object-fit: fill; }
   .who { display: flex; align-items: center; gap: 10px; flex: none; height: 44px; padding: 0 16px; white-space: nowrap; overflow: hidden; }
-  .who span { color: var(--ink-hi); }
-  .who .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .who small { overflow: hidden; text-overflow: ellipsis; font-size: inherit; color: var(--ink-3); }
-  .who button { flex: none; height: 28px; margin-left: auto; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
+  .who span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-hi); }
+  .who small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; color: var(--ink-3); }
+  .who button { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; height: 28px; margin-left: auto; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
   .who button.strong { border-color: var(--ink-hi); }
   .who button:hover { background: var(--hover-2); }
 </style>

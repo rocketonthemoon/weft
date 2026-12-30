@@ -44,7 +44,7 @@
   article { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 14px; }
   .name { display: flex; align-items: center; gap: 8px; }
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
-  .says { color: var(--ink-3); }
+  .says { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .says.up { color: var(--ink); }
   .says.failed { color: var(--madder); }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }

@@ -144,7 +144,7 @@
   .line { display: flex; align-items: center; gap: 21px; height: 19px; margin-top: 10px; }
   .which { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: none; max-width: 50%; font-weight: 600; color: var(--ink-hi); }
   .which > .codicon-chevron-down { flex: none; margin-left: -23px; font-size: 14px; pointer-events: none; }
-  select { appearance: none; min-width: 0; field-sizing: content; height: 19px; padding: 0 23px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
+  select { display: block; appearance: none; min-width: 0; max-width: 100%; field-sizing: content; height: 19px; line-height: 19px; padding: 0 23px 0 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; white-space: nowrap; }
   option { background: var(--field); }
   .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
   button:disabled { cursor: default; }

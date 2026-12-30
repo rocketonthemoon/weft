@@ -220,7 +220,7 @@
   .bar b { font-weight: 400; color: var(--ink-hi); }
   .shown { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
   @container (max-width: 460px) { .bar { gap: 10px; } .bar .on { display: none; } } /* the name of the file needs the room */
-  .bar .chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 180px; height: 22px; padding: 0 8px; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
+  .bar .chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 180px; height: 22px; padding: 0 8px; overflow: hidden; border-radius: 2px; background: var(--well); font: 12px/22px var(--mono); }
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip i { flex: none; font-size: 14px; }
   .space { flex: 1; }
@@ -234,7 +234,7 @@
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .bar button:hover:enabled { color: var(--ink-hi); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 6px 18px 6px 16px; background: var(--over); color: var(--ink-hi); }
-  .ask span { flex: 1; min-width: 200px; }
+  .ask span { flex: 1; min-width: min(200px, 100%); overflow-wrap: anywhere; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }
   .ask button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .ask button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }

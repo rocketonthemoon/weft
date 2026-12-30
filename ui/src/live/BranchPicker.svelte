@@ -123,14 +123,14 @@
   [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; }
   [role="option"].on { --ink-3: var(--ink-2); background: var(--hover-2); color: var(--ink-hi); }
   i { flex: none; }
-  span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { flex: none; font-size: 12px; color: var(--ink-3); }
+  span { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   em { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: normal; color: var(--ink-3); }
   .way { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
   h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
-  .way p { padding: 0 0 4px; color: var(--ink); }
-  .way button { min-height: 28px; border: 1px solid var(--edge); border-radius: 2px; }
+  .way p { padding: 0 0 4px; color: var(--ink); overflow-wrap: anywhere; }
+  .way button { min-height: 28px; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 2px; }
   .way button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .way .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .way .go:hover:enabled { background: var(--blue-hover); }

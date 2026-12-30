@@ -75,7 +75,7 @@
   <label class="num"><span>{name}</span><input type="number" aria-label={name} {min} {max} {step} placeholder={value === "mixed" ? "Mixed" : "Auto"} value={typeof value === "number" ? value : ""} onchange={(ev) => { const n = ev.currentTarget.valueAsNumber; if (Number.isFinite(n)) { const clamped = Math.min(max, Math.max(min, n)); if (clamped !== n) ev.currentTarget.value = String(clamped); set(clamped); } else ev.currentTarget.value = typeof value === "number" ? String(value) : ""; }} /></label>
 {/snippet}
 {#snippet choice(name: string, value: string, list: [string, string][], set: (v: string) => void, small = false)}
-  <label class={small ? "num" : "line"}><span>{name}</span><select aria-label={name} {value} onpointerdown={() => (byMouse = true)} onkeydown={() => (byMouse = false)} onchange={pick(set)}>{#each list as [v, n] (v)}<option value={v}>{n}</option>{/each}{#if !list.some(([v]) => v === value)}<option {value} disabled>{value === "mixed" ? "Mixed" : value}</option>{/if}</select></label>
+  <label class={small ? "num" : "line"}><span>{name}</span><span class="sel"><select aria-label={name} {value} onpointerdown={() => (byMouse = true)} onkeydown={() => (byMouse = false)} onchange={pick(set)}>{#each list as [v, n] (v)}<option value={v}>{n}</option>{/each}{#if !list.some(([v]) => v === value)}<option {value} disabled>{value === "mixed" ? "Mixed" : value}</option>{/if}</select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span></label>
 {/snippet}
 {#snippet several(name: string, value: string, list: [string, string][], set: (v: string) => void)}
   <div class="several" role="group" aria-label={name}>{#each list as [id, n] (id)}<button aria-pressed={value === id} onclick={() => set(id)}>{n}</button>{/each}</div>
@@ -187,22 +187,27 @@
   h3 { margin: 0 0 6px; font-size: 11px; font-weight: 700; color: var(--ink-hi); }
   h2 { margin: 0 0 6px; font-size: 13px; line-height: 26px; font-weight: 600; color: var(--ink-hi); }
   input, select { width: 100%; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; outline: 0; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  select { appearance: none; padding: 0 24px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 24px; cursor: pointer; }
+  option { background: var(--field); }
+  .sel { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+  .sel > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-3); pointer-events: none; }
   input:focus, select:focus { border-color: var(--blue); }
   .title { width: calc(100% + 14px); margin: 0 -7px 6px; border-color: transparent; background: none; font-weight: 600; text-overflow: ellipsis; }
   .title:hover { border-color: var(--line-2); }
   .title:focus { background: var(--over); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin: 2px 0; }
   .grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .num { display: flex; align-items: center; min-width: 0; height: 26px; padding-left: 7px; border: 1px solid var(--edge); border-radius: 2px; }
+  .num { display: flex; align-items: center; min-width: 0; height: 26px; padding-left: 7px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; }
   .num:focus-within { border-color: var(--blue); }
-  .num span { flex: none; color: var(--ink-3); }
+  .num > span:first-child { flex: none; color: var(--ink-3); }
   .num input { height: 24px; border: 0; background: none; text-align: right; appearance: textfield; }
   .num input::-webkit-inner-spin-button { display: none; }
-  .num select { justify-content: flex-end; gap: 4px; height: 24px; padding: 0 4px 0 8px; border: 0; background: none; white-space: nowrap; }
+  .num select { height: 24px; padding: 0 20px 0 6px; border: 0; background: none; text-align: right; text-align-last: right; }
+  .num .sel > .codicon-chevron-down { right: 5px; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-  .line > span { flex: none; width: 76px; }
+  .line > span:first-child { flex: none; width: 76px; }
   .several { display: flex; margin: 6px 0; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
-  .several button { flex: 1; height: 24px; background: var(--field); color: var(--ink-3); }
+  .several button { flex: 1; min-width: 0; height: 24px; overflow: hidden; text-overflow: ellipsis; background: var(--field); color: var(--ink-3); }
   .several button:hover { color: var(--ink-hi); }
   .several button[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

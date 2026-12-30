@@ -554,7 +554,7 @@
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
         {@const loading = !!t || preloadState === "loading" || (wants && !agents.open)}
-        <button class="option" class:warn={needsModel} disabled={loading} title={loading ? `Loading available models from ${name}` : "Choose the model and how hard it thinks"} onclick={first}>{loading ? "Loading models…" : "Choose model"}<i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+        <button class="option" class:warn={needsModel} disabled={loading} title={loading ? `Loading available models from ${name}` : "Choose the model and how hard it thinks"} onclick={first}><span>{loading ? "Loading models…" : "Choose model"}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#if primaryModel}
         <ModelPick
@@ -598,11 +598,12 @@
   .space { flex: 1; }
   .set { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 6px 0 0; }
   .models { display: flex; flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; min-width: 0; }
-  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
+  .option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
   .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
-  .option i { font-size: 14px; }
+  .option i { flex: none; font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.on { background: var(--blue); color: var(--on); }
@@ -613,7 +614,7 @@
   .icon.round:hover:enabled { background: var(--blue-hover); }
   .icon.round[aria-label="Stop"]:hover:enabled { background: var(--hover-2); }
   .icon.round:disabled { background: var(--over); color: var(--off); }
-  .hint { margin: 0; padding: 0 10px 6px; color: var(--ink-3); }
+  .hint { margin: 0; padding: 0 10px 6px; color: var(--ink-3); overflow-wrap: anywhere; }
   .hint.bad { color: var(--madder); }
   .full circle { fill: none; stroke: var(--edge); stroke-width: 2; }
   .full .in { stroke: var(--ink-hi); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 300ms; }

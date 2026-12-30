@@ -106,7 +106,7 @@
       {#if !drawn && !(canNow && now)}<p>The page opens again in the background, signed in as you are.</p>{/if}
     </fieldset>
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
-    {#if saved}<p class="good" role="status"><i aria-hidden="true" class="codicon codicon-check"></i>{saved.count > 1 ? `${saved.count} pictures are saved` : `${saved.name} is saved`}<button type="button" onclick={() => shell!.showExport()}>Show {saved.count > 1 ? "them" : "it"}</button></p>{/if}
+    {#if saved}<p class="good" role="status"><i aria-hidden="true" class="codicon codicon-check"></i><span>{saved.count > 1 ? `${saved.count} pictures are saved` : `${saved.name} is saved`}</span><button type="button" onclick={() => shell!.showExport()}>Show {saved.count > 1 ? "them" : "it"}</button></p>{/if}
     <div class="end">
       {#if busy}
         <div class="bar" role="progressbar" aria-label="Export" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}><i style:width="{share * 100}%"></i></div>
@@ -123,7 +123,7 @@
   .pick { display: flex; flex-direction: column; }
   .pick label, .check { display: flex; align-items: center; gap: 8px; min-height: 26px; }
   .pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  input { margin: 0; accent-color: var(--blue); }
+  input { flex: none; margin: 0; accent-color: var(--blue); }
   .kinds { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
   .kinds label { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--edge); border-radius: 2px; }
   .kinds i { font-size: 20px; }
@@ -137,9 +137,11 @@
   .parts label:last-child { border-radius: 0 2px 2px 0; }
   .parts label:has(:checked) { position: relative; }
   .off, fieldset:disabled { opacity: 0.5; }
-  .bad { margin-bottom: 12px; padding: 8px 12px; background: var(--bad); color: var(--ink-hi); user-select: text; }
+  .bad { margin-bottom: 12px; padding: 8px 12px; background: var(--bad); color: var(--ink-hi); user-select: text; overflow-wrap: anywhere; }
   .good { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px 12px; background: var(--over); color: var(--ink-hi); }
-  .good button { margin-left: auto; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .good i { flex: none; }
+  .good span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .good button { flex: none; margin-left: auto; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .good button:hover { text-decoration: underline; }
   .end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 28px; }
   .end button { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }

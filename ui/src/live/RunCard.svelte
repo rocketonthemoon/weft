@@ -71,7 +71,8 @@
   p { margin: 4px 0 0; color: var(--ink-3); }
   .process { margin-top: 16px; }
   .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; }
-  .dir { color: var(--ink-3); }
+  strong { overflow-wrap: anywhere; }
+  .dir { color: var(--ink-3); overflow-wrap: anywhere; }
   label { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
   label input { accent-color: var(--blue); margin: 0; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
