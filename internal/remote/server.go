@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,6 +251,8 @@ func (m *Manager) Handler() http.Handler {
 			limit := int64(maxRemoteBody)
 			if r.Method == http.MethodPost && (r.URL.Path == "/remote/api/thread/send" || r.URL.Path == "/remote/api/thread/new") {
 				limit = int64(MaxImageRequestBody)
+			} else if r.Method == http.MethodPost && r.URL.Path == "/remote/api/file/upload" {
+				limit = 16 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -993,6 +996,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
 	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
+	mux.HandleFunc("POST /remote/api/file/upload", m.handleFileUpload)
 	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
 	mux.HandleFunc("GET /remote/ws", m.handleWS)
 }
@@ -1670,6 +1674,110 @@ func (m *Manager) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	m.audit.Record(r.Context(), dev.Label, "project/create", name, "ok", "")
 	writeJSON(w, http.StatusOK, state)
+}
+
+// MaxExternalUploadBytes caps a single external file uploaded from a remote device (10 MiB decoded).
+const MaxExternalUploadBytes = 10 << 20
+
+var blockedUploadExts = map[string]bool{
+	".app": true, ".dmg": true, ".pkg": true, ".exe": true, ".bat": true,
+	".cmd": true, ".ps1": true, ".msi": true, ".scr": true, ".dll": true,
+	".so": true, ".dylib": true, ".com": true, ".pif": true, ".lnk": true,
+	".vbs": true, ".jar": true,
+}
+
+func sanitizeUploadFileName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if strings.ContainsRune(name, 0) || strings.ContainsAny(name, `/\`) {
+		return "", errors.New("Invalid file name.")
+	}
+	var b strings.Builder
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == ' ' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := strings.Trim(strings.Join(strings.Fields(b.String()), "-"), ".-")
+	if clean == "" {
+		return "", errors.New("Invalid file name.")
+	}
+	if len(clean) > 96 {
+		ext := path.Ext(clean)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		clean = clean[:96-len(ext)] + ext
+	}
+	ext := strings.ToLower(path.Ext(clean))
+	if blockedUploadExts[ext] {
+		return "", errors.New("That file type cannot be uploaded remotely.")
+	}
+	return clean, nil
+}
+
+func (m *Manager) handleFileUpload(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	startGen := m.deviceRevokeGen(dev.ID)
+	var in struct {
+		Name string `json:"name"`
+		Data string `json:"data"` // raw base64
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "File exceeds 10 MiB limit.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	name, err := sanitizeUploadFileName(in.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rawB64 := stripASCIIWhitespace(in.Data)
+	if rawB64 == "" {
+		writeErr(w, http.StatusBadRequest, "File data is empty.")
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid base64 file data.")
+		return
+	}
+	if len(data) == 0 || len(data) > MaxExternalUploadBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "File must be between 1 byte and 10 MiB.")
+		return
+	}
+	m.mu.Lock()
+	locked := m.locked
+	curGen := m.revokeGen[dev.ID]
+	m.mu.Unlock()
+	if locked {
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if curGen != startGen {
+		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
+		return
+	}
+	res, err := m.cfg.Host.SaveUpload(r.Context(), name, data)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "file/upload", name, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "file/upload", res.Path, "ok", fmt.Sprintf("bytes=%d", res.Size))
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (m *Manager) handleFiles(w http.ResponseWriter, r *http.Request) {

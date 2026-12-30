@@ -7,6 +7,7 @@
     listFiles,
     sendThreadMessage,
     stopThread,
+    uploadExternalFile,
     type ConnState,
     type PendingAttachment,
     type RemoteEntry,
@@ -104,7 +105,10 @@
   let fileError = $state("");
   let fileSearchTimer: number | null = null;
   let fileAbort: AbortController | null = null;
+  let uploadInputEl = $state<HTMLInputElement>();
+  let uploadBusy = $state(false);
   const MAX_FILES = 10;
+  const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
   let sending = $state(false);
   let sendError = $state("");
   let stopping = $state(false);
@@ -518,6 +522,83 @@
   function removePickedFile(filePath: string) {
     onFilesChange?.(files.filter((f) => f !== filePath));
     if (attachError.includes("files per message")) attachError = "";
+  }
+
+  async function fileToBase64(file: File): Promise<string> {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  async function handleExternalFilesPicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const picked = Array.from(input.files ?? []);
+    input.value = "";
+    if (!picked.length) return;
+    fileError = "";
+    uploadBusy = true;
+    const addedPaths: string[] = [];
+    const errors: string[] = [];
+    const imageFiles: File[] = [];
+    try {
+      let remaining = MAX_FILES - files.length;
+      for (const f of picked) {
+        if (/^image\/(png|jpeg|webp)$/i.test(f.type)) {
+          imageFiles.push(f);
+          continue;
+        }
+        if (remaining <= 0) {
+          errors.push(`You can attach up to ${MAX_FILES} files per message.`);
+          break;
+        }
+        if (f.size === 0) {
+          errors.push(`"${f.name}" is empty.`);
+          continue;
+        }
+        if (f.size > MAX_UPLOAD_BYTES) {
+          errors.push(`"${f.name}" is over 10 MB.`);
+          continue;
+        }
+        try {
+          const data = await fileToBase64(f);
+          const uploaded = await uploadExternalFile(f.name, data);
+          if (!files.includes(uploaded.path) && !addedPaths.includes(uploaded.path)) {
+            addedPaths.push(uploaded.path);
+            remaining--;
+          }
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 423) {
+            closeFilePicker();
+            onlocked();
+            return;
+          }
+          if (err instanceof ApiError && err.status === 401) {
+            closeFilePicker();
+            onunauthorized?.();
+            return;
+          }
+          errors.push(err instanceof Error ? err.message : `Could not upload "${f.name}".`);
+        }
+      }
+      if (addedPaths.length) onFilesChange?.([...files, ...addedPaths]);
+      if (imageFiles.length) {
+        // Route PNG/JPEG/WebP straight into the photo pipeline with inline preview.
+        const dt = new DataTransfer();
+        for (const img of imageFiles) dt.items.add(img);
+        if (fileInputEl) {
+          fileInputEl.files = dt.files;
+          fileInputEl.dispatchEvent(new Event("change"));
+        }
+      }
+      if (errors.length) fileError = errors[0];
+    } finally {
+      uploadBusy = false;
+    }
   }
 
   function baseName(p: string): string {
@@ -1301,16 +1382,6 @@
     {/if}
 
     <form class="composer" onsubmit={handleSend}>
-      <button
-        class="icon-btn attach-btn"
-        type="button"
-        aria-label="Attach project file"
-        title="Attach project file"
-        disabled={sending || files.length >= MAX_FILES}
-        onclick={openFilePicker}
-      >
-        <i aria-hidden="true" class="codicon codicon-file-code"></i>
-      </button>
       <input
         bind:this={fileInputEl}
         class="sr"
@@ -1323,17 +1394,18 @@
       <button
         class="icon-btn attach-btn"
         type="button"
-        aria-label="Attach photo"
-        disabled={attachBusy || sending || attachments.length >= MAX_IMAGES}
-        onclick={() => fileInputEl?.click()}
+        aria-label="Add a file, project file, or photo"
+        title="Add a file, project file, or photo"
+        disabled={sending || attachBusy || uploadBusy}
+        onclick={openFilePicker}
       >
-        <i aria-hidden="true" class="codicon codicon-{attachBusy ? 'loading codicon-modifier-spin' : 'device-camera'}"></i>
+        <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : 'add'}"></i>
       </button>
       <textarea
         bind:this={composerEl}
         class="composer-input"
         rows="1"
-        placeholder="Send a message…"
+        placeholder="Send a message. @ adds context"
         aria-label="Message"
         value={draft}
         oninput={handleDraftInput}
@@ -1358,13 +1430,44 @@
 </div>
 
 {#if showFilePicker}
-  <MobileSheet label="Attach project files" onclose={closeFilePicker}>
+  <MobileSheet label="Add to message" onclose={closeFilePicker}>
     <div class="file-picker">
+      <input
+        bind:this={uploadInputEl}
+        class="sr"
+        type="file"
+        tabindex="-1"
+        multiple
+        onchange={handleExternalFilesPicked}
+      />
+      <div class="attach-sheet-acts">
+        <button
+          class="btn upload-btn"
+          type="button"
+          disabled={attachBusy || attachments.length >= MAX_IMAGES}
+          onclick={() => {
+            closeFilePicker();
+            fileInputEl?.click();
+          }}
+        >
+          <i aria-hidden="true" class="codicon codicon-device-camera"></i>
+          <span>Photo or camera</span>
+        </button>
+        <button
+          class="btn upload-btn"
+          type="button"
+          disabled={uploadBusy || files.length >= MAX_FILES}
+          onclick={() => uploadInputEl?.click()}
+        >
+          <i aria-hidden="true" class="codicon codicon-{uploadBusy ? 'loading codicon-modifier-spin' : 'cloud-upload'}"></i>
+          <span>{uploadBusy ? "Uploading…" : "File from device"}</span>
+        </button>
+      </div>
       <input
         class="file-search"
         data-first
         type="search"
-        placeholder="Filter project files…"
+        placeholder="@ Filter project files…"
         aria-label="Filter project files"
         value={fileQuery}
         oninput={handleFileSearchInput}
@@ -1457,6 +1560,20 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .attach-sheet-acts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .upload-btn {
+    min-height: 44px;
+    justify-content: center;
+    width: 100%;
+    padding: 0 8px;
+    font-size: 13px;
   }
 
   .file-search {

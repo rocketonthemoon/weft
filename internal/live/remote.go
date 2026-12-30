@@ -419,15 +419,14 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 		PendingGates: []remote.GateView{},
 		AppRunning:   appRunning,
 	}
-	if defID, derr := h.s.agents.Default(ctx); derr == nil {
-		if list, lerr := h.s.agents.List(ctx); lerr == nil {
-			for _, a := range list {
-				out.Agents = append(out.Agents, remote.AgentSummary{
-					ID:        a.ID,
-					Name:      a.Name,
-					IsDefault: a.ID == defID,
-				})
-			}
+	defID, _ := h.s.agents.Default(ctx)
+	if list, lerr := h.s.agents.List(ctx); lerr == nil {
+		for _, a := range list {
+			out.Agents = append(out.Agents, remote.AgentSummary{
+				ID:        a.ID,
+				Name:      a.Name,
+				IsDefault: a.ID == defID,
+			})
 		}
 	}
 	if out.Projects == nil {
@@ -758,6 +757,49 @@ func (h remoteHost) SendThread(_ context.Context, id, text string, images []remo
 		return errors.New("message text is empty")
 	}
 	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images), Files: files})
+}
+
+func (h remoteHost) SaveUpload(ctx context.Context, name string, data []byte) (remote.UploadResult, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.UploadResult{}, err
+	}
+	root, err := os.OpenRoot(ss.project.Folder)
+	if err != nil {
+		return remote.UploadResult{}, errors.New("could not access project folder")
+	}
+	defer func() { _ = root.Close() }()
+	// Ensure .weft and .weft/uploads exist strictly inside the project folder (symlink-safe).
+	if err := root.Mkdir(".weft", 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return remote.UploadResult{}, errors.New("could not create .weft folder")
+	}
+	if err := root.Mkdir(filepath.Join(".weft", "uploads"), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return remote.UploadResult{}, errors.New("could not create uploads folder")
+	}
+	finalName := name
+	relPath := filepath.Join(".weft", "uploads", finalName)
+	f, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		ext := filepath.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		finalName = fmt.Sprintf("%s-%d%s", base, time.Now().UnixMilli(), ext)
+		relPath = filepath.Join(".weft", "uploads", finalName)
+		f, err = root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err != nil {
+		return remote.UploadResult{}, errors.New("could not save uploaded file")
+	}
+	n, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = root.Remove(relPath)
+		return remote.UploadResult{}, errors.New("could not finish writing uploaded file")
+	}
+	return remote.UploadResult{
+		Path: ".weft/uploads/" + finalName,
+		Name: finalName,
+		Size: n,
+	}, nil
 }
 
 func (h remoteHost) ListFiles(ctx context.Context, query string) ([]remote.FileItem, error) {

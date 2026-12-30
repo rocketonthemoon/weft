@@ -48,6 +48,7 @@
   let portDirty = $state(false);
   let diffDirty = $state(false);
   let pendingEdits = $state<Record<string, { label: string; scope: RemoteScope }>>({});
+  let auditOpen = $state(false);
   let lockBannerEl: HTMLElement | undefined = $state();
   let devicesHeadingEl: HTMLElement | undefined = $state();
 
@@ -999,44 +1000,58 @@
     <!-- 6. Activity Log Preview -->
     <section class="sec" aria-labelledby="remote-audit-h">
       <div class="sec-head">
-        <div>
+        <button
+          type="button"
+          class="audit-toggle"
+          aria-expanded={auditOpen}
+          aria-controls="remote-audit-panel"
+          onclick={() => (auditOpen = !auditOpen)}
+        >
+          <i aria-hidden="true" class="codicon codicon-chevron-{auditOpen ? 'down' : 'right'}"></i>
           <h2 id="remote-audit-h">Activity log</h2>
-          <p class="field-about">Latest 20 events. Full history is kept on this computer.</p>
-        </div>
-        <div class="audit-btns">
-          <button type="button" class="plain" disabled={isBusy} aria-label="Refresh activity log" onclick={() => remote.load(false, true)}>
-            <i aria-hidden="true" class="codicon codicon-refresh"></i>Refresh
-          </button>
-          <button type="button" class="plain" disabled={isBusy || !auditEntries.length} onclick={() => (confirm = { kind: "clear-audit" })}>Clear older</button>
-        </div>
+          <span class="audit-count mono">{auditEntries.length}</span>
+        </button>
+        {#if auditOpen}
+          <div class="audit-btns">
+            <button type="button" class="plain" disabled={isBusy} aria-label="Refresh activity log" onclick={() => remote.load(false, true)}>
+              <i aria-hidden="true" class="codicon codicon-refresh"></i>Refresh
+            </button>
+            <button type="button" class="plain" disabled={isBusy || !auditEntries.length} onclick={() => (confirm = { kind: "clear-audit" })}>Clear older</button>
+          </div>
+        {/if}
       </div>
 
-      {#if !auditEntries.length}
-        <p class="muted empty-line">No activity recorded yet.</p>
-      {:else}
-        <div class="audit-list" role="table" aria-label="Activity log">
-          <div role="rowgroup" class="head-group">
-            <div class="audit-row audit-head" role="row">
-              <span role="columnheader">Time</span>
-              <span role="columnheader">Who</span>
-              <span role="columnheader">Action</span>
-              <span role="columnheader">Target</span>
-              <span role="columnheader">Result</span>
-            </div>
-          </div>
-          <div role="rowgroup">
-            {#each auditEntries as entry (entry.id)}
-              <div class="audit-row" role="row">
-                <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
-                <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
-                <span class="audit-action mono" role="cell" title={entry.action}>{entry.action}</span>
-                <span class="audit-target mono" role="cell" title={entry.target}>{entry.target || "—"}</span>
-                <span class="audit-res" role="cell">
-                  <span class="tag {resultTone(entry.result)}">{entry.result}</span>
-                </span>
+      {#if auditOpen}
+        <div id="remote-audit-panel">
+          <p class="field-about audit-sub">Latest 20 events. Full history is kept on this computer.</p>
+          {#if !auditEntries.length}
+            <p class="muted empty-line">No activity recorded yet.</p>
+          {:else}
+            <div class="audit-list" role="table" aria-label="Activity log">
+              <div role="rowgroup" class="head-group">
+                <div class="audit-row audit-head" role="row">
+                  <span role="columnheader">Time</span>
+                  <span role="columnheader">Who</span>
+                  <span role="columnheader">Action</span>
+                  <span role="columnheader">Target</span>
+                  <span role="columnheader">Result</span>
+                </div>
               </div>
-            {/each}
-          </div>
+              <div role="rowgroup">
+                {#each auditEntries as entry (entry.id)}
+                  <div class="audit-row" role="row">
+                    <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
+                    <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
+                    <span class="audit-action mono" role="cell" title={entry.action}>{entry.action}</span>
+                    <span class="audit-target mono" role="cell" title={entry.target}>{entry.target || "—"}</span>
+                    <span class="audit-res" role="cell">
+                      <span class="tag {resultTone(entry.result)}">{entry.result}</span>
+                    </span>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
     </section>
@@ -1205,6 +1220,26 @@
 
   /* 6. Activity log */
   .audit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .audit-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+    color: var(--ink-hi);
+    text-align: left;
+    border-radius: 2px;
+  }
+  .audit-toggle:hover h2 { color: var(--ink-hi); }
+  .audit-toggle h2 { margin: 0; }
+  .audit-toggle i { font-size: 14px; color: var(--ink-3); }
+  .audit-count {
+    font-size: 11px;
+    padding: 1px 5px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    color: var(--ink-3);
+  }
+  .audit-sub { margin-bottom: 8px; }
   .audit-list { border: 1px solid var(--line); border-radius: 2px; background: var(--well); }
   .audit-row { display: grid; grid-template-columns: 132px minmax(72px, 0.8fr) minmax(100px, 1fr) minmax(80px, 1.2fr) auto; align-items: center; gap: 6px 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
   .audit-head { font-size: 11px; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line-2); }

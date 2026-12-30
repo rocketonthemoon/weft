@@ -437,6 +437,13 @@ export const listFiles = (query = "", signal?: AbortSignal) =>
     { signal, timeoutMs: 10000 },
   );
 
+export const uploadExternalFile = (name: string, data: string, signal?: AbortSignal) =>
+  request<{ path: string; name: string; size: number }>("POST", "/remote/api/file/upload", {
+    body: { name, data },
+    signal,
+    timeoutMs: 60000,
+  });
+
 export const listFolders = (dir = "", signal?: AbortSignal) =>
   request<RemoteFolderList>(
     "GET",

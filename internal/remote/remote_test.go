@@ -127,6 +127,10 @@ func (f *fakeHost) ListFiles(_ context.Context, query string) ([]FileItem, error
 	return out, nil
 }
 
+func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
+	return UploadResult{Path: ".weft/uploads/" + name, Name: name, Size: len(data)}, nil
+}
+
 func (f *fakeHost) ListFolders(_ context.Context, _ string) (FolderListResponse, error) {
 	return FolderListResponse{
 		Current: "/Users/dev/projects",
@@ -1111,6 +1115,16 @@ func TestFilesAgentsAndFoldersAPI(t *testing.T) {
 	}
 	if rr := doReq(h, http.MethodPost, "/remote/api/project/create", tok, map[string]string{"parent": "/Users/dev/projects", "name": "new-app"}, hdr); rr.Code != http.StatusOK {
 		t.Fatalf("project create = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// External file upload rejects traversal/blocked executables and accepts safe files.
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "payload.exe", "data": "AA=="}, hdr); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for blocked exe upload, got %d", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "../evil.txt", "data": "AA=="}, hdr); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for traversal upload, got %d", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "notes.md", "data": "aGVsbG8="}, hdr); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), ".weft/uploads/notes.md") {
+		t.Fatalf("safe upload = %d (%s)", rr.Code, rr.Body.String())
 	}
 }
 

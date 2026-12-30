@@ -359,6 +359,13 @@ type AgentSummary struct {
 	IsDefault bool   `json:"isDefault,omitempty"`
 }
 
+// UploadResult is returned by POST /remote/api/file/upload.
+type UploadResult struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+
 // FileItem is one project file entry returned by GET /remote/api/files.
 type FileItem struct {
 	Path  string `json:"path"`
@@ -441,6 +448,7 @@ type Host interface {
 	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
 	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
+	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)
 	Diffs(ctx context.Context, threadID string) ([]RawDiff, error)
