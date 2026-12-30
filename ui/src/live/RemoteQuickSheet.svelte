@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import Pick from "./Pick.svelte";
   import Sheet from "./Sheet.svelte";
   import { encodeQR, qrPixelSize } from "./qr.ts";
   import {
@@ -21,10 +22,20 @@
   let now = $state(Date.now());
   let copied = $state("");
   let copyErr = $state("");
+  let notice = $state("");
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let confirmingLock = $state(false);
   let lockBtn: HTMLButtonElement | undefined = $state();
   let cancelLockBtn: HTMLButtonElement | undefined = $state();
   let pendingEdits = $state<Record<string, { label: string; scope: "read" | "approve" }>>({});
+
+  function flash(msg: string) {
+    notice = msg;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      if (notice === msg) notice = "";
+    }, 3000);
+  }
 
   const s = $derived(remote.status);
   const isBusy = $derived(remote.isBusy);
@@ -79,16 +90,22 @@
     if (changed) pendingEdits = next;
   });
 
-  // Load status and poll every 2s while the quick sheet is open.
+  // Load status and poll every 2s (chained setTimeout prevents overlapping slow requests).
   onMount(() => {
-    remote.load(!!remote.status);
     let alive = true;
-    const timer = setInterval(() => {
-      if (alive && !remote.isBusy) remote.load(true);
-    }, 2000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!alive) return;
+      if (!remote.isBusy) await remote.load(true);
+      if (alive) timer = setTimeout(poll, 2000);
+    };
+    remote.load(!!remote.status).finally(() => {
+      if (alive) timer = setTimeout(poll, 2000);
+    });
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(timer);
+      clearTimeout(noticeTimer);
     };
   });
 
@@ -140,7 +157,27 @@
   function approvePending(p: RemotePendingDevice) {
     const edit = pendingEdits[p.id] ?? { label: p.label || "Mobile device", scope: "read" as const };
     const label = edit.label.trim() || p.label || "Mobile device";
-    remote.decidePair(p.id, true, label, edit.scope as RemoteScope).catch(() => {});
+    remote.decidePair(p.id, true, label, edit.scope as RemoteScope).then(
+      () => flash(`${label} approved.`),
+      () => {},
+    );
+  }
+
+  function denyPending(p: RemotePendingDevice) {
+    remote.decidePair(p.id, false).then(
+      () => flash("Pairing request denied."),
+      () => {},
+    );
+  }
+
+  function pendingLeftMs(p: RemotePendingDevice): number | null {
+    if (!p.expiresAt) return null;
+    return Math.max(0, p.expiresAt - now);
+  }
+
+  function formatLeft(ms: number): string {
+    const secs = Math.ceil(ms / 1000);
+    return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
   }
 </script>
 
@@ -152,6 +189,14 @@
       <div class="banner madder" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
         <span>{remote.error}</span>
+        <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load(false, true)}>Retry</button>
+      </div>
+    {/if}
+
+    {#if notice}
+      <div class="toast" role="status">
+        <i aria-hidden="true" class="codicon codicon-check"></i>
+        <span>{notice}</span>
       </div>
     {/if}
 
@@ -229,15 +274,24 @@
               <button
                 type="button"
                 class="plain copy-btn"
-                disabled={!pairUrl}
-                title={pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS in Remote settings first"}
+                disabled={pairExpired || !pairUrl}
+                title={pairExpired ? "Code expired — generate a new code" : pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS in Remote settings first"}
                 onclick={() => copy("link", pairUrl)}
               >
                 <i aria-hidden="true" class="codicon codicon-{copied === 'link' ? 'check' : 'link'}"></i>{copied === "link" ? "Copied" : "Copy link"}
               </button>
-              <button type="button" class="plain copy-btn" onclick={() => copy("code", s.pairing?.code ?? "")}>
+              <button
+                type="button"
+                class="plain copy-btn"
+                disabled={pairExpired}
+                title={pairExpired ? "Code expired — generate a new code" : "Copy pairing code"}
+                onclick={() => copy("code", s.pairing?.code ?? "")}
+              >
                 <i aria-hidden="true" class="codicon codicon-{copied === 'code' ? 'check' : 'copy'}"></i>{copied === "code" ? "Copied" : "Copy code"}
               </button>
+              {#if pairExpired}
+                <button type="button" class="go" disabled={isBusy} onclick={() => remote.startPair().catch(() => {})}>New code</button>
+              {/if}
               <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
             </div>
           </div>
@@ -250,10 +304,15 @@
 
       {#each s.pending as p (p.id)}
         {@const edit = pendingEdits[p.id] ?? { label: p.label || "Mobile device", scope: "read" as const }}
+        {@const leftMs = pendingLeftMs(p)}
+        {@const reqExpired = leftMs === 0}
         <div class="pending" role="region" aria-label="Pending device {p.label || maskDeviceId(p)}">
           <div class="pending-head">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
             <strong>Device waiting for approval</strong>
+            {#if leftMs !== null}
+              <span class="mono" class:warn-text={leftMs < 60_000}>{reqExpired ? "Expired" : formatLeft(leftMs)}</span>
+            {/if}
             <span class="mono muted">{maskDeviceId(p)}</span>
           </div>
           <div class="pending-fields">
@@ -267,25 +326,30 @@
                 pendingEdits = { ...pendingEdits, [p.id]: { ...edit, label: e.currentTarget.value } };
               }}
             />
-            <span class="picker">
-              <select
-                aria-label="Access for {edit.label.trim() || maskDeviceId(p)}"
-                value={edit.scope}
-                onchange={(e) => {
-                  pendingEdits = { ...pendingEdits, [p.id]: { ...edit, scope: e.currentTarget.value as "read" | "approve" } };
-                }}
-              >
-                <option value="read">{SCOPE_LABELS.read}</option>
-                <option value="approve">{SCOPE_LABELS.approve}</option>
-              </select>
-              <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-            </span>
+            <Pick
+              floating
+              end
+              label="Access for {edit.label.trim() || maskDeviceId(p)}: {SCOPE_LABELS[edit.scope]}"
+              menu="Access"
+              disabled={isBusy}
+              onclosed={() => {}}
+              groups={[{
+                value: edit.scope,
+                items: [
+                  { value: "read", name: SCOPE_LABELS.read },
+                  { value: "approve", name: SCOPE_LABELS.approve },
+                ],
+                take: (v) => {
+                  pendingEdits = { ...pendingEdits, [p.id]: { ...edit, scope: v as "read" | "approve" } };
+                },
+              }]}
+            ><span>{SCOPE_LABELS[edit.scope]}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
           </div>
           <div class="pending-foot">
             <span class="hint">Need full prompt access? Set it in Remote settings.</span>
             <div class="pending-btns">
-              <button type="button" class="plain" disabled={isBusy} onclick={() => remote.decidePair(p.id, false).catch(() => {})}>Deny</button>
-              <button type="button" class="go" disabled={isBusy} onclick={() => approvePending(p)}>Trust</button>
+              <button type="button" class="plain" disabled={isBusy} onclick={() => denyPending(p)}>Deny</button>
+              <button type="button" class="go" disabled={isBusy || reqExpired} onclick={() => approvePending(p)}>Trust</button>
             </div>
           </div>
         </div>
@@ -303,7 +367,13 @@
             disabled={isBusy}
             onclick={() => {
               confirmingLock = false;
-              remote.lock().then(() => tick().then(() => lockBtn?.focus()), () => {});
+              remote.lock().then(
+                () => {
+                  flash("Remote access locked.");
+                  tick().then(() => lockBtn?.focus());
+                },
+                () => tick().then(() => lockBtn?.focus()),
+              );
             }}
           >Lock now</button>
         </div>
@@ -339,7 +409,10 @@
   .ts-url { font: 12px/18px var(--mono); color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; user-select: text; min-width: 0; }
   .ts-url:hover { text-decoration-color: var(--ink-hi); }
 
-  .banner { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--madder); border-radius: 2px; background: var(--bad); color: var(--ink-hi); font-size: 12px; }
+  .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--madder); border-radius: 2px; background: var(--bad); color: var(--ink-hi); font-size: 12px; }
+  .banner > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+  .toast { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--lichen); border-radius: 2px; background: var(--added); color: var(--ink-hi); font-size: 12px; }
+  .toast i { flex: none; font-size: 14px; color: var(--lichen); }
   .banner.warn-bar { border-color: var(--weld); background: var(--warn); }
   .banner i { flex: none; font-size: 16px; color: var(--madder); }
   .banner.warn-bar i { color: var(--weld); }
@@ -347,7 +420,7 @@
   .pair-box { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); align-items: center; }
   .qr-frame { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line-2); border-radius: 0; background: #ffffff; overflow: hidden; }
   .qr-frame svg { display: block; }
-  .qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 138px; min-height: 138px; padding: 12px; border: 1px solid var(--line); border-radius: 0; background: var(--raised); color: var(--ink-3); font-size: 11px; line-height: 15px; text-align: center; }
+  .qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 148px; min-height: 148px; padding: 12px; border: 1px solid var(--line); border-radius: 0; background: var(--raised); color: var(--ink-3); font-size: 11px; line-height: 15px; text-align: center; }
   .qr-placeholder i { font-size: 16px; color: var(--ink-2); }
 
   .pair-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -365,14 +438,11 @@
   .pending-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
   .pending-btns { display: flex; gap: 6px; }
 
-  input, select { min-height: 28px; height: auto; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; min-width: 0; }
-  .picker { position: relative; display: flex; align-items: center; width: 100%; }
-  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
-  .picker select { width: 100%; appearance: none; padding: 3px 24px 3px 8px; line-height: 1.4; cursor: pointer; }
+  input { min-height: 28px; height: auto; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; min-width: 0; }
 
   .plain { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 3px 10px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); white-space: normal; text-align: left; }
   .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
-  .plain:disabled { opacity: 0.5; cursor: default; }
+  .plain:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .plain i { font-size: 14px; }
   .go { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 3px 13px; border: 0; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }

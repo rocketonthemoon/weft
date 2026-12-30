@@ -163,57 +163,6 @@ button:disabled {
   opacity: 1;
 }
 
-/* Unified sharp native select matching desktop weft .picker */
-.picker {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-}
-
-.picker > .codicon-chevron-down {
-  position: absolute;
-  right: 12px;
-  font-size: 14px;
-  color: var(--ink-2);
-  pointer-events: none;
-}
-
-.picker > select {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  appearance: none;
-  -webkit-appearance: none;
-  min-width: 0;
-  padding: 0 36px 0 12px;
-  background: var(--field);
-  border: 1px solid var(--edge-2);
-  border-radius: 2px;
-  color: var(--ink-hi);
-  font-size: 16px; /* avoids iOS zoom on focus */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.picker > select:hover:enabled {
-  border-color: var(--ink-hi);
-}
-
-.picker > select:focus-visible {
-  border-color: var(--focus);
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-option {
-  background: var(--over);
-  color: var(--ink-hi);
-}
-
 /* Sharp flat buttons (>=44px thumb target) */
 .btn {
   display: inline-flex;

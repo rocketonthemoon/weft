@@ -1435,6 +1435,9 @@
                   {creatingFolder ? "Creating…" : "Create"}
                 </button>
               </div>
+              {#if folderError}
+                <p class="sheet-err" role="alert">{folderError}</p>
+              {/if}
             </form>
           {/if}
         </div>
@@ -1476,7 +1479,7 @@
                 class="proj-row"
                 class:current
                 type="button"
-                disabled={!canSwitchProject && !current}
+                disabled={switchingProject || (!canSwitchProject && !current)}
                 onclick={() => requestProjectSwitch(proj)}
               >
                 <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
@@ -1500,6 +1503,7 @@
           <button
             class="btn"
             type="button"
+            disabled={switchingProject}
             onclick={() => {
               newFolderName = "";
               void openFolderBrowser();
@@ -1542,18 +1546,26 @@
     <MobileSheet label="New thread" onclose={() => (showNewThread = false)}>
       <form class="new-form" onsubmit={handleCreateThread}>
         {#if agents.length > 0}
-          <label for="new-thread-agent">Agent</label>
-          <div class="picker">
-            <select
-              id="new-thread-agent"
-              bind:value={newThreadAgentId}
-              disabled={newThreadBusy}
-            >
-              {#each agents as ag (ag.id)}
-                <option value={ag.id}>{ag.name}{ag.isDefault ? " (default)" : ""}</option>
-              {/each}
-            </select>
-            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
+          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
+            {#each agents as ag (ag.id)}
+              {@const selected = newThreadAgentId === ag.id}
+              <button
+                class="new-agent-row"
+                class:selected
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={newThreadBusy}
+                onclick={() => (newThreadAgentId = ag.id)}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot"></i>
+                <span class="new-agent-name">
+                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
+                </span>
+                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
+              </button>
+            {/each}
           </div>
         {/if}
         <label for="new-thread-prompt">Prompt</label>
@@ -2023,6 +2035,87 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--ink-hi);
+  }
+
+  .new-agent-lbl {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-hi);
+  }
+
+  .new-agent-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--field);
+    overflow: hidden;
+  }
+
+  .new-agent-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    text-align: left;
+    color: var(--ink);
+    font-size: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .new-agent-row:last-child {
+    border-bottom: 0;
+  }
+
+  .new-agent-row:hover:enabled,
+  .new-agent-row:active:enabled {
+    background: var(--hover);
+  }
+
+  .new-agent-row.selected {
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .new-agent-row:disabled {
+    color: var(--off);
+  }
+
+  .new-agent-row > i:first-child {
+    flex: none;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .new-agent-row.selected > i:first-child {
+    color: var(--ink-hi);
+  }
+
+  .new-agent-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .new-agent-default {
+    color: var(--ink-3);
+    font-weight: 400;
+    font-size: 12px;
+  }
+
+  .new-agent-check {
+    flex: none;
+    font-size: 14px;
+    color: var(--lichen);
+  }
+
+  .new-agent-check.off {
+    visibility: hidden;
   }
 
   .new-textarea {
