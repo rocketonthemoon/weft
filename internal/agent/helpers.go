@@ -11,6 +11,26 @@ import (
 // MostHelpers is how many threads of one agent work at the same time.
 const MostHelpers = 3
 
+// HelperMeta returns read-only copies of a helper thread's declared file scope and pending dependency thread IDs.
+func (m *Manager) HelperMeta(id string) (scope, waitsOn []string, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.threads {
+		if t.head.ID != id {
+			continue
+		}
+		if t.h == nil {
+			return nil, nil, true
+		}
+		scope = slices.Clone(t.h.scope)
+		for _, d := range t.h.deps {
+			waitsOn = append(waitsOn, d.head.ID)
+		}
+		return scope, waitsOn, true
+	}
+	return nil, nil, false
+}
+
 func rank(access string) int { return slices.Index([]string{AskAlways, AskRisky, Full}, access) }
 
 // helpers are the threads that a thread started. m.mu is held.

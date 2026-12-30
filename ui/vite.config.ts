@@ -23,7 +23,7 @@ export default defineConfig({
     emptyOutDir: true,
     license: { fileName: "licenses.md" }, // of the packages in the interface; it goes into the installers
     rolldownOptions: {
-      input: { live: path.join(here, "live.html") },
+      input: { live: path.join(here, "live.html"), remote: path.join(here, "remote.html") },
       output: {
         manualChunks(id) {
           // Only split third-party packages so app chunks do not form circular ES module init cycles.

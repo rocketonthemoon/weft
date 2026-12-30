@@ -24,6 +24,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/gitcli"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/remote"
 	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
@@ -63,6 +64,7 @@ type Server struct {
 
 	agents   *agent.Agents
 	registry *agent.Registry
+	remote   *remote.Manager
 
 	hands    []*hand // what agents can do in weft
 	group    string  // of the tools that are being added
@@ -124,6 +126,10 @@ func New(cfg Config) (*Server, error) {
 	s.scheduleRoutes()
 	s.canvasRoutes()
 	s.prefRoutes()
+	if err := s.initRemote(); err != nil {
+		return nil, err
+	}
+	s.remoteRoutes()
 	if s.cfg.Web == "" {
 		s.cfg.Web = WebSearch
 	}

@@ -2,7 +2,7 @@ node_modules/
 data/
 .DS_Store
 # Built editor UI (npm run build: ui/ -> public/)
-public/
+/public/
 # Test projects install their own dependencies
 test/fixtures/apps/**/node_modules/
 test/fixtures/apps/**/.next/

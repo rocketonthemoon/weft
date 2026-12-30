@@ -77,12 +77,23 @@ test("dynamic icon maps in ToolCard, SettingsTab, SearchView, ExportForm, Live, 
   const toolCard = readFileSync(join(UI_SRC, "live", "ToolCard.svelte"), "utf8");
   assertDefined([...objectValues(toolCard, "icons"), ...objectValues(toolCard, "own"), "layout", "tools"], "ToolCard.svelte", before, masked);
 
+  const ternaryIcons = (src: string) =>
+    [...src.matchAll(/codicon-\{[^}]*\?\s*["']([a-z0-9-]+)["']\s*:\s*["']([a-z0-9-]+)["']\s*\}/g)].flatMap((m) => [m[1], m[2]]);
+
   const settingsTab = readFileSync(join(UI_SRC, "live", "SettingsTab.svelte"), "utf8");
   const partsMatch = settingsTab.match(/const\s+parts\s*=\s*\$derived[\s\S]*?\n\s*[^\n]*\]\);/);
   assert.ok(partsMatch, "could not find parts icon list in SettingsTab.svelte");
   const settingsIcons = [...partsMatch[0].matchAll(/,\s*["']([a-z0-9-]+)["']\s*\]/g)].map((m) => m[1]);
   assert.ok(settingsIcons.length > 0, "expected SettingsTab parts icons");
   assertDefined(settingsIcons, "SettingsTab.svelte parts", before, masked);
+  const settingsTernary = ternaryIcons(settingsTab);
+  assert.ok(settingsTernary.length > 0, "expected SettingsTab ternary icons");
+  assertDefined(settingsTernary, "SettingsTab.svelte ternary icons", before, masked);
+
+  const remoteSettings = readFileSync(join(UI_SRC, "live", "RemoteSettings.svelte"), "utf8");
+  const remoteTernary = ternaryIcons(remoteSettings);
+  assert.ok(remoteTernary.length > 0, "expected RemoteSettings ternary icons");
+  assertDefined(remoteTernary, "RemoteSettings.svelte ternary icons", before, masked);
 
   const searchView = readFileSync(join(UI_SRC, "live", "SearchView.svelte"), "utf8");
   const waysMatch = searchView.match(/const\s+ways\s*=\s*\[([\s\S]*?)\]\s*as const/);
