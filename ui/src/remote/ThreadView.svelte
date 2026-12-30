@@ -647,11 +647,13 @@
   });
   const visibleChildren = $derived(subagentsOpen ? children : childAsking);
 
+  function agentLabel(id?: string): string {
+    if (!id) return "";
+    return agents.find((a) => a.id === id || a.name === id)?.name || id;
+  }
+
   const activeAgentLabel = $derived.by(() => {
-    if (thread.agent) {
-      const match = agents.find((a) => a.id === thread.agent || a.name === thread.agent);
-      return match?.name || thread.agent;
-    }
+    if (thread.agent) return agentLabel(thread.agent);
     return agents.find((a) => a.isDefault)?.name ?? agents[0]?.name ?? "Agent";
   });
 
@@ -2172,11 +2174,12 @@
       <h1 title={thread.title || "Untitled thread"}>{thread.title || "Untitled thread"}</h1>
       <div class="status-line">
         <StatusDot status={thread.status} label={statusText} />
-        <span class="status-text">{statusText}{#if thread.agent}<span class="status-sep" aria-hidden="true">&nbsp;·&nbsp;</span>{thread.agent}{/if}</span>
+        <span class="status-text">{statusText}{#if thread.agent}<span class="status-sep" aria-hidden="true">&nbsp;·&nbsp;</span>{activeAgentLabel}{/if}</span>
       </div>
     </div>
     <UsageButton
       {thread}
+      agentName={activeAgentLabel}
       openRequest={usageOpenReq}
       {canPrompt}
       onupdated={onthreadUpdated}
@@ -2211,11 +2214,11 @@
       type="button"
       onclick={() => onopenThread?.(parent.id)}
       disabled={!onopenThread}
-      title="Started by {parent.agent || 'agent'} in “{parent.title || 'Untitled thread'}”"
+      title="Started by {agentLabel(parent.agent) || 'agent'} in “{parent.title || 'Untitled thread'}”"
     >
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
       <span class="parent-text">
-        Started by <strong>{parent.agent || "agent"}</strong> in “{parent.title || "Untitled thread"}”
+        Started by <strong>{agentLabel(parent.agent) || "agent"}</strong> in “{parent.title || "Untitled thread"}”
       </span>
     </button>
   {/if}
@@ -2482,7 +2485,7 @@
         <section class="gate-card q-card" role="group" aria-label="Agent question">
           <div class="gate-head">
             <StatusDot status="asking" label="Question" />
-            <h2>{thread.agent || "Agent"} asks you</h2>
+            <h2>{activeAgentLabel} asks you</h2>
             {#if q?.multi}
               <span class="pill">Choose one or more</span>
             {/if}
@@ -2692,8 +2695,8 @@
               >
                 <StatusDot status={child.status} />
                 <div class="subagent-main">
-                  <span class="subagent-name" title={child.title || child.agent || "Subagent"}>
-                    {child.title || child.agent || "Subagent"}
+                  <span class="subagent-name" title={child.title || agentLabel(child.agent) || "Subagent"}>
+                    {child.title || agentLabel(child.agent) || "Subagent"}
                   </span>
                   {#if child.focus || child.goal || child.by}
                     <span class="subagent-sub" title={child.focus || child.goal || child.by}>
