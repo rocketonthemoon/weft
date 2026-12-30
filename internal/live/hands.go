@@ -404,6 +404,7 @@ func (s *Server) handTools() {
 			}
 			designsCached := slices.Clone(u.ss.designs)
 			designsAt := u.ss.designsAt
+			staticSyncActive := s.staticSyncActive(u.ss)
 			s.mu.Unlock()
 
 			// Slow / filesystem / git work happens strictly outside s.mu.
@@ -437,7 +438,6 @@ func (s *Server) handTools() {
 			}
 
 			gitInfo := s.cachedGitSummary(ctx, u.ss, trusted, gitCached, gitAt)
-			staticSyncActive := s.staticSyncActive(u.ss)
 
 			out := struct {
 				Folder           string      `json:"folder"`

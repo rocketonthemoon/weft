@@ -50,18 +50,20 @@
         picture = typeof p === "string" ? p : "";
         requestAnimationFrame(() => { if (on) shell.web("show", id, null).catch(onerror); });
       }, (e) => {
-        if (on) shell.web("show", id, null).catch(() => {});
+        if (!on) return;
+        shell.web("show", id, null).catch(() => {});
         onerror(e);
       });
       return () => { on = false; };
     }
+    let on = true;
     const lay = () => {
       const { x, y, width, height } = place.getBoundingClientRect();
-      shell.web("show", id, { x, y, width, height }).then(() => (picture = ""), onerror);
+      shell.web("show", id, { x, y, width, height }).then(() => { if (on) picture = ""; }, (e) => { if (on) onerror(e); });
     };
     const room = new ResizeObserver(lay);
     for (const e of [place, place.closest("main")!, document.body]) room.observe(e);
-    return () => room.disconnect();
+    return () => { on = false; room.disconnect(); };
   });
   // It goes away only with the tab, not while a picture stands for it.
   $effect(() => { const id = tab.id; return () => { shell.web("show", id, null).catch(() => {}); }; });
@@ -70,10 +72,11 @@
     wrong = "";
     if (what === "go") {
       if (!address.trim()) { wrong = "Type an address on the web."; return; }
+      webs.take(tab.id);
       shell.web(what, tab.id, address).then((r) => {
         const no = (r as { no?: string } | null)?.no;
         if (no) wrong = no;
-        else { webs.take(tab.id); tab.own = true; writing = null; }
+        else { tab.own = true; writing = null; }
       }, onerror);
       return;
     }

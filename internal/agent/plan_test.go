@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,7 +218,9 @@ func TestWorktreeCheckGatedMerge(t *testing.T) {
 		},
 		Remove: func(ctx context.Context, tree Tree, keep bool) error {
 			removed = append(removed, tree.Dir)
-			_, _ = runGit(ctx, b.dir, nil, "worktree", "remove", "--force", tree.Dir)
+			if _, err := runGit(ctx, b.dir, nil, "worktree", "remove", "--force", tree.Dir); err != nil {
+				_ = os.RemoveAll(tree.Dir)
+			}
 			_, _ = runGit(ctx, b.dir, nil, "worktree", "prune")
 			if !keep {
 				_, _ = runGit(ctx, b.dir, nil, "branch", "-D", tree.Branch)
@@ -271,8 +275,28 @@ func TestWorktreeCheckGatedMerge(t *testing.T) {
 	b.start()
 	h := b.hand()
 
+	// Hold helpers in waitDeps so no agent subprocess opens tr.Work (Windows locks a process's cwd).
+	blocker := newThread("wt-blocker", b.agent)
+	blocker.loaded = true
+	blocker.inTurn = true
+	blocker.doing, blocker.endDoing = context.WithCancel(t.Context())
+	blocker.head.Parent = b.thread
+	blocker.head.Status = Working
+	b.m.mu.Lock()
+	b.m.threads = append(b.m.threads, blocker)
+	b.m.mu.Unlock()
+	defer func() {
+		b.m.mu.Lock()
+		blocker.inTurn = false
+		blocker.head.Status = Idle
+		end := blocker.endDoing
+		b.m.poke()
+		b.m.mu.Unlock()
+		end()
+	}()
+
 	// Case 1: passing check merges cleanly and removes worktree.
-	id1, _, err := h.BeginPlan(b.agent, "Pass", "wait", Plan{Workspace: "share"})
+	id1, _, err := h.BeginPlan(b.agent, "Pass", "wait", Plan{Workspace: "share", WaitsOn: []string{blocker.head.ID}})
 	b.must(err)
 	if len(added) != 1 {
 		t.Fatalf("expected 1 worktree added, got %d", len(added))
@@ -301,7 +325,7 @@ func TestWorktreeCheckGatedMerge(t *testing.T) {
 
 	// Case 2: failing check blocks merge, leaves parent untouched, reports failing check, cleans up worktree.
 	checksFail = true
-	id2, _, err := h.BeginPlan(b.agent, "Fail", "wait", Plan{Workspace: "share"})
+	id2, _, err := h.BeginPlan(b.agent, "Fail", "wait", Plan{Workspace: "share", WaitsOn: []string{blocker.head.ID}})
 	b.must(err)
 	tr2 := added[1]
 	if err := os.WriteFile(filepath.Join(tr2.Work, "app.txt"), []byte("bad-change\n"), 0o644); err != nil {
@@ -329,7 +353,7 @@ func TestWorktreeCheckGatedMerge(t *testing.T) {
 
 	// Case 3: merge conflict aborts cleanly and leaves parent untouched.
 	checksFail = false
-	id3, _, err := h.BeginPlan(b.agent, "Conflict", "wait", Plan{Workspace: "share"})
+	id3, _, err := h.BeginPlan(b.agent, "Conflict", "wait", Plan{Workspace: "share", WaitsOn: []string{blocker.head.ID}})
 	b.must(err)
 	tr3 := added[2]
 	if err := os.WriteFile(filepath.Join(tr3.Work, "app.txt"), []byte("conflicting\n"), 0o644); err != nil {
@@ -403,8 +427,8 @@ func TestBeginPlanCanceledWaitDepsDoesNotStart(t *testing.T) {
 	proc := child.proc
 	turns := child.head.Turns
 	b.m.mu.Unlock()
-	if inTurn || proc != nil || turns != 0 || status == Working {
-		t.Fatalf("stopped dependent helper must not start in parent repo (inTurn=%v proc=%v turns=%d status=%s)", inTurn, proc != nil, turns, status)
+	if inTurn || proc != nil || turns != 0 || status != Idle {
+		t.Fatalf("stopped dependent helper must be Idle and never start (inTurn=%v proc=%v turns=%d status=%s)", inTurn, proc != nil, turns, status)
 	}
 
 	_ = h.End(slowID)
@@ -464,7 +488,7 @@ func TestWorktreeWriteTextFilePreservesExecMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm()&0o111 == 0 {
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("expected executable mode preserved, got %#o", info.Mode().Perm())
 	}
 	got, _ := os.ReadFile(script)
@@ -524,4 +548,108 @@ func TestBoardStripsANSIAndBidi(t *testing.T) {
 	}
 	b.must(b.m.Stop(b.thread))
 	b.until(Idle)
+}
+
+func TestMergeWorktreeConcurrentChecksAndStopCancellation(t *testing.T) {
+	b := newBench(t, nil)
+	applyCalled := false
+	wtDir := t.TempDir()
+	b.opts.Worktrees = &Worktrees{
+		Commit: func(ctx context.Context, tree Tree, message string) (string, error) {
+			return "commit-2", nil
+		},
+		Patch: func(ctx context.Context, tree Tree, from, to string) ([]byte, error) {
+			return []byte("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n"), nil
+		},
+		Apply: func(ctx context.Context, patch []byte, check bool) error {
+			applyCalled = true
+			return nil
+		},
+		Remove: func(ctx context.Context, tree Tree, keep bool) error {
+			return nil
+		},
+	}
+	b.opts.Checks = &Checker{
+		Now: func() (bool, bool) { return true, false },
+		Run: func(ctx context.Context, how CheckRun, tell func(Check)) error {
+			var wg sync.WaitGroup
+			for i := range 8 {
+				wg.Go(func() {
+					tell(Check{Name: fmt.Sprintf("check-%d", i%3), Status: CheckPassed})
+				})
+			}
+			wg.Wait()
+			return nil
+		},
+	}
+	b.open()
+	b.m.mu.Lock()
+	th := newThread("merge-race", b.agent)
+	th.loaded = true
+	th.inTurn = true
+	th.doing, th.endDoing = context.WithCancel(t.Context())
+	th.h = &helpState{tree: &Tree{Work: wtDir, Dir: wtDir, Branch: "weft/helper-race"}, applied: "commit-1"}
+	b.m.threads = append(b.m.threads, th)
+	b.m.mu.Unlock()
+
+	b.m.mergeWorktree(th)
+	if !applyCalled {
+		t.Fatal("expected Apply called when checks pass and thread is active")
+	}
+
+	// Now verify Stop during checks cancels merge and skips Apply.
+	applyCalled = false
+	b.m.mu.Lock()
+	th.doing, th.endDoing = context.WithCancel(t.Context())
+	th.stopping = false
+	th.h = &helpState{tree: &Tree{Work: wtDir, Dir: wtDir, Branch: "weft/helper-stop"}, applied: "commit-1"}
+	b.m.mu.Unlock()
+	b.opts.Checks.Run = func(ctx context.Context, how CheckRun, tell func(Check)) error {
+		b.m.mu.Lock()
+		th.stopping = true
+		end := th.endDoing
+		b.m.mu.Unlock()
+		end()
+		tell(Check{Name: "unit", Status: CheckPassed})
+		return nil
+	}
+	b.m.mergeWorktree(th)
+	if applyCalled {
+		t.Fatal("expected Apply skipped after thread stop")
+	}
+	b.m.mu.Lock()
+	th.inTurn = false
+	th.endDoing()
+	b.m.mu.Unlock()
+}
+
+func TestCreateTerminalRejectsSymlinkCwdEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks may require elevated privileges on Windows")
+	}
+	b := newBench(t, nil)
+	b.open()
+	outsideDir := t.TempDir()
+	linkPath := filepath.Join(b.dir, "escape-link")
+	if err := os.Symlink(outsideDir, linkPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	b.m.mu.Lock()
+	th := newThread("term-sym", b.agent)
+	th.loaded = true
+	th.inTurn = true
+	th.head.Access = Full
+	b.m.threads = append(b.m.threads, th)
+	b.m.mu.Unlock()
+	t.Cleanup(func() {
+		b.m.mu.Lock()
+		th.inTurn = false
+		b.m.mu.Unlock()
+	})
+
+	c := &client{m: b.m, t: th}
+	_, err := c.CreateTerminal(t.Context(), acp.CreateTerminalRequest{Command: "echo hi", Cwd: &linkPath})
+	if err == nil {
+		t.Fatal("expected CreateTerminal to reject symlink CWD escaping project root")
+	}
 }

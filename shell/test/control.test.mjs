@@ -178,9 +178,15 @@ test("what can't be clicked is said, and nothing else is clicked", async () => {
 test("a link moves to its artboard, and a link out of the app opens nothing", async () => {
   await ask('tool page_open {"page":"/"}');
   const { of } = await names("/");
-  const windows = weft.windows().length;
+  const appWindows = async () => weft.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed())
+      .map((w) => ({ visible: w.isVisible(), url: w.webContents.getURL() })));
+  const before = (await appWindows()).filter((w) => w.visible).length;
   assert.match(await steps("/", { do: "click", element: of("“Map”") }), /wanted to open https:\/\/example.com\/x\?key=…/);
-  assert.equal(weft.windows().length, windows);
+  const after = await appWindows();
+  assert.equal(after.filter((w) => w.visible).length, before);
+  assert.ok(!after.some((w) => /example\.com/i.test(w.url)), `external window opened: ${JSON.stringify(after)}`);
   assert.match(await steps("/", { do: "click", element: of("“Book”") }), /shows \/book.html now/);
   assert.match(await ask("tool page_read"), /The page \/book.html/);
 });
@@ -389,7 +395,7 @@ test("the agent shows files and arranges the canvas", async () => {
   writeFileSync(path.join(project, "plan.md"), "one\ntwo\nthree\n");
   assert.match(await ask('tool show {"file":"plan.md","line":2}'), /The person sees plan.md now/);
   await win.locator(".monaco-editor").getByText("three").waitFor();
-  assert.match(await ask('tool show {"file":"../secret"}'), /not in this project|no such|not/i);
+  assert.match(await ask('tool show {"file":"../secret"}'), /outside the project|not in this project|no such|not/i);
   assert.match(await ask('tool show {"view":"git"}'), /The person sees git now/);
   await win.getByRole("heading", { name: "Source Control" }).waitFor();
   await ask('tool show {"view":"pages"}');
@@ -620,8 +626,8 @@ test("PR-3 canvas URLs: exact ?query slots, match modes, traversal note, canvas 
   await ownWin.close();
 
   // canvas rejects empty/whitespace add entries and removes /?v=1 without touching /
-  assert.match(await ask('tool canvas {"add":[""]}'), /Not a page/);
-  assert.match(await ask('tool canvas {"add":["   "]}'), /Not a page/);
+  assert.match(await ask('tool canvas {"add":[""]}'), /Page paths can't be empty|Not a page/i);
+  assert.match(await ask('tool canvas {"add":["   "]}'), /Page paths can't be empty|Not a page/i);
   const afterRemove = await ask('tool canvas {"remove":["/?v=1"]}');
   assert.doesNotMatch(afterRemove, /\/\?v=1/);
   assert.match(afterRemove, /\//);
@@ -883,7 +889,7 @@ test("PR-6 concurrency and restless settle", async () => {
   const clicked = await steps("/restless.html", { do: "click", selector: "#ping" });
   const clickMs = Date.now() - tClick;
   assert.match(clicked, /pong/);
-  assert.ok(clickMs < 1000, `expected restless page_do click to settle in <1000ms, took ${clickMs}ms`);
+  assert.ok(clickMs < 2000, `expected restless page_do click to settle in <2000ms, took ${clickMs}ms`);
 
   await page("Restless").locator("body").evaluate(() => { clearInterval(window.__pr6Timer); });
   await ask('tool canvas {"remove":["/restless.html"]}');

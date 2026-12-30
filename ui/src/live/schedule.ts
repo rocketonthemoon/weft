@@ -8,7 +8,8 @@ const two = (n: number) => String(n).padStart(2, "0");
 const said = (at: string, as?: string) => clock(new Date(2000, 0, 1, Number(at.slice(0, 2)), Number(at.slice(3))), as);
 export const dateOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
-export function often(x: Pick<Schedule, "every" | "at" | "day" | "date">, as?: string): string {
+export function often(x: Pick<Schedule, "every" | "at" | "day" | "date" | "cron">, as?: string): string {
+  if (x.every === "cron") return `Cron: ${x.cron?.trim() || "(not set)"}`;
   const at = said(x.at, as);
   if (x.every === "hour") return x.at.slice(3) === "00" ? "Every hour, on the hour" : `Every hour, at ${Number(x.at.slice(3))} minutes past`;
   if (x.every === "day") return `Every day at ${at}`;

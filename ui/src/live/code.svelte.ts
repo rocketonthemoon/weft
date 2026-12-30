@@ -39,7 +39,7 @@ export class Code {
   readonly dirty = $derived(this.tabs.filter((t) => t.dirty));
 
   #project: () => number;
-  #saved: (path: string) => void;
+  #saved: (path: string, syncError?: string) => void;
   #held = new Map<string, Held>();
   #saving = new Map<string, Promise<boolean>>();
   #dropping = new Map<string, Promise<void>>();
@@ -50,7 +50,7 @@ export class Code {
   #failed: (e: unknown) => void;
   #soon = new Map<string, number>();
 
-  constructor(on: { project: () => number; saved: (path: string) => void; auto: () => { how: string; delay: number }; failed: (e: unknown) => void }) {
+  constructor(on: { project: () => number; saved: (path: string, syncError?: string) => void; auto: () => { how: string; delay: number }; failed: (e: unknown) => void }) {
     this.#auto = on.auto;
     this.#failed = on.failed;
     this.#project = on.project;
@@ -175,13 +175,18 @@ export class Code {
     return now;
   }
   async #save(path: string, anyway: boolean) {
+    const project = this.#project();
     const t = this.tabs.find((x) => x.path === path);
     const h = this.#held.get(path);
     if (!t || !h || t.no) return false;
     if (!t.dirty && !anyway) return true;
     const version = h.model.getAlternativeVersionId();
-    let r = await this.#post<{ rev: string; changed?: boolean }>("file/save", { path, text: h.model.getValue(undefined, true), rev: h.rev });
-    if (r.changed && anyway) r = await this.#post("file/save", { path, text: h.model.getValue(undefined, true), rev: r.rev });
+    let r = await this.#post<{ rev: string; changed?: boolean; syncError?: string }>("file/save", { path, text: h.model.getValue(undefined, true), rev: h.rev });
+    if (project !== this.#project() || this.#held.get(path) !== h) return false;
+    if (r.changed && anyway) {
+      r = await this.#post<{ rev: string; changed?: boolean; syncError?: string }>("file/save", { path, text: h.model.getValue(undefined, true), rev: r.rev });
+      if (project !== this.#project() || this.#held.get(path) !== h) return false;
+    }
     if (r.changed) {
       t.state = r.rev ? "changed" : "gone";
       t.asks = false;
@@ -192,17 +197,20 @@ export class Code {
     h.saved = version;
     t.state = "";
     this.#mark(path);
-    this.#saved(path);
+    this.#saved(path, r.syncError);
     return true;
   }
 
   /** Takes the file as it is on disk. What was typed can still be brought back with undo. */
   async load(path: string) {
-    const typed = this.#held.get(path)?.model.getAlternativeVersionId();
+    const project = this.#project();
+    const orig = this.#held.get(path);
+    const typed = orig?.model.getAlternativeVersionId();
     const f = await this.#post<TextFile>("file", { path });
+    if (project !== this.#project()) return;
     const t = this.tabs.find((x) => x.path === path);
     const h = this.#held.get(path);
-    if (!t || !h) return;
+    if (!t || !h || (orig && h !== orig)) return;
     if (h.model.getAlternativeVersionId() !== typed) return void (t.state = f.rev ? "changed" : "gone"); // typed meanwhile: the person decides
     if (f.no) {
       t.rev = f.rev;
@@ -212,6 +220,7 @@ export class Code {
     }
     t.no = "";
     const { replace, endings } = await import("./editor.ts");
+    if (project !== this.#project() || this.#held.get(path) !== h) return;
     endings(h.model, f.text);
     replace(h.model, f.text);
     h.rev = t.rev = f.rev;
@@ -223,8 +232,10 @@ export class Code {
 
   /** The person gives up what they typed. It goes into the history first. */
   async take(path: string) {
+    const project = this.#project();
     const h = this.#held.get(path);
     if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+    if (project !== this.#project()) return;
     await this.load(path);
   }
 
@@ -256,11 +267,14 @@ export class Code {
   /** Looks whether open files changed elsewhere: by an agent, git or another editor. */
   async check() {
     if (this.#checking || !this.tabs.length) return;
+    const project = this.#project();
     this.#checking = true;
     try {
       const before = new Map([...this.#held].map(([p, h]) => [p, h.rev]));
       const now = await this.#post<Record<string, string>>("file/revs", { paths: [...before.keys()] });
+      if (project !== this.#project()) return;
       for (const [p, rev] of Object.entries(now)) {
+        if (project !== this.#project()) return;
         const t = this.tabs.find((x) => x.path === p);
         const h = this.#held.get(p);
         // A save of this window may have come in between.
@@ -280,7 +294,14 @@ export class Code {
     if (i < 0) return;
     if (this.tabs[i].dirty && !anyway) {
       if (["afterDelay", "onFocusChange"].includes(this.#auto().how) && !this.tabs[i].state && !this.tabs[i].no && !this.tabs[i].asks) {
-        this.#own(path).then((ok) => { const t = this.tabs.find((x) => x.path === path); if (t && ok && !t.dirty) this.close(path); else if (t) t.asks = true; });
+        const project = this.#project();
+        const held = this.#held.get(path);
+        this.#own(path).then((ok) => {
+          if (project !== this.#project() || this.#held.get(path) !== held) return;
+          const t = this.tabs.find((x) => x.path === path);
+          if (t && ok && !t.dirty) this.close(path);
+          else if (t) t.asks = true;
+        });
         return;
       }
       this.path = path;
@@ -298,11 +319,13 @@ export class Code {
 
   /** Closes a file without saving. What was typed goes into its history, in case that was a mistake. */
   drop(path: string): Promise<void> {
+    const project = this.#project();
     const h = this.#held.get(path);
     const now = this.#dropping.get(path) ?? (async () => {
       if (h) await this.#post("history/draft", { path, text: h.model.getValue(undefined, true) });
+      if (project !== this.#project() || (h && this.#held.get(path) !== h)) return;
       this.close(path, true);
-    })().finally(() => this.#dropping.delete(path));
+    })().finally(() => { if (this.#dropping.get(path) === now) this.#dropping.delete(path); });
     this.#dropping.set(path, now);
     return now;
   }
@@ -310,11 +333,15 @@ export class Code {
   /** Another project is open. */
   clear() {
     for (const t of [...this.tabs]) this.close(t.path, true);
+    this.line = null;
     this.#waiting = [];
   }
 
   async create(path: string) {
-    const r = await this.#post<{ changed?: boolean }>("file/save", { path, text: "", rev: "" });
+    const project = this.#project();
+    const r = await this.#post<{ changed?: boolean; syncError?: string }>("file/save", { path, text: "", rev: "" });
+    if (project !== this.#project()) return false;
+    if (r.syncError) this.#saved(path, r.syncError);
     await this.open(path);
     return !r.changed;
   }

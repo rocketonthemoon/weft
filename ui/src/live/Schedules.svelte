@@ -28,13 +28,26 @@
   }
   async function save(e: Event) {
     e.preventDefault();
-    if (!draft || busy || !draft.text.trim()) return;
+    if (!draft || busy || !draft.text.trim() || (draft.every === "cron" && !draft.cron?.trim())) return;
     busy = true;
     wrong = "";
     const project = agents.project;
     try {
-      const { id, text, agent, every, at, day, date } = $state.snapshot(draft) as Schedule;
-      await agents.ask("POST", "/live/schedules", { id, text, agent: agents.list.some((a) => a.id === agent) ? agent : agents.first, every, at, day: Number(day), date });
+      const { id, text, agent, every, at, day, date, cron, maxRuns, target, by: creator, access } = $state.snapshot(draft) as Schedule;
+      await agents.ask("POST", "/live/schedules", {
+        id,
+        text,
+        agent: agents.list.some((a) => a.id === agent) ? agent : agents.first,
+        every,
+        at,
+        day: Number(day),
+        date,
+        ...(every === "cron" ? { cron: (cron ?? "").trim() } : {}),
+        ...(maxRuns !== undefined ? { maxRuns } : {}),
+        ...(target ? { target } : {}),
+        ...(creator ? { by: creator } : {}),
+        ...(access ? { access } : {}),
+      });
       if (agents.project === project) draft = null;
     } catch (err) {
       if (agents.project === project) wrong = err instanceof Error ? err.message : String(err);
@@ -89,15 +102,16 @@
       <form bind:this={form} aria-label={draft.id ? "Change the task" : "New task"} onsubmit={save}>
         <label class="wide"><span>What should it do?</span><textarea spellcheck="false" rows="4" bind:value={draft.text} placeholder="Such as: look for packages with security warnings, and update them if the tests still pass" onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e); }}></textarea></label>
         <div class="fields">
-          <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option></select></label>
+          <label><span>How often</span><select aria-label="How often" bind:value={draft.every}><option value="once">Once</option><option value="hour">Every hour</option><option value="day">Every day</option><option value="weekdays">Monday to Friday</option><option value="week">Every week</option><option value="cron">Custom cron</option></select></label>
+          {#if draft.every === "cron"}<label><span>Cron expression</span><input type="text" aria-label="Cron expression" spellcheck="false" placeholder="0 9 * * 1-5" bind:value={draft.cron} /></label>{/if}
           {#if draft.every === "week"}<label><span>Day</span><select aria-label="Day" bind:value={draft.day}>{#each [1, 2, 3, 4, 5, 6, 0] as d (d)}<option value={d}>{days[d]}</option>{/each}</select></label>{/if}
           {#if draft.every === "once"}<label><span>Date</span><input type="date" min={draft.id && draft.date && draft.date < dateOf(new Date()) ? undefined : dateOf(new Date())} bind:value={draft.date} /></label>{/if}
           {#if draft.every === "hour"}<label><span>Minutes past</span><select aria-label="Minutes past" value={draft.at.slice(3)} onchange={(e) => (draft!.at = `00:${e.currentTarget.value}`)}>{#each [...new Set([...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")), draft.at.slice(3)])].sort() as m (m)}<option>{m}</option>{/each}</select></label>
-          {:else}<label><span>Time</span><input type="time" bind:value={draft.at} /></label>{/if}
+          {:else if draft.every !== "cron"}<label><span>Time</span><input type="time" bind:value={draft.at} /></label>{/if}
           {#if agents.list.length > 1}<label><span>Agent</span><select aria-label="Agent" bind:value={draft.agent}>{#each agents.list as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
         </div>
         {#if wrong}<p class="no" role="alert">{wrong}</p>{/if}
-        <div class="acts"><button class="go" disabled={busy || !draft.text.trim()}>{draft.id ? "Save" : "Schedule"}</button><button type="button" class="plain" onclick={() => (draft = null)}>Cancel</button></div>
+        <div class="acts"><button class="go" disabled={busy || !draft.text.trim() || (draft.every === "cron" && !draft.cron?.trim())}>{draft.id ? "Save" : "Schedule"}</button><button type="button" class="plain" onclick={() => (draft = null)}>Cancel</button></div>
       </form>
     {:else if !list.length}<button class="go" onclick={() => write(begun("", agents.first))}>New task</button>{/if}
 

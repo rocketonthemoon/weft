@@ -154,26 +154,29 @@ export class Design {
     this.boxes = [];
     this.#lost ||= Date.now();
     if (Date.now() - this.#lost > 5000) this.none();
-    else setTimeout(() => { if (this.#lost) this.survey(this.frame); }, 600);
+    else setTimeout(() => { if (this.#lost && this.frame) this.survey(this.frame).catch(() => {}); }, 600);
   }
 
   /** Whether it is there. label: what it has to be. */
   async choose(frame: string, id: number, label = ""): Promise<boolean> {
+    const project = this.#project();
     const on = this.#page(frame); // if it loads again meanwhile, nobody knows this frame any more
     const known = () => frame === this.frame && this.layers.some((l) => l.id === id);
     // Another survey that starts meanwhile takes the place of this one.
     for (let i = 0; i < 5 && !known(); i++) {
-      if (!this.#others().includes(frame)) return false; // its page loaded again
+      if (project !== this.#project() || !this.#others().includes(frame)) return false; // its page loaded again or project changed
       if (i) await sleep(150);
+      if (project !== this.#project()) return false;
       if (!known()) await this.survey(frame, true, id);
     }
-    if (!known() || (label && this.layers.find((l) => l.id === id)!.label !== label)) return false;
+    if (project !== this.#project() || !known() || (label && this.layers.find((l) => l.id === id)!.label !== label)) return false;
     const other = id !== this.id;
     if (other) {
       this.#leave();
       this.#choice++;
       this.look = null;
     }
+    const choice = this.#choice;
     this.id = id;
     this.#last = this.layer;
     this.#way = this.layer!.place;
@@ -190,8 +193,12 @@ export class Design {
     this.#mark();
     this.#ask("show", id);
     await this.#read();
+    if (choice !== this.#choice || project !== this.#project()) return false;
     if (other) await this.#again();
-    this.colours = (await this.#ask<Colour[]>("colours")) ?? [];
+    if (choice !== this.#choice || project !== this.#project()) return false;
+    const colours = (await this.#ask<Colour[]>("colours")) ?? [];
+    if (choice !== this.#choice || project !== this.#project()) return false;
+    this.colours = colours;
     return true;
   }
 
@@ -221,9 +228,15 @@ export class Design {
 
   /** Another project. */
   forget() {
+    this.#turn++;
+    this.#seen = "";
+    this.#misses = 0;
+    this.#expect = null;
     this.none();
     this.frame = "";
     this.layers = [];
+    this.colours = [];
+    this.over = null;
     this.#kept.clear();
     this.done = [];
     this.undone = [];
@@ -308,10 +321,11 @@ export class Design {
 
   async #save(want: Want, wide: boolean, had?: string) {
     const choice = this.#choice;
+    const project = this.#project();
     const { property } = want;
     const words = property === "words";
     const before = this.waiting.find((w) => w.want.property === property);
-    if (!(await this.#there()) || choice !== this.#choice) return;
+    if (!(await this.#there()) || choice !== this.#choice || project !== this.#project()) return;
     const at = this.layer!;
     const meant = this.#meant;
     const was = had ?? before?.was ?? (words ? this.look?.words.was : this.look?.values[property]) ?? "";
@@ -340,6 +354,7 @@ export class Design {
       page: this.#page(this.frame), nodes: t.nodes.slice(0, t.ask[0] + 1), codes: t.codes,
       want: { ...want, inline: rule?.inline ?? false, selector: rule?.selector ?? "", media: rule?.media ?? [], declared: rule?.declared ?? "", others, wide, rem: this.look?.rem ?? 0 },
     });
+    if (project !== this.#project()) return;
     if (r.id) {
       this.done = [...this.done, { id: r.id, property, on: at.from.name || at.label, element: this.#element, file: r.file, line: r.line }];
       this.undone = [];
@@ -396,7 +411,9 @@ export class Design {
     this.#outline();
     const choice = this.#choice;
     for (const w of list) {
-      this.#queue = this.#queue.then(() => (choice === this.#choice ? this.#save(w.want, false, w.was) : undefined)).catch((e) => this.#wait({ ...w, why: e instanceof Error ? e.message : String(e) }));
+      this.#queue = this.#queue.then(() => (choice === this.#choice ? this.#save(w.want, false, w.was) : undefined)).catch((e) => {
+        if (choice === this.#choice) this.#wait({ ...w, why: e instanceof Error ? e.message : String(e) });
+      });
     }
     await this.#queue;
   }

@@ -70,6 +70,9 @@ func (s *Server) agentTools() {
 			Board  bool   `json:"board,omitempty"`
 			Post   string `json:"post,omitempty"`
 		}) (tools.Result, error) {
+			if in.Post != "" && in.Thread != "" {
+				return tools.Result{}, tools.Mistake("post broadcasts to the handoff board and cannot be combined with thread; omit thread to post, or use thread_ask to message a thread.")
+			}
 			if in.Post != "" || in.Board && in.Thread == "" {
 				var parts []string
 				if in.Post != "" {
@@ -178,19 +181,28 @@ func (s *Server) agentTools() {
 			if (in.Agent == "") == (in.Thread == "") {
 				return words{}, tools.Mistake("Give an agent for a new thread, or the id of a thread that you started.")
 			}
+			details := taskPlanLines(in.Workspace, in.Scope, in.WaitsOn, in.ForkFrom)
 			if in.Thread != "" {
 				h, err := u.Mine(in.Thread)
 				if err != nil {
 					return words{}, err
 				}
 				a, err := find(ctx, h.Agent)
-				return words{text: "Send to " + oneLine(a.Name) + " in “" + oneLine(h.Title) + "”. This uses that agent's plan.\n" + strings.TrimSpace(in.Text)}, err
+				msg := "Send to " + oneLine(a.Name) + " in “" + oneLine(h.Title) + "”. This uses that agent's plan."
+				if details != "" {
+					msg += "\n" + details
+				}
+				return words{text: msg + "\n" + strings.TrimSpace(in.Text)}, err
 			}
 			if err := u.Room(); err != nil {
 				return words{}, err
 			}
 			a, err := find(ctx, in.Agent)
-			return words{text: "Start " + oneLine(a.Name) + " on a task. This uses that agent's plan.\n" + strings.TrimSpace(in.Text)}, err
+			msg := "Start " + oneLine(a.Name) + " on a task. This uses that agent's plan."
+			if details != "" {
+				msg += "\n" + details
+			}
+			return words{text: msg + "\n" + strings.TrimSpace(in.Text)}, err
 		},
 		func(ctx context.Context, u use, in task) (tools.Result, error) {
 			plan := agent.Plan{
@@ -271,6 +283,40 @@ func formatChecksSummary(cs *agent.ChecksSummary) string {
 		out += " [" + strings.Join(names, ", ") + "]"
 	}
 	return out
+}
+
+// taskPlanLines formats non-empty orchestration fields for thread_ask confirmation cards.
+func taskPlanLines(workspace string, scope, waitsOn []string, forkFrom string) string {
+	var lines []string
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		lines = append(lines, "Workspace: "+oneLine(ws))
+	}
+	if len(scope) > 0 {
+		clean := make([]string, 0, len(scope))
+		for _, s := range scope {
+			if s = oneLine(s); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		if len(clean) > 0 {
+			lines = append(lines, "Scope: "+strings.Join(clean, ", "))
+		}
+	}
+	if len(waitsOn) > 0 {
+		clean := make([]string, 0, len(waitsOn))
+		for _, w := range waitsOn {
+			if w = oneLine(w); w != "" {
+				clean = append(clean, w)
+			}
+		}
+		if len(clean) > 0 {
+			lines = append(lines, "Waits on: "+strings.Join(clean, ", "))
+		}
+	}
+	if ff := strings.TrimSpace(forkFrom); ff != "" {
+		lines = append(lines, "Fork from: "+oneLine(ff))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // state is how a thread is, for another agent.

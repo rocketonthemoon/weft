@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -131,8 +132,12 @@ func (m *Manager) cancelDeps(t *thread) {
 	if t == nil || t.h == nil {
 		return
 	}
+	had := len(t.h.deps) > 0
 	t.h.gen++
 	t.h.deps = nil
+	if had {
+		m.poke()
+	}
 }
 
 // MergeOutcome describes what happened when a helper's isolated worktree finished a turn.
@@ -167,9 +172,19 @@ func (m *Manager) mergeWorktree(t *thread) {
 	if hasChecks {
 		runChecks, _ = m.Checks.Now()
 	}
+	doing := t.doing
+	if doing == nil {
+		doing = context.Background()
+	}
+	aborted := t.stopping || m.closed
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	if aborted || doing.Err() != nil {
+		m.failMerge(t, tree, "Worktree changes were not merged because the thread was stopped.", nil)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(doing, 2*time.Minute)
 	defer cancel()
 
 	commit, err := m.Worktrees.Commit(ctx, tree, "weft helper: "+title)
@@ -198,19 +213,21 @@ func (m *Manager) mergeWorktree(t *thread) {
 			m.failMerge(t, tree, "Worktree changes were not merged because checks were canceled.", nil)
 			return
 		}
+		var rmu sync.Mutex
 		var results []Check
 		var failing []string
-		var rerr error
-		rerr = m.Checks.Run(ctx, CheckRun{Dir: tree.Work, Began: began}, func(c Check) {
+		rerr := m.Checks.Run(ctx, CheckRun{Dir: tree.Work, Began: began}, func(c Check) {
 			if c.Status == CheckRuns || c.Status == "" {
 				return
 			}
 			c.Output = end(c.Output)
+			rmu.Lock()
 			if i := slices.IndexFunc(results, func(x Check) bool { return x.Name == c.Name }); i >= 0 {
 				results[i] = c
 			} else {
 				results = append(results, c)
 			}
+			rmu.Unlock()
 		})
 		m.oneCheck.unlock()
 		if rerr != nil {
@@ -238,6 +255,14 @@ func (m *Manager) mergeWorktree(t *thread) {
 	// Verify the patch applies cleanly to the parent before mutating anything.
 	relPaths := patchPaths(patch, tree)
 	m.files.Lock()
+	m.mu.Lock()
+	aborted = t.stopping || m.closed
+	m.mu.Unlock()
+	if aborted || ctx.Err() != nil {
+		m.files.Unlock()
+		m.failMerge(t, tree, "Worktree changes were not merged because the thread was stopped.", nil)
+		return
+	}
 	checkErr := m.Worktrees.Apply(ctx, patch, true)
 	var applyErr error
 	if checkErr == nil {

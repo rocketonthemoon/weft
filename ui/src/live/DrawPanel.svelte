@@ -21,7 +21,7 @@
       board: draw.isBoard(e), text: draw.isText(e), frame: draw.isFrame(e), svg: e.localName === "svg", picture: e.localName === "img",
       x: p && whole(p.x + (on?.x ?? 0)), y: p && whole(p.y + (on?.y ?? 0)), w: Math.round(e.offsetWidth ?? draw.box(e).width / draw.cam.z), h: Math.round(e.offsetHeight ?? draw.box(e).height / draw.cam.z),
       fill: s.backgroundImage !== "none" ? "mixed" : hex(s.backgroundColor), colour: hex(s.color), radius: parseFloat(s.borderTopLeftRadius) || 0, border: parseFloat(s.borderTopWidth) || 0, line: hex(s.borderTopColor), opacity: Math.round(+s.opacity * 100), shadow: shadowOf(e, s.boxShadow),
-      font: plain(s.fontFamily), size: whole(parseFloat(s.fontSize)), weight: s.fontWeight, high: s.lineHeight === "normal" ? null : whole(parseFloat(s.lineHeight) / parseFloat(s.fontSize)), space: whole(parseFloat(s.letterSpacing) || 0), align: s.textAlign === "start" ? "left" : s.textAlign === "end" ? "right" : s.textAlign,
+      font: plain(s.fontFamily), size: whole(parseFloat(s.fontSize)), weight: s.fontWeight, high: s.lineHeight === "normal" || !parseFloat(s.fontSize) ? null : whole(parseFloat(s.lineHeight) / parseFloat(s.fontSize)), space: whole(parseFloat(s.letterSpacing) || 0), align: s.textAlign === "start" ? "left" : s.textAlign === "end" ? "right" : s.textAlign,
       gap: parseFloat(s.rowGap) || parseFloat(s.columnGap) || 0, pad: new Set([s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]).size > 1 ? "mixed" as const : parseFloat(s.paddingTop) || 0, cross: s.alignItems === "normal" ? "stretch" : s.alignItems, main: s.justifyContent === "normal" ? "flex-start" : s.justifyContent, sized: !!(e.style.width || e.style.height),
     };
   }
@@ -63,7 +63,7 @@
     const t = field(e);
     if (!t || (e.key !== "Enter" && e.key !== "Escape")) return;
     e.preventDefault();
-    if (e.key === "Escape") t.value = was;
+    if (e.key === "Escape") { e.stopPropagation(); t.value = was; }
     t.blur();
   }
   let byMouse = false; // a choice made with the mouse is done; with the keys the person may still go on

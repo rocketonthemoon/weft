@@ -96,29 +96,48 @@ export class Git {
 
   clear() {
     this.#epoch++;
+    this.#looking = null;
+    this.lost = false;
     this.now = null;
     this.log = [];
     this.message = "";
+    this.doing = "";
     this.requests = {};
     this.behind = false;
     this.#next = 0;
   }
 
-  look = () => (this.#looking ??= this.#look().then(() => { this.lost = false; }, (e) => { this.lost = true; throw e; }).finally(() => (this.#looking = null)));
+  look = () => {
+    if (this.#looking) return this.#looking;
+    const epoch = this.#epoch;
+    const p = this.#look()
+      .then(
+        () => { if (epoch === this.#epoch) this.lost = false; },
+        (e) => { if (epoch === this.#epoch) this.lost = true; throw e; },
+      )
+      .finally(() => { if (this.#looking === p) this.#looking = null; });
+    this.#looking = p;
+    return p;
+  };
   /** The last look failed. */
   lost = $state(false);
   async #look() {
+    const epoch = this.#epoch;
     const project = this.#on.project();
     const from = Date.now();
     this.#next = from + 60_000; // if it fails, not again at once
     const s = await this.ask<Status>("");
-    if (project !== this.#on.project()) return;
+    if (epoch !== this.#epoch || project !== this.#on.project()) return;
     this.#next = Date.now() + Math.max(2000, 10 * (Date.now() - from));
     const at = (x: Status | null) => x && (x.branch || x.commit);
     const was = this.now;
     if (!sameStatus(s, was)) this.now = s;
     this.tick++;
-    if (s.has === "yes" && (!was || was.commit !== s.commit || was.ahead !== s.ahead || was.upstream !== s.upstream)) this.log = await this.ask<Commit[]>("/log");
+    if (s.has === "yes" && (!was || was.commit !== s.commit || was.ahead !== s.ahead || was.upstream !== s.upstream)) {
+      const log = await this.ask<Commit[]>("/log");
+      if (epoch !== this.#epoch || project !== this.#on.project()) return;
+      this.log = log;
+    }
     if (!was || was.has !== "yes") return;
     if (was.commit && at(was) !== at(s)) this.#on.moved();
     // Files were written, or went back to how they were. A commit alone changes no file.
@@ -143,13 +162,16 @@ export class Git {
 
   /** Does what the person clicked, then looks again. */
   async act<T>(name: string, what: string, body: object = {}): Promise<T> {
+    const epoch = this.#epoch;
     this.doing = name;
     try {
       return await this.ask<T>(what, body);
     } finally {
-      this.doing = "";
-      await this.#looking?.catch(() => {});
-      await this.look().catch(() => {});
+      if (epoch === this.#epoch) {
+        this.doing = "";
+        await this.#looking?.catch(() => {});
+        if (epoch === this.#epoch) await this.look().catch(() => {});
+      }
     }
   }
 
@@ -162,28 +184,37 @@ export class Git {
   }
 
   async commit(skip: string[] = [], anyway = false) {
+    const epoch = this.#epoch;
     await this.act("commit", "/commit", { message: this.message, skip, anyway });
-    this.message = "";
+    if (epoch === this.#epoch) this.message = "";
   }
   async push() {
-    this.behind = (await this.act<{ behind: boolean }>("push", "/push")).behind;
-    return !this.behind;
+    const epoch = this.#epoch;
+    const { behind } = await this.act<{ behind: boolean }>("push", "/push");
+    if (epoch !== this.#epoch) return true;
+    this.behind = behind;
+    return !behind;
   }
   async pull() {
+    const epoch = this.#epoch;
     const r = await this.act<{ conflicts: boolean }>("pull", "/pull");
+    if (epoch !== this.#epoch) return true;
     this.behind = false;
     this.#on.moved();
     return !r.conflicts;
   }
   /** Continues a rebase. Returns whether there are new conflicts. */
   async goOn(anyway = false) {
+    const epoch = this.#epoch;
     const r = await this.act<{ conflicts: boolean }>("goon", "/goon", { anyway });
+    if (epoch !== this.#epoch) return false;
     this.#on.moved();
     return r.conflicts;
   }
   async cancel() {
+    const epoch = this.#epoch;
     await this.act("cancel", "/cancel");
-    this.#on.moved();
+    if (epoch === this.#epoch) this.#on.moved();
   }
   suggest = (agent: string, base = "") => this.ask<{ title: string; text: string }>("/suggest", { agent, base });
 }

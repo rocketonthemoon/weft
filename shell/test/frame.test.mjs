@@ -147,7 +147,7 @@ test("the tab of the open file is always in sight", async () => {
     const [row, tab] = [document.querySelector(".files"), document.querySelector(".files .tab.on")].map((e) => e.getBoundingClientRect());
     return tab.left >= row.left - 1 && tab.right <= row.right + 1;
   });
-  await until(async () => (await win.locator(".files .tab").count()) === 9 /* with the canvas */ && (await inside()), "the last tab");
+  await until(async () => (await win.locator(".files .tab").count()) === 10 /* with the canvas and artifact */ && (await inside()), "the last tab");
   await file("one-with-a-long-name.txt").click();
   await until(inside, "the first tab");
 });

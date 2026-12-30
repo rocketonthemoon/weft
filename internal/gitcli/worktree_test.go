@@ -3,6 +3,7 @@ package gitcli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -169,7 +170,7 @@ func TestParseNumstatZAndRollbackSnapshots(t *testing.T) {
 	if data, _ := os.ReadFile(orig); string(data) != "before" {
 		t.Fatalf("orig not restored: %q", data)
 	}
-	if info, err := os.Stat(orig); err != nil || info.Mode().Perm()&0o111 == 0 {
+	if info, err := os.Stat(orig); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
 		t.Fatalf("orig mode not restored: err=%v mode=%v", err, info.Mode())
 	}
 	if _, err := os.Stat(created); !os.IsNotExist(err) {

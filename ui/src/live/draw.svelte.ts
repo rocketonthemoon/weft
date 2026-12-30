@@ -8,7 +8,7 @@ import type { Code } from "./code.svelte.ts";
 import { MIN_ZOOM, type Camera } from "./canvas.ts";
 import type { Model } from "./editor.ts";
 import type { Colour } from "./design.svelte.ts";
-import { parts, tail, VOID, type Part, type Parts } from "./designText.ts";
+import { decodeEntities, parts, tail, VOID, type Part, type Parts } from "./designText.ts";
 import { meaning, styleText } from "./styleText.ts";
 
 export type Tool = "select" | "hand" | "frame" | "box" | "round" | "text";
@@ -140,6 +140,7 @@ export class Draw {
   #fresh = false; // the design was just opened, so all of it is shown
   #whole = false; // all of it shows, and that stays so when the canvas gets another size, until the person moves or zooms
   #size = { w: 0, h: 0 };
+  #openSeq = 0;
 
   constructor(on: { code: Code; project: () => number }) {
     this.#code = on.code;
@@ -152,13 +153,15 @@ export class Draw {
 
   /** Shows a design on the canvas. */
   async open(path: string) {
+    const seq = ++this.#openSeq;
+    const project = this.#project();
     const [shown, before] = [this.#code.shown, this.#code.path];
     await this.#code.open(path);
-    if (!this.#code.tabs.some((t) => t.path === path)) return;
+    if (seq !== this.#openSeq || project !== this.#project() || !this.#code.tabs.some((t) => t.path === path)) return;
     this.#code.shown = shown; // the canvas shows it, so its text stays where it was
     if (shown && before) this.#code.path = before;
     ({ replace: this.#replace, splice: this.#splice } = await import("./editor.ts"));
-    if (this.path === path) return;
+    if (seq !== this.#openSeq || project !== this.#project() || this.path === path) return;
     this.close();
     this.path = path;
     this.#fresh = !this.#cams.has(path);
@@ -167,6 +170,7 @@ export class Draw {
   }
   /** The app is on the canvas again. The design stays open as a file. */
   close() {
+    this.#openSeq++;
     this.stop?.();
     this.written();
     if (this.path) {
@@ -649,9 +653,16 @@ export class Draw {
     if (!file || this.#asked.has(url)) return;
     this.#asked.add(url);
     const path = this.path;
-    fetch(`/live/image?project=${this.#project()}&path=${encodeURIComponent(file)}`).then(async (r) => {
-      if (!r.ok || this.path !== path) return;
-      this.#keep(url, await r.blob());
+    const project = this.#project();
+    fetch(`/live/image?project=${project}&path=${encodeURIComponent(file)}`).then(async (r) => {
+      if (!r.ok || this.path !== path || this.#project() !== project) return;
+      const blob = await r.blob();
+      if (this.path !== path || this.#project() !== project) return;
+      const kept = this.#keep(url, blob);
+      if (this.path !== path || this.#project() !== project) {
+        URL.revokeObjectURL(kept);
+        return;
+      }
       if (this.doc) this.#fill(this.doc);
       this.#play();
       this.at++;
@@ -671,12 +682,14 @@ export class Draw {
     const dir = this.path.includes("/") ? this.path.slice(0, this.path.lastIndexOf("/") + 1) : "";
     const file = (f.name || "picture.png").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+/, "") || "picture.png";
     const path = this.path;
-    const r = await fetch(`/live/image?project=${this.#project()}&path=${encodeURIComponent(`${dir}images/${file}`)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    const project = this.#project();
+    const r = await fetch(`/live/image?project=${project}&path=${encodeURIComponent(`${dir}images/${file}`)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
     const said = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(said.error ?? "The picture could not be added.");
-    if (this.path !== path || !this.doc) return;
-    const url = this.#keep((said.path as string).slice(dir.length).split("/").map(encodeURIComponent).join("/"), f);
+    if (this.path !== path || this.#project() !== project || !this.doc) return;
     const size = await createImageBitmap(f).catch(() => ({ width: 300, height: 200 }));
+    if (this.path !== path || this.#project() !== project || !this.doc) return;
+    const url = this.#keep((said.path as string).slice(dir.length).split("/").map(encodeURIComponent).join("/"), f);
     const img = this.doc.createElement("img");
     img.alt = "";
     img.src = url;
@@ -1199,12 +1212,6 @@ export class Draw {
 }
 
 export interface ArtboardMeta { index: number; name: string; id?: string; width?: number; height?: number }
-
-const NAMED_ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" };
-const decodeEntities = (s: string) => s
-  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
-  .replace(/&(quot|apos|lt|gt|amp);/g, (all, k: string) => NAMED_ENTITIES[k] ?? all);
 
 const attrFromOpen = (open: string, attrs: { name: string; from: number; to: number }[], key: string): string | undefined => {
   const a = attrs.find((x) => x.name === key);

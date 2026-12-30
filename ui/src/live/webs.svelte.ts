@@ -142,24 +142,24 @@ export class Webs {
     const t = this.of(id);
     if (!t?.busy) return;
     t.taken = true;
-    this.#shell?.web("sound", id, true);
+    this.#shell?.web("sound", id, true).catch(() => {});
   }
   goOn(id: string) {
     const t = this.of(id);
     if (t) t.taken = false;
-    this.#shell?.web("sound", id, false);
+    this.#shell?.web("sound", id, false).catch(() => {});
   }
   close(id: string) {
     this.tabs = this.tabs.filter((t) => t.id !== id);
-    this.#shell?.web("close", id);
+    this.#shell?.web("close", id).catch(() => {});
   }
   end() {
     this.tabs = [];
-    this.#shell?.web("end");
+    this.#shell?.web("end").catch(() => {});
   }
   /** What the shell tells. */
   heard(m: PageMessage) {
-    if (!("name" in m)) return;
+    if (!("name" in m) || !m.name) return;
     const t = this.of(m.name);
     if (!t) return;
     if (m.kind === "web") Object.assign(t, { no: m.no, address: m.address || t.address, title: m.title === m.address ? "" : m.title, back: m.back, forward: m.forward, loading: m.loading });

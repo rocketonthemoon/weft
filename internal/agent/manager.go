@@ -1645,6 +1645,7 @@ func (m *Manager) stop(t *thread) {
 	for _, x := range m.helpers(t) {
 		m.stop(x)
 	}
+	hadDeps := t.h != nil && len(t.h.deps) > 0
 	m.cancelDeps(t)
 	if t.head.Parent != "" { // what still waits came from the agent that started it
 		t.queue = slices.DeleteFunc(t.queue, func(r Request) bool { return r.From != "" })
@@ -1668,6 +1669,14 @@ func (m *Manager) stop(t *thread) {
 		}
 		for i := range t.queue {
 			t.queue[i].Kept = true
+		}
+		if hadDeps && t.proc == nil {
+			t.head.Status = Idle
+			t.head.Stopping = false
+			m.headChanged(t)
+			m.save(t)
+			m.poke()
+			return
 		}
 		t.head.Stopping = len(t.queue) > 0 && !wasSigning
 		m.headChanged(t)

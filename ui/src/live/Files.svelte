@@ -113,7 +113,13 @@
     if (e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowUp") go(i - 1);
     else if (e.key === "ArrowRight" && item.dir) { if (open.get(path)) go(i + 1); else use(path, item); }
-    else if (e.key === "ArrowLeft") { if (item.dir && open.get(path)) use(path, item); else go(rows.findIndex((r) => r.path === path.slice(0, path.lastIndexOf("/")))); }
+    else if (e.key === "ArrowLeft") {
+      if (item.dir && open.get(path)) use(path, item);
+      else {
+        const slash = path.lastIndexOf("/");
+        if (slash >= 0) go(rows.findIndex((r) => r.path === path.slice(0, slash)));
+      }
+    }
     else if (e.key === "Enter" || e.key === " ") use(path, item);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(rows.length - 1);
@@ -256,7 +262,7 @@
       const { left } = await code.past<{ left: string[] }>("history/undo", { id: l.op });
       if (last === l) last = null;
       const was = drawn;
-      if (l.back) { await code.moved(...l.back); follow(was, ...l.back); }
+      if (l.back && !left.length) { await code.moved(...l.back); follow(was, ...l.back); }
       if (l.drawn && !left.length) onopen(l.drawn);
       if (left.length) onnote(`${left.join(", ")} changed since then, so weft left it alone.`);
       onwrote();
@@ -288,7 +294,7 @@
   <button class="icon" aria-label="New file" title="New file" onclick={() => (making = code.path.includes("/") ? code.path.slice(0, code.path.lastIndexOf("/") + 1) : "")}><i aria-hidden="true" class="codicon codicon-new-file"></i></button>
   <button class="icon" aria-label="Read the folders again" title="Read the folders again" onclick={() => { again(); }}><i aria-hidden="true" class="codicon codicon-refresh"></i></button></div>
 {#if making !== null}
-  <input use:focused aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") making = null; }} onblur={() => { if (!making?.trim()) making = null; }} />
+  <input use:focused aria-label="Name of the new file, with its folder" placeholder="folder/name.txt" spellcheck="false" bind:value={making} onkeydown={(e) => { if (e.key === "Enter") make(); else if (e.key === "Escape") { e.stopPropagation(); making = null; } }} onblur={() => { if (!making?.trim()) making = null; }} />
 {/if}
 {#if last}<div class="note" role="status"><span>{last.says}</span><button disabled={undoing} onclick={undo}>Undo</button><button class="icon shut" aria-label="Dismiss" title="Dismiss" disabled={undoing} onclick={() => (last = null)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>{/if}
 <!-- svelte-ignore a11y_interactive_supports_focus -->
