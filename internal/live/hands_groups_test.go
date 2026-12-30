@@ -44,6 +44,7 @@ func TestEveryToolAsks(t *testing.T) {
 		{"schedule", `{"text":"tell","every":"day","at":"09:00"}`, danger},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
+		{"page_audit", `{}`, looks},
 		{"design_list", `{}`, looks},
 		{"design_picture", `{"file":"design.weft"}`, looks},
 		{"page_log", `{}`, looks},

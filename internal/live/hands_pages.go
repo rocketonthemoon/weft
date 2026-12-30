@@ -177,13 +177,15 @@ func (s *Server) pageTools() {
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
 		})
-	add(s, "page_picture", "Take a picture of a page", looks, "PNG of a page (supports viewport, fullPage, element, scale).", nil,
+	add(s, "page_picture", "Take a picture of a page", looks, "PNG of a page (viewport, fullPage, element, scale, diff).", nil,
 		func(ctx context.Context, u use, in struct {
-			Page     string `json:"page,omitempty" about:"path; default: last"`
-			Viewport string `json:"viewport,omitempty" about:"WxH, e.g. 390x844"`
-			FullPage bool   `json:"fullPage,omitempty"`
-			Element  string `json:"element,omitempty" about:"id or selector"`
-			Scale    int    `json:"scale,omitempty" about:"1 or 2"`
+			Page      string `json:"page,omitempty" about:"path; default: last"`
+			Viewport  string `json:"viewport,omitempty" about:"WxH, e.g. 390x844"`
+			FullPage  bool   `json:"fullPage,omitempty"`
+			Element   string `json:"element,omitempty" about:"id or selector"`
+			Scale     int    `json:"scale,omitempty" about:"1 or 2"`
+			Baseline  string `json:"baseline,omitempty" one:"save|compare"`
+			CompareTo string `json:"compareTo,omitempty" about:"slot or file.weft#board"`
 		}) (tools.Result, error) {
 			if in.Scale != 0 && in.Scale != 1 && in.Scale != 2 {
 				return tools.Result{}, tools.Mistake("scale has to be 1 or 2.")
@@ -192,6 +194,10 @@ func (s *Server) pageTools() {
 				return tools.Result{}, err
 			}
 			return s.onPage(ctx, u, "picture", in)
+		})
+	add(s, "page_audit", "Audit a page", looks, "Layout, img, a11y, contrast checks.", nil,
+		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
+			return s.onPage(ctx, u, "audit", in)
 		})
 	add(s, "design_list", "List designs", looks, "Lists .weft files, or artboard metadata (name, size, count) in file.", nil,
 		func(ctx context.Context, u use, in struct {

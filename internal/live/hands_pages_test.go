@@ -102,6 +102,7 @@ func TestPageTools(t *testing.T) {
 	var logIn json.RawMessage
 	var doIn json.RawMessage
 	var picIn json.RawMessage
+	var auditIn json.RawMessage
 	var designListIn json.RawMessage
 	var designIn json.RawMessage
 	c := d.fakeWindow(func(what string, in json.RawMessage) string {
@@ -135,6 +136,9 @@ func TestPageTools(t *testing.T) {
 		case "picture":
 			picIn = append([]byte(nil), in...)
 			return `{"is":{"page":"/","text":"/ as it is now.","png":"iVBORw0KGgo="}}`
+		case "audit":
+			auditIn = append([]byte(nil), in...)
+			return `{"is":{"page":"/","text":"{\"ok\":true,\"total\":0}"}}`
 		case "design_list":
 			designListIn = append([]byte(nil), in...)
 			return `{"is":{"text":"{\"file\":\"design.weft\",\"count\":2,\"artboards\":[{\"index\":0,\"name\":\"A\",\"width\":1440,\"height\":900}]}"}}`
@@ -233,6 +237,24 @@ func TestPageTools(t *testing.T) {
 	d.has(d.ask(`tool page_picture {"viewport":"bad"}`), "viewport has to be WxH")
 	d.has(d.ask(`tool page_picture {"viewport":"50x50"}`), "between 200 and 4000")
 	d.has(d.ask(`tool page_picture {"scale":4}`), "scale has to be 1 or 2")
+	// PR-8 page_audit and page_picture baseline/compareTo forwarding and validation.
+	d.has(d.ask(`tool page_audit {"page":"/book"}`), `"ok":true`)
+	if !strings.Contains(string(auditIn), `"page":"/book"`) {
+		t.Errorf("page_audit did not forward page: %s", auditIn)
+	}
+	d.has(d.ask(`tool page_picture {"page":"/","baseline":"save","compareTo":"home"}`), "/ as it is now.")
+	for _, want := range []string{`"baseline":"save"`, `"compareTo":"home"`} {
+		if !strings.Contains(string(picIn), want) {
+			t.Errorf("page_picture did not forward %s: %s", want, picIn)
+		}
+	}
+	d.has(d.ask(`tool page_picture {"baseline":"compare","compareTo":"design.weft#Hero"}`), "/ as it is now.")
+	for _, want := range []string{`"baseline":"compare"`, `"compareTo":"design.weft#Hero"`} {
+		if !strings.Contains(string(picIn), want) {
+			t.Errorf("page_picture did not forward %s: %s", want, picIn)
+		}
+	}
+	d.has(d.ask(`tool page_picture {"baseline":"bogus"}`), "baseline has to be one of")
 	d.access(agent.AskAlways)
 	d.send(form)
 	if got := d.card(); !strings.Contains(got.Tool.Words, "Type “Ada” into field “Name”\nClick button “Send”") {

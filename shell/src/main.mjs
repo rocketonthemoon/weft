@@ -1,5 +1,5 @@
 // weft's desktop window.
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, session, screen, shell, webFrameMain, WebContentsView } from "electron";
 import { randomBytes } from "node:crypto";
 import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -496,6 +496,127 @@ function askPage(frame, what, args) {
   });
 }
 
+// Bounded in-memory baseline PNG ring for page_picture diffing (zero-dependency BGRA bitmap diff).
+const MAX_BASELINES = 20;
+const baselines = new Map();
+function saveBaseline(slot, pngBuf) {
+  const key = String(slot || "default").slice(0, 200);
+  if (baselines.has(key)) baselines.delete(key);
+  baselines.set(key, pngBuf);
+  while (baselines.size > MAX_BASELINES) baselines.delete(baselines.keys().next().value);
+  return key;
+}
+function diffBitmaps(beforeBuf, afterBuf) {
+  let imgA = nativeImage.createFromBuffer(beforeBuf);
+  let imgB = nativeImage.createFromBuffer(afterBuf);
+  if (imgA.isEmpty() || imgB.isEmpty()) throw new Error("Invalid PNG data for diff.");
+  const origA = imgA.getSize();
+  const origB = imgB.getSize();
+  const sizeMismatch = origA.width !== origB.width || origA.height !== origB.height;
+  let scaleMismatch = false;
+  if (sizeMismatch && origA.width > 0 && origA.height > 0 && origB.width > 0 && origB.height > 0) {
+    const rw = origB.width / origA.width;
+    const rh = origB.height / origA.height;
+    if (Math.abs(rw - rh) < 0.01 && rw > 0) {
+      scaleMismatch = true;
+      if (rw > 1) imgB = imgB.resize({ width: origA.width, height: origA.height, quality: "best" });
+      else imgA = imgA.resize({ width: origB.width, height: origB.height, quality: "best" });
+    }
+  }
+  const szA = imgA.getSize();
+  const szB = imgB.getSize();
+  const W = Math.max(szA.width, szB.width);
+  const H = Math.max(szA.height, szB.height);
+  const bmA = imgA.toBitmap();
+  const bmB = imgB.toBitmap();
+  const out = Buffer.alloc(W * H * 4);
+  const cell = W < 128 || H < 128 ? 16 : 32;
+  const cols = Math.ceil(W / cell);
+  const cellBounds = new Map();
+  const tol = 8;
+  let changed = 0;
+  for (let y = 0; y < H; y++) {
+    const inAY = y < szA.height;
+    const inBY = y < szB.height;
+    const rowA = y * szA.width * 4;
+    const rowB = y * szB.width * 4;
+    const rowOut = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      const inA = inAY && x < szA.width;
+      const inB = inBY && x < szB.width;
+      const oi = rowOut + x * 4;
+      let diff = false;
+      if (inA && inB) {
+        const ai = rowA + x * 4;
+        const bi = rowB + x * 4;
+        if (
+          Math.abs(bmA[ai] - bmB[bi]) > tol ||
+          Math.abs(bmA[ai + 1] - bmB[bi + 1]) > tol ||
+          Math.abs(bmA[ai + 2] - bmB[bi + 2]) > tol ||
+          Math.abs(bmA[ai + 3] - bmB[bi + 3]) > tol
+        ) diff = true;
+        if (!diff) {
+          const gray = Math.round((bmB[bi] * 0.114 + bmB[bi + 1] * 0.587 + bmB[bi + 2] * 0.299) * 0.3);
+          out[oi] = gray; out[oi + 1] = gray; out[oi + 2] = gray; out[oi + 3] = 255;
+        } else {
+          out[oi] = 255; out[oi + 1] = 0; out[oi + 2] = 255; out[oi + 3] = 255;
+        }
+      } else {
+        diff = true;
+        out[oi] = 64; out[oi + 1] = 0; out[oi + 2] = 255; out[oi + 3] = 255;
+      }
+      if (diff) {
+        changed++;
+        const ci = Math.floor(y / cell) * cols + Math.floor(x / cell);
+        let b = cellBounds.get(ci);
+        if (!b) cellBounds.set(ci, b = { x1: x, y1: y, x2: x + 1, y2: y + 1 });
+        else {
+          if (x < b.x1) b.x1 = x;
+          if (y < b.y1) b.y1 = y;
+          if (x + 1 > b.x2) b.x2 = x + 1;
+          if (y + 1 > b.y2) b.y2 = y + 1;
+        }
+      }
+    }
+  }
+  const total = W * H;
+  const changedPct = changed === 0 ? 0 : Math.max(0.01, Math.round((changed / total) * 10000) / 100);
+  if (changed === 0) {
+    return { changedPct: 0, dirtyRects: [], sizeMismatch, scaleMismatch, baselineSize: [origA.width, origA.height], currentSize: [origB.width, origB.height] };
+  }
+  const merged = [...cellBounds.values()].map((b) => ({ x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 }));
+  const gap = 16;
+  let didMerge = true;
+  while (didMerge) {
+    didMerge = false;
+    for (let i = 0; i < merged.length; i++) {
+      for (let j = i + 1; j < merged.length; j++) {
+        const a = merged[i], b = merged[j];
+        if (a.x <= b.x + b.w + gap && b.x <= a.x + a.w + gap && a.y <= b.y + b.h + gap && b.y <= a.y + a.h + gap) {
+          const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+          const x2 = Math.max(a.x + a.w, b.x + b.w), y2 = Math.max(a.y + a.h, b.y + b.h);
+          merged[i] = { x, y, w: x2 - x, h: y2 - y };
+          merged.splice(j, 1);
+          didMerge = true;
+          break;
+        }
+      }
+      if (didMerge) break;
+    }
+  }
+  merged.sort((a, b) => b.w * b.h - a.w * a.h);
+  const png = nativeImage.createFromBitmap(out, { width: W, height: H }).toPNG().toString("base64");
+  return {
+    changedPct,
+    dirtyRects: merged.slice(0, 8),
+    sizeMismatch,
+    scaleMismatch,
+    baselineSize: [origA.width, origA.height],
+    currentSize: [origB.width, origB.height],
+    png,
+  };
+}
+
 // An agent uses a page that the person sees. weft's page decides when, and says it to the person.
 ipcMain.handle("hands", async (e, what, name, m) => {
   if (!fromWeft(e)) return null;
@@ -505,6 +626,36 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name), m && typeof m === "object" ? m : undefined);
   if (what === "errors") return agentHands.errors(String(name), m && typeof m === "object" ? m : {});
+  if (what === "diff-picture") {
+    try {
+      const action = m?.action;
+      const slot = String(m?.slot || name || "default").slice(0, 200);
+      const currBuf = typeof m?.png === "string" && m.png ? Buffer.from(m.png, "base64") : null;
+      if (!currBuf || !currBuf.length) return { no: "Missing PNG data." };
+      if (action === "save") {
+        const img = nativeImage.createFromBuffer(currBuf);
+        if (img.isEmpty()) return { no: "Invalid PNG data." };
+        const sz = img.getSize();
+        const savedSlot = saveBaseline(slot, currBuf);
+        return { is: { slot: savedSlot, saved: true, size: [sz.width, sz.height], slots: baselines.size } };
+      }
+      if (action === "compare") {
+        let baseBuf;
+        if (typeof m?.comparePng === "string" && m.comparePng) {
+          baseBuf = Buffer.from(m.comparePng, "base64");
+        } else {
+          baseBuf = baselines.get(slot);
+          if (!baseBuf) return { no: `No baseline saved for "${slot}". Save one with baseline:"save".` };
+          baselines.delete(slot);
+          baselines.set(slot, baseBuf);
+        }
+        return { is: { slot, ...diffBitmaps(baseBuf, currBuf) } };
+      }
+      return { no: `Unknown diff-picture action: ${String(action)}` };
+    } catch (err) {
+      return { no: String(err?.message ?? err).slice(0, 300) };
+    }
+  }
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});

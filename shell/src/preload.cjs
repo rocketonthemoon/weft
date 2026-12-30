@@ -904,6 +904,7 @@ function reader() {
     return { is: false, empty };
   };
   let before = null;
+  let swapStyleTs = 0;
 
   return {
     // A part of the page at a time. most: how many letters. mode: "full" | "compact" | "interactive".
@@ -1210,6 +1211,255 @@ function reader() {
     },
     calm: () => ({ loaded: document.readyState !== "loading", whole: document.readyState === "complete", since: away ? 0 : performance.now() - changed, restless: restless(), title: line(document.title) }),
     has: (text) => hasTextDeep(text),
+    layoutAudit() {
+      const root = document.body;
+      if (!root) return { ok: true, total: 0 };
+      const vw = document.documentElement.clientWidth || innerWidth || 1280;
+      const vh = document.documentElement.clientHeight || innerHeight || 800;
+      const skipTag = /^(script|style|template|noscript|link|meta|br|wbr|option|optgroup|nextjs-portal|vite-error-overlay|astro-dev-toolbar|nuxt-devtools-frame)$/;
+      const interactiveTag = /^(a|button|input|select|textarea|summary|option|details|label)$/;
+      const interactiveRoles = /^(button|link|tab|menuitem|menuitemcheckbox|menuitemradio|option|checkbox|radio|switch|combobox|listbox|slider|textbox|searchbox|treeitem)$/;
+      const overlayRoles = /^(dialog|alertdialog|tooltip|menu|popover)$/;
+      const selOf = (el) => {
+        const tag = el.localName || "el";
+        const id = el.id ? `#${el.id}` : "";
+        const cls = typeof el.className === "string"
+          ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((c) => `.${c}`).join("")
+          : "";
+        return `${tag}${id}${cls}`.slice(0, 48);
+      };
+      const parseRgba = (s) => {
+        const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)$/i.exec(String(s ?? "").trim());
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      };
+      const blend = (fg, bg) => {
+        const a = fg[3];
+        return [
+          fg[0] * a + bg[0] * (1 - a),
+          fg[1] * a + bg[1] * (1 - a),
+          fg[2] * a + bg[2] * (1 - a),
+        ];
+      };
+      const lum = ([r, g, b]) => {
+        const ch = (v) => {
+          const x = Math.max(0, Math.min(255, v)) / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+      };
+      const bgOf = (el) => {
+        for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          const cs = getComputedStyle(cur);
+          if (cs.backgroundImage && /gradient|url\(/i.test(cs.backgroundImage)) return null;
+          const c = parseRgba(cs.backgroundColor);
+          if (c && c[3] >= 0.85) return c;
+        }
+        return [255, 255, 255, 1];
+      };
+      const isOverlay = (el, cs, r) => {
+        if (el.localName === "dialog" || overlayRoles.test(el.getAttribute("role") ?? "")) return true;
+        if (el.hasAttribute("data-overlay")) return true;
+        if (cs.position === "fixed" || cs.position === "sticky") return true;
+        if (cs.pointerEvents === "none") return true;
+        if (r.width >= vw * 0.8 && r.height >= vh * 0.8 && (cs.position === "absolute" || cs.position === "fixed")) return true;
+        return false;
+      };
+      const hasButtonLabel = (el) => {
+        if ((el.getAttribute("aria-label") ?? "").trim()) return true;
+        if ((el.getAttribute("title") ?? "").trim()) return true;
+        const by = el.getAttribute("aria-labelledby");
+        if (by && by.split(/\s+/).some((id) => (document.getElementById(id)?.textContent ?? "").trim())) return true;
+        if ((el.innerText || el.textContent || "").trim()) return true;
+        if (el.querySelector("img[alt]:not([alt=''])")) return true;
+        if (el.querySelector("svg title") && (el.querySelector("svg title")?.textContent ?? "").trim()) return true;
+        return false;
+      };
+      const hasOwnText = (el) => {
+        let out = "";
+        for (const n of el.childNodes) {
+          if (n.nodeType === 3 && n.data.trim()) out += n.data + " ";
+        }
+        return out.trim();
+      };
+      const counts = { overlap: 0, overflow: 0, img: 0, unlabeled: 0, clickable: 0, contrast: 0 };
+      const overlap = [];
+      const overflow = [];
+      const img = [];
+      const unlabeled = [];
+      const clickable = [];
+      const contrast = [];
+      const CAP = 6;
+
+      // 1. Document horizontal overflow.
+      const de = document.documentElement;
+      if (de.scrollWidth > de.clientWidth + 1) {
+        counts.overflow++;
+        overflow.push({ sel: "html", by: Math.round(de.scrollWidth - de.clientWidth) });
+      }
+
+      // 2. Broken / distorted images (checked even if broken <img> collapses to 0x0).
+      for (const el of root.querySelectorAll("img")) {
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden" || el.hidden) continue;
+        const src = (el.getAttribute("src") || el.currentSrc || "").trim();
+        if ((!src && !el.getAttribute("srcset")) || (el.complete && el.naturalWidth === 0)) {
+          counts.img++;
+          if (img.length < CAP) img.push({ sel: selOf(el), issue: "broken", src: src.slice(0, 60) });
+          continue;
+        }
+        if (el.naturalWidth > 0 && el.naturalHeight > 0 && !/^(cover|contain|none|scale-down)$/.test(cs.objectFit)) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) {
+            const nat = el.naturalWidth / el.naturalHeight;
+            const ren = r.width / r.height;
+            const ratio = Math.max(nat / ren, ren / nat);
+            if (ratio > 1.5) {
+              counts.img++;
+              if (img.length < CAP) img.push({ sel: selOf(el), issue: "distorted", ratio: Number(ratio.toFixed(2)) });
+            }
+          }
+        }
+      }
+
+      // 3. Single bounded walk for sibling overlap, element clipping, unlabeled buttons, clickables, and contrast.
+      const all = [root];
+      const nodes = root.querySelectorAll("*");
+      const limit = Math.min(nodes.length, 600);
+      for (let i = 0; i < limit; i++) all.push(nodes[i]);
+
+      for (const el of all) {
+        if (skipTag.test(el.localName) || el.closest("svg")) continue;
+        if (!seen(el)) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === "contents") continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+
+        // Horizontal clipping/overflow on containers.
+        if (el !== root && el.scrollWidth > el.clientWidth + 1 && (cs.overflowX === "hidden" || cs.overflowX === "clip")) {
+          counts.overflow++;
+          if (overflow.length < CAP) overflow.push({ sel: selOf(el), by: Math.round(el.scrollWidth - el.clientWidth), clip: true });
+        }
+
+        // Unlabeled icon buttons.
+        if ((el.localName === "button" || el.getAttribute("role") === "button") && !hasButtonLabel(el)) {
+          counts.unlabeled++;
+          if (unlabeled.length < CAP) unlabeled.push({ sel: selOf(el) });
+        }
+
+        // Non-semantic clickables (cursor: pointer on non-interactive element whose parent isn't already pointer).
+        if (
+          el !== root &&
+          !interactiveTag.test(el.localName) &&
+          !interactiveRoles.test(el.getAttribute("role") ?? "") &&
+          el.tabIndex < 0 &&
+          cs.cursor === "pointer" &&
+          cs.pointerEvents !== "none" &&
+          r.width >= 12 && r.height >= 12
+        ) {
+          const pcs = el.parentElement ? getComputedStyle(el.parentElement) : null;
+          if (!pcs || el.parentElement === root || pcs.cursor !== "pointer") {
+            counts.clickable++;
+            if (clickable.length < CAP) clickable.push({ sel: selOf(el), text: line(el.innerText || el.textContent, 24) });
+          }
+        }
+
+        // Rough WCAG contrast check on solid backgrounds.
+        const own = hasOwnText(el);
+        if (own && !el.matches?.(":disabled")) {
+          const fg = parseRgba(cs.color);
+          const bg = fg && fg[3] >= 0.1 ? bgOf(el) : null;
+          if (fg && bg) {
+            const l1 = lum(blend(fg, bg));
+            const l2 = lum(bg);
+            const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+            const fs = parseFloat(cs.fontSize) || 16;
+            const fw = parseInt(cs.fontWeight, 10) || 400;
+            const need = fs >= 24 || (fs >= 18.66 && fw >= 700) ? 3.0 : 4.5;
+            if (ratio < need) {
+              counts.contrast++;
+              if (contrast.length < CAP) contrast.push({ sel: selOf(el), ratio: Number(ratio.toFixed(2)), need, text: line(own, 20) });
+            }
+          }
+        }
+
+        // Sibling/icon overlap (>2px intersection) ignoring descendants and intentional overlays.
+        const kids = el.children;
+        if (kids.length >= 2) {
+          const vis = [];
+          const kLimit = Math.min(kids.length, 40);
+          for (let i = 0; i < kLimit; i++) {
+            const k = kids[i];
+            if (skipTag.test(k.localName) || !seen(k)) continue;
+            const kcs = getComputedStyle(k);
+            if (kcs.display === "contents") continue;
+            const kr = k.getBoundingClientRect();
+            if (kr.width < 4 || kr.height < 4) continue;
+            if (isOverlay(k, kcs, kr)) continue;
+            vis.push({ el: k, cs: kcs, r: kr });
+          }
+          for (let i = 0; i < vis.length; i++) {
+            for (let j = i + 1; j < vis.length; j++) {
+              const a = vis[i], b = vis[j];
+              if (a.cs.display === "inline" && b.cs.display === "inline" && !a.el.querySelector("img,svg") && !b.el.querySelector("img,svg")) continue;
+              const ix = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+              const iy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+              if (ix > 2 && iy > 2) {
+                counts.overlap++;
+                if (overlap.length < CAP) overlap.push({ a: selOf(a.el), b: selOf(b.el), px: `${Math.round(ix)}x${Math.round(iy)}` });
+              }
+            }
+          }
+        }
+      }
+
+      const total = Object.values(counts).reduce((s, n) => s + n, 0);
+      const out = { ok: total === 0, total };
+      if (overlap.length) out.overlap = overlap;
+      if (overflow.length) out.overflow = overflow;
+      if (img.length) out.img = img;
+      if (unlabeled.length) out.unlabeled = unlabeled;
+      if (clickable.length) out.clickable = clickable;
+      if (contrast.length) out.contrast = contrast;
+      if (Object.keys(counts).some((k) => counts[k] > CAP)) out.more = true;
+      const keys = ["overlap", "overflow", "img", "unlabeled", "clickable", "contrast"];
+      while (JSON.stringify(out).length > 1600) {
+        let longest = "";
+        for (const k of keys) if (out[k]?.length && (!longest || out[k].length > out[longest].length)) longest = k;
+        if (!longest) break;
+        out[longest].pop();
+        if (!out[longest].length) delete out[longest];
+        out.more = true;
+      }
+      return out;
+    },
+    swapStyle(href) {
+      const ts = Math.max(Date.now(), (swapStyleTs || 0) + 1);
+      swapStyleTs = ts;
+      const list = (Array.isArray(href) ? href : href ? [href] : [])
+        .map((s) => String(s ?? "").replace(/\\/g, "/").split(/[?#]/)[0].trim())
+        .filter(Boolean);
+      const matchTarget = (u) => {
+        if (!list.length) return true;
+        const p = u.pathname;
+        return list.some((t) => {
+          const clean = t.startsWith("./") ? t.slice(2) : t;
+          const abs = clean.startsWith("/") ? clean : `/${clean}`;
+          return p === abs || p.endsWith(`/${clean.replace(/^\/+/, "")}`);
+        });
+      };
+      let swapped = 0;
+      for (const link of document.querySelectorAll('link[rel="stylesheet"][href]')) {
+        if (link.disabled) continue;
+        const u = URL.parse(link.href);
+        if (!u || u.origin !== location.origin || !matchTarget(u)) continue;
+        u.searchParams.set("weft", String(ts));
+        link.href = u.toString();
+        swapped++;
+      }
+      return { swapped };
+    },
   };
 }
 

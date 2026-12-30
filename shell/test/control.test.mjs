@@ -919,6 +919,78 @@ test("PR-7 responsive and fullPage page_picture", async () => {
   assert.ok(elPngs[0].width > 0 && elPngs[0].height > 0 && elPngs[0].height < 200, `expected #out element PNG smaller than viewport, got ${elPngs[0].width}x${elPngs[0].height}`);
 });
 
+test("PR-8 page_audit, pixel diff, and CSS hot-swap", async () => {
+  const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
+    const b = Buffer.from(m[1], "base64");
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length };
+  });
+  const cssPath = path.join(project, "pr8.css");
+  const htmlPath = path.join(project, "audit.html");
+  writeFileSync(cssPath, "body { margin: 0; background: rgb(255, 255, 255); color: #111; }");
+  writeFileSync(htmlPath, `<!doctype html><title>Audit</title>
+<link rel="stylesheet" href="/pr8.css">
+<div style="position:relative;height:80px">
+  <div id="ovA" style="position:absolute;left:10px;top:10px;width:100px;height:40px;background:#ddd">A</div>
+  <div id="ovB" style="position:absolute;left:60px;top:20px;width:100px;height:40px;background:#bbf">B</div>
+</div>
+<div id="wide" style="width:1600px;height:20px;background:#eee">wide</div>
+<img id="brokenImg" src="/missing-pr8.png" alt="missing">
+<button id="iconBtn"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button>
+<div id="fakeBtn" style="cursor:pointer;width:120px;height:30px">Fake button</div>
+<p id="lowContrast" style="color:#cccccc;background:#ffffff;font-size:14px">Faint text</p>
+<div style="height:2400px"></div>
+<script>window.__pr8State = "kept-42";</script>`);
+
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/audit.html"}');
+  await page("Audit").locator("#brokenImg").waitFor();
+
+  // 1. page_audit detects overlap, overflow, broken img, unlabeled icon button, non-semantic clickable, contrast.
+  const auditRaw = await ask('tool page_audit {"page":"/audit.html"}');
+  const jsonMatch = auditRaw.match(/\{[\s\S]*\}/);
+  assert.ok(jsonMatch, `expected JSON from page_audit, got: ${auditRaw}`);
+  assert.ok(jsonMatch[0].length < 1800, `page_audit JSON should stay compact (<1800 chars), got ${jsonMatch[0].length}`);
+  const audit = JSON.parse(jsonMatch[0]);
+  assert.equal(audit.ok, false);
+  assert.ok(audit.overlap?.length > 0, `expected overlap flag in ${jsonMatch[0]}`);
+  assert.ok(audit.overflow?.length > 0, `expected overflow flag in ${jsonMatch[0]}`);
+  assert.ok(audit.img?.some((x) => x.issue === "broken"), `expected broken img flag in ${jsonMatch[0]}`);
+  assert.ok(audit.unlabeled?.length > 0, `expected unlabeled icon button flag in ${jsonMatch[0]}`);
+  assert.ok(audit.clickable?.length > 0, `expected non-semantic clickable flag in ${jsonMatch[0]}`);
+
+  // 2. Pixel diff: baseline save -> compare identical (0%, no PNG) -> shift -> compare (>0%, dirtyRects + diff PNG).
+  const saved = await ask('tool page_picture {"page":"/audit.html","baseline":"save","compareTo":"pr8"}');
+  assert.match(saved, /Saved baseline "pr8"/);
+  const same = await ask('tool page_picture {"page":"/audit.html","baseline":"compare","compareTo":"pr8"}');
+  assert.match(same, /No visual diff vs "pr8" \(0%\)/);
+  assert.equal(pngsFrom(same).length, 0, `expected no diff PNG at 0%, got ${pngsFrom(same).length}`);
+
+  await ask('tool page_run {"page":"/audit.html","code":"document.getElementById(\'ovB\').style.left=\'240px\'; document.getElementById(\'ovB\').style.background=\'#ff0055\'; return true;"}');
+  const diff = await ask('tool page_picture {"page":"/audit.html","baseline":"compare","compareTo":"pr8"}');
+  const pctMatch = /Diff vs "pr8": ([\d.]+)% changed/.exec(diff);
+  assert.ok(pctMatch && Number(pctMatch[1]) > 0, `expected >0% diff, got: ${diff}`);
+  assert.match(diff, /dirtyRects=\[\{/);
+  assert.equal(pngsFrom(diff).length, 1, `expected diff PNG when changedPct > 0, got: ${diff}`);
+
+  // 3. CSS hot-swap preserves scrollTop and JS state without hard reload.
+  await page("Audit").locator("body").evaluate(() => { window.scrollTo(0, 420); window.__pr8State = "kept-after-scroll"; });
+  writeFileSync(cssPath, "body { margin: 0; background: rgb(230, 244, 255); color: #111; }");
+  const frameName = await win.locator('iframe[aria-label="Audit"]').getAttribute("name");
+  assert.ok(frameName, "expected iframe name for Audit");
+  const swapRes = await win.evaluate((name) => window.weftShell.ask(name, "swapStyle", ["pr8.css"]), frameName);
+  assert.deepEqual(swapRes, { swapped: 1 });
+  const linkHref = await page("Audit").locator('link[rel="stylesheet"]').getAttribute("href");
+  assert.match(linkHref, /[?&]weft=\d+/);
+  await until(async () => (await page("Audit").locator("body").evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(230, 244, 255)", "CSS hot-swap background did not apply");
+  const kept = await page("Audit").locator("body").evaluate(() => ({ scrollY: window.scrollY, state: window.__pr8State }));
+  assert.equal(kept.state, "kept-after-scroll");
+  assert.ok(kept.scrollY >= 300, `expected scrollY preserved (>=300), got ${kept.scrollY}`);
+
+  await ask('tool canvas {"remove":["/audit.html"]}');
+  rmSync(htmlPath, { force: true });
+  rmSync(cssPath, { force: true });
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");
