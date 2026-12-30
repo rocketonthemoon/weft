@@ -6,6 +6,8 @@
   import {
     ApiError,
     answerGate,
+    fetchDocMarkdown,
+    getDocUrl,
     getProjectImageUrl,
     getThreadImageUrl,
     getThreadReferencedImageUrl,
@@ -40,6 +42,9 @@
   const MAX_EDGE_PX = 1600;
   const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
   const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+  const DOC_MD_RE = /\.(md|markdown)$/i;
+  const DOC_PDF_RE = /\.pdf$/i;
+  const DOC_DOCX_RE = /\.docx$/i;
   const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
   const EXT_MIME_MAP: Record<string, string> = {
     png: "image/png",
@@ -153,6 +158,22 @@
   let failedImages = $state<Record<string, boolean>>({});
   let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
   let lightboxZoom = $state(false);
+  interface DocSheetState {
+    kind: "md" | "pdf" | "docx";
+    name: string;
+    path: string;
+    apiPath: string;
+    threadId?: string;
+    loading?: boolean;
+    error?: string;
+    text?: string;
+    size?: number;
+    redacted?: boolean;
+  }
+  let docSheet = $state<DocSheetState | null>(null);
+  let docAbort: AbortController | null = null;
+  let docCopied = $state(false);
+  let docCopyTimer = 0;
   let sendingQuick = $state(false);
 
   const threadDiffPaths = $derived.by(() => {
@@ -227,20 +248,152 @@
     }
   }
 
+  function resolveDocTarget(cleaned: string): { apiPath: string; threadId?: string } | null {
+    const rel = toRelativeProjectPath(cleaned);
+    if (rel) return { apiPath: rel };
+    if (
+      cleaned.startsWith("/") &&
+      !cleaned.endsWith("/") &&
+      !cleaned.split("/").slice(1).some((seg) => !seg || seg === "." || seg === "..")
+    ) {
+      return { apiPath: cleaned, threadId: thread.id };
+    }
+    return null;
+  }
+
+  function closeDocSheet() {
+    docAbort?.abort();
+    docAbort = null;
+    docSheet = null;
+    docCopied = false;
+  }
+
+  async function openMarkdownSheet(name: string, rawPath: string, target: { apiPath: string; threadId?: string }) {
+    docAbort?.abort();
+    const ac = new AbortController();
+    docAbort = ac;
+    docCopied = false;
+    docSheet = {
+      kind: "md",
+      name,
+      path: rawPath,
+      apiPath: target.apiPath,
+      threadId: target.threadId,
+      loading: true,
+    };
+    try {
+      const res = await fetchDocMarkdown(target.apiPath, target.threadId, ac.signal);
+      if (docAbort !== ac) return;
+      docSheet = {
+        kind: "md",
+        name: res.name || name,
+        path: rawPath,
+        apiPath: target.apiPath,
+        threadId: target.threadId,
+        loading: false,
+        text: res.text,
+        size: res.size,
+        redacted: res.redacted,
+      };
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 423) {
+        closeDocSheet();
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        closeDocSheet();
+        onunauthorized?.();
+        return;
+      }
+      if (docAbort === ac) {
+        docSheet = {
+          kind: "md",
+          name,
+          path: rawPath,
+          apiPath: target.apiPath,
+          threadId: target.threadId,
+          loading: false,
+          error: err instanceof Error ? err.message : "Could not load document.",
+        };
+      }
+    }
+  }
+
+  async function copyDocText() {
+    if (!docSheet?.text) return;
+    try {
+      await navigator.clipboard.writeText(docSheet.text);
+      docCopied = true;
+      window.clearTimeout(docCopyTimer);
+      docCopyTimer = window.setTimeout(() => {
+        docCopied = false;
+      }, 1600);
+    } catch {
+      showCopyNotice("Could not copy text");
+    }
+  }
+
+  function isPreviewableDocPath(p: string): boolean {
+    const c = cleanFilePath(p);
+    return IMAGE_EXT_RE.test(c) || DOC_MD_RE.test(c) || DOC_PDF_RE.test(c) || DOC_DOCX_RE.test(c);
+  }
+
+  function docPathIcon(p: string): string {
+    const c = cleanFilePath(p);
+    if (IMAGE_EXT_RE.test(c)) return "file-media";
+    if (DOC_PDF_RE.test(c)) return "file-pdf";
+    if (DOC_MD_RE.test(c)) return "book";
+    return "file";
+  }
+
+  function docPathActionTitle(p: string): string {
+    const c = cleanFilePath(p);
+    if (IMAGE_EXT_RE.test(c)) return `Preview ${p}`;
+    if (DOC_MD_RE.test(c)) return `Read ${p}`;
+    if (DOC_PDF_RE.test(c)) return `Open ${p}`;
+    if (DOC_DOCX_RE.test(c)) return `Download ${p}`;
+    return hasThreadDiff(p) ? `Open diff for ${p}` : `Copy ${p}`;
+  }
+
   async function handleFileChipClick(path: string) {
     const cleaned = cleanFilePath(path);
     if (IMAGE_EXT_RE.test(cleaned)) {
-      const rel = toRelativeProjectPath(cleaned);
-      if (rel) {
-        openLightbox(getProjectImageUrl(rel), rel, cleaned);
+      const target = resolveDocTarget(cleaned);
+      if (target) {
+        if (target.threadId) {
+          openLightbox(getThreadReferencedImageUrl(target.threadId, target.apiPath), baseName(cleaned), cleaned);
+        } else {
+          openLightbox(getProjectImageUrl(target.apiPath), target.apiPath, cleaned);
+        }
         return;
       }
-      if (
-        cleaned.startsWith("/") &&
-        !cleaned.endsWith("/") &&
-        !cleaned.split("/").slice(1).some((seg) => !seg || seg === "." || seg === "..")
-      ) {
-        openLightbox(getThreadReferencedImageUrl(thread.id, cleaned), baseName(cleaned), cleaned);
+      await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
+      return;
+    }
+    if (DOC_MD_RE.test(cleaned)) {
+      const target = resolveDocTarget(cleaned);
+      if (target) {
+        void openMarkdownSheet(baseName(cleaned), cleaned, target);
+        return;
+      }
+      await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
+      return;
+    }
+    if (DOC_PDF_RE.test(cleaned)) {
+      const target = resolveDocTarget(cleaned);
+      if (target) {
+        docSheet = { kind: "pdf", name: baseName(cleaned), path: cleaned, apiPath: target.apiPath, threadId: target.threadId };
+        return;
+      }
+      await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
+      return;
+    }
+    if (DOC_DOCX_RE.test(cleaned)) {
+      const target = resolveDocTarget(cleaned);
+      if (target) {
+        docSheet = { kind: "docx", name: baseName(cleaned), path: cleaned, apiPath: target.apiPath, threadId: target.threadId };
         return;
       }
       await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
@@ -843,6 +996,7 @@
         clearAtFetch();
         failedImages = {};
         lightbox = null;
+        closeDocSheet();
         copyNotice = "";
         copiedEntryId = null;
         closeFilePicker();
@@ -1969,7 +2123,7 @@
                 <button
                   class="file-tag mono"
                   type="button"
-                  title={IMAGE_EXT_RE.test(f) ? `Preview ${f}` : hasThreadDiff(f) ? `Open diff for ${f}` : `Copy ${f}`}
+                  title={docPathActionTitle(f)}
                   onclick={() => void handleFileChipClick(f)}
                 >{f}</button>
               {/each}
@@ -2115,14 +2269,14 @@
                 <pre class="tool-pre mono">{t.command}</pre>
               {/if}
               {#if t.path}
-                {#if IMAGE_EXT_RE.test(t.path)}
+                {#if isPreviewableDocPath(t.path)}
                   <button
                     class="tool-path mono tool-path-img"
                     type="button"
-                    title="Preview {t.path}"
+                    title={docPathActionTitle(t.path)}
                     onclick={() => void handleFileChipClick(t.path ?? "")}
                   >
-                    <i aria-hidden="true" class="codicon codicon-file-media"></i>
+                    <i aria-hidden="true" class="codicon codicon-{docPathIcon(t.path)}"></i>
                     <span>{t.path}</span>
                   </button>
                 {:else}
@@ -3254,6 +3408,148 @@
         <button class="btn btn-primary" type="button" onclick={closeFilePicker}>Done</button>
       </div>
     </div>
+  </MobileSheet>
+{/if}
+
+{#if docSheet}
+  <MobileSheet label={docSheet.name} onclose={closeDocSheet}>
+    {#if docSheet.kind === "md"}
+      {@const dlUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      {@const showDiffBtn = hasThreadDiff(docSheet.path)}
+      <div class="doc-sheet">
+        <div class="doc-sub">
+          <i aria-hidden="true" class="codicon codicon-book"></i>
+          <span>Markdown</span>
+          {#if docSheet.size !== undefined}
+            <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+          {/if}
+          {#if docSheet.redacted}
+            <span class="pill warn">Redacted</span>
+          {/if}
+        </div>
+        <div class="doc-actions">
+          <button
+            class="btn doc-act-btn"
+            type="button"
+            disabled={!docSheet.text}
+            onclick={() => void copyDocText()}
+          >
+            <i aria-hidden="true" class="codicon codicon-{docCopied ? 'check' : 'copy'}"></i>
+            <span>{docCopied ? "Copied" : "Copy"}</span>
+          </button>
+          <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
+            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+            <span>Download</span>
+          </a>
+          {#if showDiffBtn}
+            <button
+              class="btn doc-act-btn"
+              type="button"
+              onclick={() => {
+                const p = docSheet?.path ?? "";
+                closeDocSheet();
+                if (p) ondiffs(p);
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-diff"></i>
+              <span>Diff</span>
+            </button>
+          {/if}
+        </div>
+        {#if docSheet.loading}
+          <p class="doc-note">Loading document…</p>
+        {:else if docSheet.error}
+          <p class="doc-err" role="alert">{docSheet.error}</p>
+        {:else if docSheet.text !== undefined}
+          <div class="doc-md-body">
+            <Says text={docSheet.text} />
+          </div>
+        {/if}
+        <div class="doc-foot">
+          <button
+            class="doc-copy-path"
+            type="button"
+            onclick={() => {
+              const p = docSheet?.path ?? "";
+              if (p) void copyPathWithNotice(p);
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-copy"></i>
+            <span>Copy path</span>
+          </button>
+        </div>
+      </div>
+    {:else if docSheet.kind === "pdf"}
+      {@const viewUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId })}
+      {@const dlUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      <div class="doc-sheet">
+        <div class="doc-hero">
+          <i aria-hidden="true" class="codicon codicon-file-pdf doc-hero-ico"></i>
+          <div class="doc-hero-meta">
+            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
+            <span class="doc-note">Opens in your device's PDF viewer.</span>
+          </div>
+        </div>
+        <div class="doc-actions stack">
+          <a
+            class="btn btn-primary doc-act-btn"
+            href={viewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <i aria-hidden="true" class="codicon codicon-link-external"></i>
+            <span>Open PDF</span>
+          </a>
+          <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
+            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+            <span>Download</span>
+          </a>
+        </div>
+        <div class="doc-foot">
+          <button
+            class="doc-copy-path"
+            type="button"
+            onclick={() => {
+              const p = docSheet?.path ?? "";
+              if (p) void copyPathWithNotice(p);
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-copy"></i>
+            <span>Copy path</span>
+          </button>
+        </div>
+      </div>
+    {:else}
+      {@const dlUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
+      <div class="doc-sheet">
+        <div class="doc-hero">
+          <i aria-hidden="true" class="codicon codicon-file doc-hero-ico"></i>
+          <div class="doc-hero-meta">
+            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
+            <span class="doc-note">Word documents open in Files or Quick Look on your device.</span>
+          </div>
+        </div>
+        <div class="doc-actions stack">
+          <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
+            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+            <span>Download / Open</span>
+          </a>
+        </div>
+        <div class="doc-foot">
+          <button
+            class="doc-copy-path"
+            type="button"
+            onclick={() => {
+              const p = docSheet?.path ?? "";
+              if (p) void copyPathWithNotice(p);
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-copy"></i>
+            <span>Copy path</span>
+          </button>
+        </div>
+      </div>
+    {/if}
   </MobileSheet>
 {/if}
 
@@ -5542,6 +5838,129 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .doc-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .doc-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .doc-sub i {
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .doc-size {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .doc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .doc-actions.stack {
+    flex-direction: column;
+  }
+
+  .doc-act-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 14px;
+    text-decoration: none;
+  }
+
+  .doc-md-body {
+    max-height: 52dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px;
+    background: var(--well);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    font-size: 14px;
+  }
+
+  .doc-hero {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--raised);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+  }
+
+  .doc-hero-ico {
+    font-size: 24px;
+    color: var(--ink-2);
+    flex: none;
+    margin-top: 2px;
+  }
+
+  .doc-hero-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .doc-hero-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-hi);
+    overflow-wrap: anywhere;
+  }
+
+  .doc-note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--ink-2);
+  }
+
+  .doc-err {
+    margin: 0;
+    font-size: 13px;
+    color: var(--madder);
+  }
+
+  .doc-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
+  }
+
+  .doc-copy-path {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  .doc-copy-path:hover,
+  .doc-copy-path:active {
+    color: var(--ink-hi);
   }
 
   /* Keep landscape menu caps after base popover rules so they win the cascade. */

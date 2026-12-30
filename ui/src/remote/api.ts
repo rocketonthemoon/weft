@@ -571,6 +571,31 @@ export function getThreadReferencedImageUrl(threadId: string, absPath: string): 
   return `/remote/api/file/raw?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(absPath)}`;
 }
 
+export interface RemoteDocJsonResponse {
+  name: string;
+  size: number;
+  text: string;
+  redacted: boolean;
+}
+
+export function getDocUrl(
+  filePath: string,
+  opts: { threadId?: string; download?: boolean; format?: "json" } = {},
+): string {
+  const params = new URLSearchParams();
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  params.set("path", filePath);
+  if (opts.download) params.set("download", "1");
+  if (opts.format) params.set("format", opts.format);
+  return `/remote/api/file/doc?${params.toString()}`;
+}
+
+export const fetchDocMarkdown = (filePath: string, threadId?: string, signal?: AbortSignal) =>
+  request<RemoteDocJsonResponse>("GET", getDocUrl(filePath, { threadId, format: "json" }), {
+    signal,
+    timeoutMs: 20000,
+  });
+
 export async function fetchThreadImageBlob(
   threadId: string,
   entryId: number,

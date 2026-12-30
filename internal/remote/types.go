@@ -42,6 +42,10 @@ const (
 
 	// MaxProjectImageBytes caps a single project image served over GET /remote/api/file/raw (10 MiB).
 	MaxProjectImageBytes = 10 << 20
+	// MaxDocTextBytes caps a single Markdown document served over GET /remote/api/file/doc (2 MiB).
+	MaxDocTextBytes = 2 << 20
+	// MaxDocBinaryBytes caps a single PDF/DOCX document served over GET /remote/api/file/doc (20 MiB).
+	MaxDocBinaryBytes = 20 << 20
 
 	// ScopeRead allows status, project list, thread reading, redacted diffs, and opt-in screenshots.
 	ScopeRead = "read"
@@ -60,6 +64,8 @@ var (
 	ErrGateGone = errors.New("gate is no longer waiting for an answer")
 	// ErrProjectImageTooLarge is returned when a requested project image exceeds MaxProjectImageBytes.
 	ErrProjectImageTooLarge = errors.New("image is larger than 10 MB")
+	// ErrDocTooLarge is returned when a requested document exceeds its size limit.
+	ErrDocTooLarge = errors.New("document is too large")
 	// ErrForbiddenPath is returned when a requested path is blocked for remote access.
 	ErrForbiddenPath = errors.New("file path is not allowed")
 )
@@ -478,6 +484,7 @@ type Host interface {
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
 	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
 	ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error)
+	ReadDocument(ctx context.Context, threadID, filePath string, maxBytes int64) ([]byte, string, error)
 	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)

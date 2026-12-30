@@ -226,6 +226,27 @@ func (f *fakeHost) ReadThreadReferencedImage(_ context.Context, threadID, absPat
 	}
 }
 
+func (f *fakeHost) ReadDocument(_ context.Context, threadID, filePath string, _ int64) ([]byte, string, error) {
+	if threadID != "" {
+		if threadID == "t1" && filePath == "/Users/alice/Desktop/notes.md" {
+			return []byte("# Notes\n\nAPI key: sk-ant-abcdefghijklmnop1234\n"), "notes.md", nil
+		}
+		return nil, "", ErrForbiddenPath
+	}
+	switch filePath {
+	case "docs/guide.md":
+		return []byte("# Guide\n\ntoken=ghp_123456789012345678901234\n"), "guide.md", nil
+	case "docs/report.pdf":
+		return []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"), "report.pdf", nil
+	case "docs/fake.pdf":
+		return []byte("<html>not a pdf</html>"), "fake.pdf", nil
+	case "docs/spec.docx":
+		return []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}, "spec.docx", nil
+	default:
+		return nil, "", os.ErrNotExist
+	}
+}
+
 func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
 	return UploadResult{Path: ".weft/uploads/" + name, Name: name, Size: len(data)}, nil
 }
@@ -1712,5 +1733,65 @@ func TestFileRawThreadReferencedRoute(t *testing.T) {
 	// SVG -> 415.
 	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/icon.svg"), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("svg = %d, want 415", rr.Code)
+	}
+}
+
+func TestFileDocRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/guide.md", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /file/doc = %d, want 401", rr.Code)
+	}
+	// Valid .md JSON -> 200 redacted.
+	rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/guide.md&format=json", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("md json = %d: %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "ghp_") {
+		t.Fatalf("expected secret redacted, got %s", rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"redacted":true`) {
+		t.Fatalf("expected redacted:true, got %s", rr.Body.String())
+	}
+	// Valid thread-referenced .md in $HOME -> 200 redacted.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/notes.md")+"&format=json", readTok, nil, nil)
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "sk-ant-") {
+		t.Fatalf("thread md = %d %s", rr.Code, rr.Body.String())
+	}
+	// Unreferenced $HOME .md -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/secret.md"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("unreferenced md = %d, want 403", rr.Code)
+	}
+	// Valid .pdf -> 200 inline application/pdf with strict headers.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/report.pdf", readTok, nil, nil)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("valid pdf = %d ct=%q", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "inline;") {
+		t.Fatalf("pdf disposition = %q, want inline", rr.Header().Get("Content-Disposition"))
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" || rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing security headers on pdf")
+	}
+	// Fake .pdf with wrong magic bytes -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/fake.pdf", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("fake pdf = %d, want 415", rr.Code)
+	}
+	// Valid .docx -> 200 ALWAYS attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/spec.docx", readTok, nil, nil)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+		t.Fatalf("valid docx = %d ct=%q", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("docx disposition = %q, want attachment", rr.Header().Get("Content-Disposition"))
+	}
+	// Disallowed extensions (.html, .svg) -> 415.
+	for _, bad := range []string{"docs/page.html", "docs/icon.svg", "docs/run.js"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("disallowed doc %q = %d, want 415", bad, rr.Code)
+		}
 	}
 }

@@ -1128,7 +1128,7 @@ func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send 
 	return err
 }
 
-func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+func (h remoteHost) readProjectFile(relPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
 	if relPath == "" || len(relPath) > 512 ||
 		strings.ContainsRune(relPath, 0) ||
 		strings.ContainsRune(relPath, '\\') ||
@@ -1171,17 +1171,21 @@ func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte,
 	if info.IsDir() {
 		return nil, os.ErrNotExist
 	}
-	if info.Size() > remote.MaxProjectImageBytes {
-		return nil, remote.ErrProjectImageTooLarge
+	if info.Size() > maxBytes {
+		return nil, tooLargeErr
 	}
-	data, err := io.ReadAll(io.LimitReader(f, remote.MaxProjectImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > remote.MaxProjectImageBytes {
-		return nil, remote.ErrProjectImageTooLarge
+	if int64(len(data)) > maxBytes {
+		return nil, tooLargeErr
 	}
 	return data, nil
+}
+
+func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+	return h.readProjectFile(relPath, remote.MaxProjectImageBytes, remote.ErrProjectImageTooLarge)
 }
 
 func isPathWordByte(b byte) bool {
@@ -1275,7 +1279,7 @@ func hasDotSegment(rel string) bool {
 	return false
 }
 
-func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error) {
+func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
 	if absPath == "" || len(absPath) > 1024 ||
 		strings.ContainsRune(absPath, 0) ||
 		strings.ContainsRune(absPath, '\\') ||
@@ -1379,17 +1383,37 @@ func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, abs
 	if info.IsDir() {
 		return nil, os.ErrNotExist
 	}
-	if info.Size() > remote.MaxProjectImageBytes {
-		return nil, remote.ErrProjectImageTooLarge
+	if info.Size() > maxBytes {
+		return nil, tooLargeErr
 	}
-	data, err := io.ReadAll(io.LimitReader(f, remote.MaxProjectImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > remote.MaxProjectImageBytes {
-		return nil, remote.ErrProjectImageTooLarge
+	if int64(len(data)) > maxBytes {
+		return nil, tooLargeErr
 	}
 	return data, nil
+}
+
+func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error) {
+	return h.readThreadReferencedFile(ctx, threadID, absPath, remote.MaxProjectImageBytes, remote.ErrProjectImageTooLarge)
+}
+
+func (h remoteHost) ReadDocument(ctx context.Context, threadID, filePath string, maxBytes int64) ([]byte, string, error) {
+	var (
+		data []byte
+		err  error
+	)
+	if threadID != "" {
+		data, err = h.readThreadReferencedFile(ctx, threadID, filePath, maxBytes, remote.ErrDocTooLarge)
+	} else {
+		data, err = h.readProjectFile(filePath, maxBytes, remote.ErrDocTooLarge)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return data, path.Base(filePath), nil
 }
 
 func (h remoteHost) SaveUpload(ctx context.Context, name string, data []byte) (remote.UploadResult, error) {

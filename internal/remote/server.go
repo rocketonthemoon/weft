@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -268,6 +270,9 @@ func (m *Manager) Handler() http.Handler {
 			case r.URL.Path == "/remote/api/screenshot":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
+			case r.URL.Path == "/remote/api/file/doc":
+				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(60 * time.Second))
 			default:
 				_ = rc.SetReadDeadline(now.Add(30 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(30 * time.Second))
@@ -1003,6 +1008,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
 	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
 	mux.HandleFunc("GET /remote/api/file/raw", m.handleFileRaw)
+	mux.HandleFunc("GET /remote/api/file/doc", m.handleFileDoc)
 	mux.HandleFunc("POST /remote/api/file/upload", m.handleFileUpload)
 	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
 	mux.HandleFunc("GET /remote/ws", m.handleWS)
@@ -2053,6 +2059,145 @@ func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func allowedDocKind(filePath string) string {
+	switch strings.ToLower(path.Ext(filePath)) {
+	case ".md", ".markdown":
+		return "md"
+	case ".pdf":
+		return "pdf"
+	case ".docx":
+		return "docx"
+	default:
+		return ""
+	}
+}
+
+func safeContentDispositionName(name, fallbackExt string) string {
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	var b strings.Builder
+	for _, r := range base {
+		if r < 0x20 || r > 0x7e || r == '"' || r == ';' || r == '/' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+		if b.Len() >= 120 {
+			break
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return "document." + fallbackExt
+	}
+	return out
+}
+
+func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	rawPath := r.URL.Query().Get("path")
+	download := r.URL.Query().Get("download") == "1"
+	wantJSON := r.URL.Query().Get("format") == "json"
+
+	var cleanPath string
+	var verr error
+	if threadID != "" {
+		cleanPath, verr = validateThreadReferencedImagePath(rawPath)
+	} else {
+		cleanPath, verr = validateProjectImageRelPath(rawPath)
+	}
+	if verr != nil {
+		if errors.Is(verr, ErrForbiddenPath) {
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid document path.")
+		return
+	}
+	kind := allowedDocKind(cleanPath)
+	if kind == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported document format.")
+		return
+	}
+	maxBytes := int64(MaxDocBinaryBytes)
+	if kind == "md" {
+		maxBytes = MaxDocTextBytes
+	}
+	data, name, err := m.cfg.Host.ReadDocument(r.Context(), threadID, cleanPath, maxBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrForbiddenPath):
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.Is(err, ErrDocTooLarge), errors.Is(err, ErrProjectImageTooLarge):
+			writeErr(w, http.StatusRequestEntityTooLarge, "Document is too large to preview remotely.")
+		case errors.Is(err, os.ErrNotExist):
+			writeErr(w, http.StatusNotFound, "Document not found.")
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	if int64(len(data)) > maxBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "Document is too large to preview remotely.")
+		return
+	}
+	dispName := safeContentDispositionName(name, kind)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+
+	switch kind {
+	case "md":
+		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+			return
+		}
+		m.mu.Lock()
+		redact := m.prefs.RedactSecrets
+		m.mu.Unlock()
+		text, wasRedacted := RedactText(string(data), redact)
+		if wantJSON && !download {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"name":     path.Base(cleanPath),
+				"size":     len(data),
+				"text":     text,
+				"redacted": wasRedacted,
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if download {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(text))
+	case "pdf":
+		if len(data) < 5 || string(data[:5]) != "%PDF-" {
+			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		if download {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		} else {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, dispName))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	case "docx":
+		if len(data) < 4 || data[0] != 'P' || data[1] != 'K' || data[2] != 0x03 || data[3] != 0x04 {
+			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	}
 }
 
 func (m *Manager) handleFiles(w http.ResponseWriter, r *http.Request) {
