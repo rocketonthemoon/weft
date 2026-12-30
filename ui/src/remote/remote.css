@@ -138,8 +138,10 @@ button:disabled {
   background: var(--edge) content-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--ink-3);
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ink-3);
+  }
 }
 
 ::-webkit-scrollbar-corner {
@@ -182,10 +184,16 @@ button:disabled {
   white-space: nowrap;
 }
 
-.btn:hover:enabled,
 .btn:active:enabled {
   background: var(--hover-2);
   border-color: var(--ink-hi);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:enabled {
+    background: var(--hover-2);
+    border-color: var(--ink-hi);
+  }
 }
 
 .btn:disabled {
@@ -200,11 +208,18 @@ button:disabled {
   color: var(--on);
 }
 
-.btn-primary:hover:enabled,
 .btn-primary:active:enabled {
   background: var(--blue-hover);
   border-color: var(--blue-hover);
   color: var(--on);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:enabled {
+    background: var(--blue-hover);
+    border-color: var(--blue-hover);
+    color: var(--on);
+  }
 }
 
 .btn-primary:disabled {
@@ -219,10 +234,16 @@ button:disabled {
   color: var(--madder);
 }
 
-.btn-danger:hover:enabled,
 .btn-danger:active:enabled {
   background: var(--madder);
   color: var(--panel);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover:enabled {
+    background: var(--madder);
+    color: var(--panel);
+  }
 }
 
 .btn-ghost {
@@ -232,10 +253,16 @@ button:disabled {
   font-weight: 500;
 }
 
-.btn-ghost:hover:enabled,
 .btn-ghost:active:enabled {
   background: var(--hover-2);
   color: var(--ink-hi);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover:enabled {
+    background: var(--hover-2);
+    color: var(--ink-hi);
+  }
 }
 
 .icon-btn {
@@ -249,10 +276,16 @@ button:disabled {
   color: var(--ink);
 }
 
-.icon-btn:hover:enabled,
 .icon-btn:active:enabled {
   background: var(--hover-2);
   color: var(--ink-hi);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover:enabled {
+    background: var(--hover-2);
+    color: var(--ink-hi);
+  }
 }
 
 .icon-btn:disabled {

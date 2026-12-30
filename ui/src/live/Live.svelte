@@ -3311,6 +3311,7 @@
     <span class="app" title={app || (home ? "No folder open" : draw.path ? undefined : "No app on the canvas")}>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i><span class="trunc">{app}</span>{:else}{#if home}<i aria-hidden="true" class="codicon codicon-folder"></i>{/if}<span class="trunc">{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}</span>{/if}</span>
     {#if code.tabs.length}<button class="toggle" aria-pressed={facing === "code"} onclick={() => bring(facing === "code" ? "canvas" : "code")}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
+    <button class="toggle" aria-pressed={remoteQuick} title="Remote control…" onclick={() => (remoteQuick = true)}><i aria-hidden="true" class="codicon codicon-qrcode"></i>Remote</button>
     <span class="space"></span>
     {#if webCheck}<button class="toggle calls" title="{webCheck.by} asks you" onclick={() => { bring(`web ${webCheck.id}`); openSide("agent"); agentPanel?.show(webCheck.id); }}><State is="asks" /><span class="trunc">{webCheck.by} asks you</span></button>
     {:else if agents.calls.length}<button class="toggle calls" title={callers} onclick={answer}><State is="asks" /><span class="trunc">{callers}</span></button>

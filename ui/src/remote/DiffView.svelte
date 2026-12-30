@@ -600,9 +600,14 @@
     text-align: left;
   }
 
-  .file-head:hover,
   .file-head:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .file-head:hover {
+      background: var(--hover);
+    }
   }
 
   .file-head i {

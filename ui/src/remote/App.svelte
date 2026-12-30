@@ -1956,9 +1956,14 @@
     text-align: left;
   }
 
-  .proj-btn:hover,
   .proj-btn:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .proj-btn:hover {
+      background: var(--hover);
+    }
   }
 
   .proj-btn i {
@@ -2144,9 +2149,14 @@
     text-align: left;
   }
 
-  .thread-row:hover,
   .thread-row:active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .thread-row:hover {
+      background: var(--hover);
+    }
   }
 
   .row-main {
@@ -2299,9 +2309,14 @@
     text-align: left;
   }
 
-  .proj-row:hover:enabled,
   .proj-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .proj-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .proj-row.current {
@@ -2384,9 +2399,14 @@
     border-bottom: 0;
   }
 
-  .new-agent-row:hover:enabled,
   .new-agent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .new-agent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .new-agent-row.selected {
@@ -2578,9 +2598,14 @@
     font-size: 14px;
   }
 
-  .drawer-item:hover:enabled,
   .drawer-item:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .drawer-item:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .drawer-item.current {

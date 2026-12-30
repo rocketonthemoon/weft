@@ -47,12 +47,22 @@
   const DOC_MD_RE = /\.(md|markdown)$/i;
   const DOC_PDF_RE = /\.pdf$/i;
   const DOC_DOCX_RE = /\.docx$/i;
-  const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const ALLOWED_MIMES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+  ]);
   const EXT_MIME_MAP: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     webp: "image/webp",
+    heic: "image/heic",
+    heif: "image/heif",
+    avif: "image/avif",
   };
 
   let {
@@ -1386,7 +1396,7 @@
     }
     const mime = resolveImageMime(file);
     if (!ALLOWED_MIMES.has(mime)) {
-      throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, or WebP.`);
+      throw new Error(`Unsupported image type for "${file.name || "file"}". Use PNG, JPEG, WebP, HEIC, or AVIF.`);
     }
     if (file.size > MAX_RAW_BYTES) {
       throw new Error(`"${file.name || "Image"}" is larger than 8 MB.`);
@@ -1399,7 +1409,17 @@
     const canvas = document.createElement("canvas");
     let jpgCanvas: HTMLCanvasElement | null = null;
     try {
-      const img = await loadImageFromUrl(srcUrl);
+      let img: HTMLImageElement;
+      try {
+        img = await loadImageFromUrl(srcUrl);
+      } catch (decodeErr) {
+        if (mime === "image/heic" || mime === "image/heif" || mime === "image/avif") {
+          throw new Error(
+            `This browser can't convert "${file.name || "image"}" (${mime.split("/")[1].toUpperCase()}). Switch your camera to JPEG/Most Compatible or share as PNG/JPEG.`,
+          );
+        }
+        throw decodeErr;
+      }
       const natW = img.naturalWidth || img.width;
       const natH = img.naturalHeight || img.height;
       if (!natW || !natH) throw new Error(`Could not read dimensions for "${file.name || "image"}".`);
@@ -1644,8 +1664,8 @@
       let remaining = MAX_FILES - files.length;
       for (const f of picked) {
         const isAllowedImage =
-          /^image\/(png|jpeg|webp)$/i.test(f.type) ||
-          (!f.type && /\.(png|jpe?g|webp)$/i.test(f.name));
+          /^image\/(png|jpeg|webp|heic|heif|avif)$/i.test(f.type) ||
+          (!f.type && /\.(png|jpe?g|webp|heic|heif|avif)$/i.test(f.name));
         if (isAllowedImage) {
           imageFiles.push(f);
           continue;
@@ -3179,7 +3199,7 @@
         class="sr"
         type="file"
         tabindex="-1"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/avif"
         multiple
         onchange={handleFilesPicked}
       />
@@ -4426,10 +4446,16 @@
     color: var(--ink-hi);
   }
 
-  .composer-stop-btn:hover:enabled,
   .composer-stop-btn:active:enabled {
     background: var(--hover-2);
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .composer-stop-btn:hover:enabled {
+      background: var(--hover-2);
+      border-color: var(--ink-hi);
+    }
   }
 
   .composer-stop-btn:disabled {
@@ -4554,9 +4580,14 @@
     font-size: 13px;
   }
 
-  .pile .pile-btn:hover :is(small, span),
   .pile .pile-btn:active :is(small, span) {
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pile .pile-btn:hover :is(small, span) {
+      color: var(--ink-hi);
+    }
   }
 
   .pile:not(.line) {
@@ -4690,10 +4721,16 @@
     align-items: center;
   }
 
-  .file-tag:hover,
   .file-tag:active {
     border-color: var(--ink-hi);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .file-tag:hover {
+      border-color: var(--ink-hi);
+      color: var(--ink-hi);
+    }
   }
 
   .quick-choices {
@@ -4731,9 +4768,14 @@
     flex: none;
   }
 
-  .thumb-btn:hover,
   .thumb-btn:active {
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .thumb-btn:hover {
+      border-color: var(--ink-hi);
+    }
   }
 
   .thumb-btn img {
@@ -5190,10 +5232,16 @@
     cursor: pointer;
   }
 
-  .tool-path-img:hover,
   .tool-path-img:active {
     background: var(--over);
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .tool-path-img:hover {
+      background: var(--over);
+      border-color: var(--ink-hi);
+    }
   }
 
   .tool-path-img i {
@@ -5619,9 +5667,14 @@
     text-align: left;
   }
 
-  .subagent-row:hover:enabled,
   .subagent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .subagent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .subagent-main {
@@ -5844,10 +5897,12 @@
     font-weight: 500;
   }
 
-  .set-opt:hover:enabled {
-    background: var(--raised);
-    border-color: var(--ink-hi);
-    color: var(--ink-hi);
+  @media (hover: hover) and (pointer: fine) {
+    .set-opt:hover:enabled {
+      background: var(--raised);
+      border-color: var(--ink-hi);
+      color: var(--ink-hi);
+    }
   }
 
   .set-opt[aria-expanded="true"] {
@@ -5856,10 +5911,16 @@
     color: var(--ink-hi);
   }
 
-  .set-opt.warn,
-  .set-opt.warn:hover:enabled {
+  .set-opt.warn {
     border-color: var(--weld);
     color: var(--weld);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .set-opt.warn:hover:enabled {
+      border-color: var(--weld);
+      color: var(--weld);
+    }
   }
 
   .set-opt:disabled {
@@ -5959,12 +6020,19 @@
     color: var(--ink);
   }
 
-  .pop-item:hover:enabled,
   .pop-item:active:enabled,
   .pop-item:focus-visible {
     background: var(--hover-2);
     color: var(--ink-hi);
     --ink-3: var(--ink-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pop-item:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+      --ink-3: var(--ink-2);
+    }
   }
 
   .pop-item.checked {
@@ -6078,10 +6146,16 @@
     font-weight: 500;
   }
 
-  .agent-chip-btn:hover:enabled,
   .agent-chip-btn:active:enabled {
     background: var(--hover-2);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .agent-chip-btn:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+    }
   }
 
   .agent-chip-btn > i {
@@ -6147,9 +6221,14 @@
     font-size: 14px;
   }
 
-  .agent-row:hover:enabled,
   .agent-row:active:enabled {
     background: var(--hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .agent-row:hover:enabled {
+      background: var(--hover);
+    }
   }
 
   .agent-row.current {
@@ -6287,11 +6366,17 @@
     white-space: normal;
   }
 
-  .slash-item:hover:enabled,
   .slash-item:active:enabled,
   .slash-item.active {
     background: var(--hover-2);
     --ink-3: var(--ink-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .slash-item:hover:enabled {
+      background: var(--hover-2);
+      --ink-3: var(--ink-2);
+    }
   }
 
   .slash-top {
@@ -6354,9 +6439,14 @@
     flex: none;
   }
 
-  .slash-suggest-btn:hover,
   .slash-suggest-btn:active {
     background: var(--hover-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .slash-suggest-btn:hover {
+      background: var(--hover-2);
+    }
   }
 
   .slash-suggest-rm {
@@ -6396,11 +6486,17 @@
     color: var(--ink);
   }
 
-  .at-item:hover:enabled,
   .at-item:active:enabled,
   .at-item.active {
     background: var(--hover-2);
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .at-item:hover:enabled {
+      background: var(--hover-2);
+      color: var(--ink-hi);
+    }
   }
 
   .at-item.picked {
@@ -6456,9 +6552,14 @@
     color: var(--ink-hi);
   }
 
-  .plus-item:hover:enabled,
   .plus-item:active:enabled {
     background: var(--hover-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .plus-item:hover:enabled {
+      background: var(--hover-2);
+    }
   }
 
   .plus-item:disabled {
@@ -6504,9 +6605,14 @@
     overflow: hidden;
   }
 
-  .idiff-card:hover,
   .idiff-card:active {
     border-color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .idiff-card:hover {
+      border-color: var(--ink-hi);
+    }
   }
 
   .idiff-head {
@@ -6817,9 +6923,14 @@
     color: var(--ink-3);
   }
 
-  .doc-copy-path:hover,
   .doc-copy-path:active {
     color: var(--ink-hi);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .doc-copy-path:hover {
+      color: var(--ink-hi);
+    }
   }
 
   /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */

@@ -387,9 +387,14 @@
     color: var(--ink-hi);
   }
 
-  .usage-btn:hover:enabled,
   .usage-btn:active:enabled {
     background: var(--hover-2);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .usage-btn:hover:enabled {
+      background: var(--hover-2);
+    }
   }
 
   .usage-btn.warn {
