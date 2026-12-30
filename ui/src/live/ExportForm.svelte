@@ -35,6 +35,7 @@
 
   async function send(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     busy = true;
     problem = "";
     saved = null;

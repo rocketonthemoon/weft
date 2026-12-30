@@ -49,7 +49,13 @@
     if (e.key === "ArrowDown") go(i + 1);
     else if (e.key === "ArrowUp") go(i - 1);
     else if (e.key === "ArrowRight" && r.more) shut.set(r.key, false);
-    else if (e.key === "ArrowLeft") { if (r.more && !(shut.get(r.key) ?? r.depth > 1)) shut.set(r.key, true); else go(rows.findIndex((x) => x.key === r.key.slice(0, r.key.lastIndexOf(".")))); }
+    else if (e.key === "ArrowLeft") {
+      if (r.more && !(shut.get(r.key) ?? r.depth > 1)) shut.set(r.key, true);
+      else {
+        const dot = r.key.lastIndexOf(".");
+        if (dot >= 0) go(rows.findIndex((x) => x.key === r.key.slice(0, dot)));
+      }
+    }
     else if (e.key === "F2" && !draw.locked) naming = r.e;
     else return;
     e.preventDefault();

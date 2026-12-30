@@ -510,7 +510,7 @@
 
   let saves = $state(0);
   let follow = $state(false);
-  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(false, [path]); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
+  const code = new Code({ project: () => project?.id ?? 0, saved: (path, syncError) => { saves++; if (!isDesign(path)) refresh(false, [path]); git.look().catch(() => {}); if (syncError) say(`Saved ${path}, but static asset sync failed: ${syncError}`); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
   $effect(() => { void chosenSettings.now["files.autoSave"]; untrack(() => code.chose()); });
 
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
@@ -560,8 +560,9 @@
       const all = await core.call<string[]>("POST", `/live/designs?project=${id}`, {});
       let path = "design.weft";
       for (let n = 2; all.some((p) => p.toLowerCase() === path); n++) path = `design-${n}.weft`;
-      const r = await core.call<{ changed?: boolean }>("POST", `/live/file/save?project=${id}`, { path, text: startDesign(path), rev: "" });
+      const r = await core.call<{ changed?: boolean; syncError?: string }>("POST", `/live/file/save?project=${id}`, { path, text: startDesign(path), rev: "" });
       if (r.changed) throw new Error(`${path} is there already.`);
+      if (r.syncError) say(`Saved ${path}, but static asset sync failed: ${r.syncError}`);
       saves++;
       left = "canvas";
       await openDesign(path);
@@ -710,11 +711,11 @@
     artifactOpen = to === "artifact";
     if (artifactOpen) return void (reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     reviewing = to === "review";
-    if (reviewing) return void (reviewTab = true, reading = scheduling = false);
+    if (reviewing) return void (reviewTab = true, reading = scheduling = false, shownDiff = null);
     reading = to === "thread";
-    if (reading) return void (readingTab = true, scheduling = false);
+    if (reading) return void (readingTab = true, scheduling = false, shownDiff = null);
     scheduling = to === "schedules";
-    if (scheduling) return void (scheduleTab = true);
+    if (scheduling) return void (scheduleTab = true, shownDiff = null);
     shownDiff = to === "changes" ? diffTab : null;
     if (to !== "changes") code.shown = to === "code";
   }
@@ -995,7 +996,7 @@
   const openProject = async (folder: string) => {
     if (leaving || askingSure) return false;
     if (!(folder === project?.folder || await mayStop()) || !(await mayLeave())) return false;
-    const open = (sure = false): Promise<core.State> => core.openProject(folder, sure).catch(async (e) => {
+    const open = (sure = false): Promise<core.State | null> => core.openProject(folder, sure).catch(async (e) => {
       if (sure || !(e as { sure?: boolean }).sure) throw e;
       const go = await askSure(
         "Open this folder?",
@@ -1003,10 +1004,22 @@
         "Cancel",
         "Open anyway",
       );
-      if (!go) throw new Error("The folder was not opened. Choose the folder of one project.");
+      if (!go) return null;
       return open(true);
     });
-    return moved(await act(open()));
+    problem = "";
+    busy = true;
+    try {
+      const next = await open();
+      if (!next) return false;
+      take(next);
+      return moved(true);
+    } catch (e) {
+      fail(e);
+      return false;
+    } finally {
+      busy = false;
+    }
   };
   /** What was typed or said in the other place is not about this one. */
   function moved<T>(ok: T) { if (ok) { address = ""; adding = null; } return ok; }
@@ -1463,6 +1476,8 @@
     if (project?.id !== s.project?.id) search.done = "";
     project = s.project;
     if (other) {
+      leaving?.(false);
+      askingSure?.answer(false);
       clearProjectState();
       kept = s.canvas ?? null;
       keptText = "";
@@ -1492,6 +1507,7 @@
       picking = asking = editing = going = calling = false;
       webs.end();
       drafts.end();
+      draw.close();
       code.clear();
       draft = blank();
       others = {};
@@ -1835,7 +1851,8 @@
       hands.press(m.name);
     }
     else if (m.kind === "wheel") {
-      const a = canvas.artboards.find((x) => x.id === frame.artboard)!;
+      const a = canvas.artboards.find((x) => x.id === frame.artboard);
+      if (!a) return;
       stopGlide();
       byHand = true;
       touched = Date.now();
@@ -2402,6 +2419,7 @@
     try {
       await agents.send({ text, images: [], about: null, marks: [], files: [] }, false);
     } catch (e) {
+      putInDraft();
       fail(e);
     }
   }

@@ -20,7 +20,7 @@ export interface Tool {
   why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
 }
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
-export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number }
+export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number; fresh?: boolean }
 /** What a turn used, as far as the agent tells it. */
 export interface Used { total?: number; input: number; output: number; read?: number; written?: number }
 /** What the provider tells of the account, through the agent. What is missing was not told. */
@@ -33,7 +33,7 @@ export interface Entry {
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }
 /** What the agent works towards by itself. checks: it waits until the person lets them run. */
-export interface Goal { text: string; turns: number; spent: number; since?: number; paused?: boolean; checks?: boolean; why?: string }
+export interface Goal { text: string; turns: number; spent: number; since?: number; paused?: boolean; checks?: boolean; why?: string; own?: boolean }
 export interface Option { id: string; name: string; category?: string; asks?: string; value: string; values: { value: string; name: string; about?: string }[] }
 export interface ChangedFile { path: string; kind: "added" | "changed" | "deleted"; plus: number; minus: number; binary?: boolean }
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
@@ -49,5 +49,5 @@ export interface Thread {
   focus?: string; scope?: string; lastMessage?: string;
 }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
-export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week"; at: string; day: number; date?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }
+export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week" | "cron"; at: string; day: number; date?: string; cron?: string; maxRuns?: number; runsDone?: number; target?: string; access?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }
 export interface Run { due: number; late?: boolean; thread?: string; skipped?: string; times?: number }

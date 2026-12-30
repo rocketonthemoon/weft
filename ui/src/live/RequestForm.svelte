@@ -18,8 +18,11 @@
   let late = $state(false); // someone else pushed first
   // What the person wrote waits in Git until the request is made, whatever closes this form.
   const branch = untrack(() => git.now?.branch ?? "");
+  const epoch = untrack(() => git.epoch);
+  let alive = true;
   let written = false;
   function keep() {
+    if (!alive || git.epoch !== epoch) return;
     written = true;
     git.requests[branch] = { base, title, text, draft };
   }
@@ -29,9 +32,9 @@
   const unpushed = $derived(!!git.now && (!git.now.upstream || git.now.gone || git.now.ahead > 0));
 
   onMount(() => {
-    let alive = true;
+    alive = true;
     git.ask<Ready>("/request").then((x) => {
-      if (!alive) return;
+      if (!alive || git.epoch !== epoch) return;
       r = x;
       base = x.base;
       const was = git.requests[branch];
@@ -42,53 +45,65 @@
         title = words.charAt(0).toUpperCase() + words.slice(1);
         text = x.commits.map((c) => `- ${c.title}`).reverse().join("\n");
       }
-    }, (e) => { if (!alive) return; onerror(e); onclose(); });
+    }, (e) => { if (!alive || git.epoch !== epoch) return; onerror(e); onclose(); });
     return () => { alive = false; };
   });
 
   async function write() {
+    if (busy || !r?.commits.length) return;
     if (!agent) return onagent();
     busy = "write";
     problem = "";
-    const before = title + text;
+    const beforeTitle = title;
+    const beforeText = text;
     if (written) keep();
     try {
-      const s = await git.suggest(agent, `${r!.remote}/${base}`);
-      if (title + text === before) { [title, text] = [s.title, s.text]; keep(); }
+      const s = await git.suggest(agent, `${r.remote}/${base}`);
+      if (!alive || git.epoch !== epoch) return;
+      if (title === beforeTitle && text === beforeText) { [title, text] = [s.title, s.text]; keep(); }
     } catch (e) {
-      failed(e);
+      if (alive && git.epoch === epoch) failed(e);
     } finally {
       busy = "";
     }
   }
   async function send(e: SubmitEvent) {
     e.preventDefault();
+    if (busy || late || !title.trim() || !r) return;
     busy = "send";
     problem = "";
     try {
-      if (unpushed && !(await git.push())) return void (late = true);
+      if (unpushed && !(await git.push())) {
+        if (alive && git.epoch === epoch) late = true;
+        return;
+      }
+      if (!alive || git.epoch !== epoch) return;
       late = false;
       const x = await git.act<{ made: boolean; url: string }>("ask", "/ask", { base, title, text, draft });
-      delete git.requests[branch];
+      if (git.epoch === epoch) delete git.requests[branch];
+      if (!alive || git.epoch !== epoch) return;
       if (x.made) made = x.url;
       else {
         await shell?.openWeb(x.url);
-        onclose();
+        if (alive && git.epoch === epoch) onclose();
       }
     } catch (e) {
-      failed(e);
+      if (alive && git.epoch === epoch) failed(e);
     } finally {
       busy = "";
     }
   }
   async function pull() {
+    if (busy) return;
     busy = "pull";
     problem = "";
     try {
-      if (!(await git.pull())) { onclose(); return onconflict(); }
+      const ok = await git.pull();
+      if (!alive || git.epoch !== epoch) return;
+      if (!ok) { onclose(); return onconflict(); }
       late = false;
     } catch (e) {
-      failed(e);
+      if (alive && git.epoch === epoch) failed(e);
     } finally {
       busy = "";
     }

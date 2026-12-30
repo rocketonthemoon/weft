@@ -126,13 +126,13 @@
     agents.hands().then((g) => { if (alive && same(nowId, nowProject)) can = g; }, (e) => { if (alive && same(nowId, nowProject)) onerror(e); });
     return () => { alive = false; };
   });
-  const turn = async (handId: string, on: boolean) => {
+  const turn = async (handId: string, on: boolean, el: HTMLInputElement) => {
     const [nowId, nowProject] = [id, project];
     try {
       const next = await agents.setHands(handId, on);
       if (same(nowId, nowProject)) can = next;
     } catch (e) {
-      if (same(nowId, nowProject)) { can = [...can]; onerror(e); }
+      if (same(nowId, nowProject)) { el.checked = !on; can = [...can]; onerror(e); }
     }
   };
   const forget = async (r: string) => {
@@ -234,7 +234,7 @@
         {:else if at === "access"}
           <h1>What agents can do in {project}</h1>
           <p>Agents still have their own ways to work with files and commands. How much they may do without asking you is a choice in each thread.</p>
-          {#each can as g (g.id)}<label class="check"><input type="checkbox" checked={g.on} onchange={(e) => turn(g.id, e.currentTarget.checked)} /><span>{g.name}<small>{g.about}</small></span></label>{/each}
+          {#each can as g (g.id)}<label class="check"><input type="checkbox" checked={g.on} onchange={(e) => turn(g.id, e.currentTarget.checked, e.currentTarget)} /><span>{g.name}<small>{g.about}</small></span></label>{/each}
           {#if rules.length}
             <h2>Agents may always do this here</h2>
             {#each rules as r (r)}<div class="rule"><code title={ruleWords(r)}>{ruleWords(r)}</code><button class="plain" aria-label="Ask again before: {ruleWords(r)}" onclick={() => forget(r).catch(onerror)}>Ask again</button></div>{/each}

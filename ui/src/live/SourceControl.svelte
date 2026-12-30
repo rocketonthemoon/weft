@@ -56,6 +56,13 @@
     }
   }
   $effect(() => { if (typing) box?.focus(); }); // the person came to commit
+  $effect(() => {
+    void [git.epoch, git.project];
+    doubt = false;
+    marked = "";
+    writing = false;
+    writeTurn++;
+  });
   $effect(() => { void git.project; if (!s || s.changes.length <= 1) discardingAll = false; });
   async function goOn(anyway = false) {
     await sure(async () => { if (await git.goOn(anyway)) onnote("The next commit changed the same lines too. Solve the conflicts, then go on."); });

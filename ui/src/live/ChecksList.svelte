@@ -61,8 +61,7 @@
       chosen = null;
       proposed = [];
     } catch (e) {
-      if (!first) { list = all(); gone = copy(checks.gone ?? []); }
-      repair = checks.repair;
+      if (!first) { list = all(); gone = copy(checks.gone ?? []); repair = checks.repair; }
       onerror(e);
     } finally {
       busy = false;

@@ -228,7 +228,7 @@
         g = edges();
       }
       let [w, h] = [Math.max(1, (g.r - g.l) / z), Math.max(1, (g.b - g.t) / z)];
-      if (m.shiftKey && edge.length === 2) { const k = Math.max(w / (b.width / z), h / (b.height / z)); w = (b.width / z) * k; h = (b.height / z) * k; }
+      if (m.shiftKey && edge.length === 2 && b.width > 0 && b.height > 0) { const k = Math.max(w / (b.width / z), h / (b.height / z)); w = (b.width / z) * k; h = (b.height / z) * k; }
       [w, h] = [Math.round(w), Math.round(h)];
       if (/[ew]/.test(edge)) draw.size(el, "width", w);
       if (/[ns]/.test(edge)) draw.size(el, "height", h);

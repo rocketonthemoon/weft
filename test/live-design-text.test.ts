@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parts, type Part } from "../ui/src/live/designText.ts";
+import { decodeEntities, parts, type Part } from "../ui/src/live/designText.ts";
 
 const page = (body: string) => `<!doctype html>\n<!-- a -->\n<html lang="en">\n<head><title>x</title><style>a { color: red }</style></head>\n<!-- b -->\n<body class="x">${body}</body>\n<!-- c -->\n</html>\n`;
 const all = (l: Part[]): string => l.map((p) => (p.kind !== "element" || !p.kids.length ? p.raw : p.open + all(p.kids) + p.close)).join("");
@@ -46,4 +46,11 @@ test("code that is not finished is not edited, and the person hears where", () =
   const css = parts("<html><head>\n<style>a { }\n</head><body><section></section></body></html>");
   assert.deepEqual([css.no, css.line], ["<style> is not closed", 2]);
   assert.notEqual(parts(`${page("<section></section>")}<section></section>`).no, "");
+});
+
+test("decodeEntities decodes valid entities and leaves out-of-range code points untouched", () => {
+  assert.equal(decodeEntities("&lt;A &amp; B&gt; &quot;hi&quot; &#39;ok&#39; &#x41; &#65; &#x1f600;"), "<A & B> \"hi\" 'ok' A A 😀");
+  assert.equal(decodeEntities("&#x110000;"), "&#x110000;");
+  assert.equal(decodeEntities("&#999999999;"), "&#999999999;");
+  assert.equal(decodeEntities("&#x10ffff;"), String.fromCodePoint(0x10ffff));
 });

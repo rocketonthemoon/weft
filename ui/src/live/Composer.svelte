@@ -45,6 +45,7 @@
   const instead = $derived((!!no || free) && !older);
 
   let sending = $state(false);
+  let sendSeq = 0;
   const isQuestion = $derived(!!agents.question?.tool?.question);
   const hasReply = $derived(!empty || (isQuestion && !older && (draft.marks.length > 0 || draft.files.length > 0 || !!draft.about)));
   async function reject() {
@@ -52,6 +53,7 @@
     if (command.test(draft.text)) return send(); // the question stays
     if (isQuestion) {
       const q = agents.question;
+      const seq = ++sendSeq;
       sending = true;
       try {
         if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
@@ -62,10 +64,9 @@
         draft = { text: "", images: [], about: null, marks: [], files: [] };
         was = "";
         found = [];
-        sending = false;
         await onanswer("custom", r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
       } finally {
-        sending = false;
+        if (seq === sendSeq) sending = false;
       }
       return;
     }
@@ -78,6 +79,7 @@
     }
     const q = agents.question;
     const choice = no.id;
+    const seq = ++sendSeq;
     sending = true;
     try {
       if (!q || !(await pictured()) || agents.question?.id !== q.id) return;
@@ -88,10 +90,9 @@
       draft = { text: "", images: [], about: null, marks: [], files: [] };
       was = "";
       found = [];
-      sending = false;
       await onanswer(choice, r).catch((e) => { if (agents.project !== project) return; back(from, r); if (agents.open === from) fail(e); else onerror(e); });
     } finally {
-      sending = false;
+      if (seq === sendSeq) sending = false;
     }
   }
   function back(from: string, r: Request) {
@@ -175,6 +176,7 @@
       if (draft.marks.length) setHint(draft.marks.length > 1 ? "Write what should change there. A number names its place." : "Write what should change there.");
       return;
     }
+    const seq = ++sendSeq;
     sending = true;
     try {
       if (!(await pictured()) || empty) return;
@@ -197,7 +199,7 @@
       found = [];
       clearHint();
       onsent();
-      sending = false;
+      if (seq === sendSeq) sending = false;
       try {
         await agents.send(r, false, now, (id) => { from = id; });
       } catch (e) {
@@ -207,7 +209,7 @@
         else onerror(e);
       }
     } finally {
-      sending = false;
+      if (seq === sendSeq) sending = false;
     }
   }
 
@@ -276,8 +278,8 @@
     was = draft.text;
     found = [];
     await tick();
-    box.focus();
-    box.selectionStart = box.selectionEnd = word.from + s.length;
+    box?.focus();
+    if (box) box.selectionStart = box.selectionEnd = word.from + s.length;
   }
 
   function key(e: KeyboardEvent) {
@@ -359,7 +361,7 @@
     const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
     draft.text += `${gap}@`;
     was = draft.text;
-    tick().then(() => { box.focus(); box.selectionStart = box.selectionEnd = draft.text.length; look(); });
+    tick().then(() => { box?.focus(); if (box) box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
 
   const starts = $derived(t?.status === "starting" && !!t.queue.length);

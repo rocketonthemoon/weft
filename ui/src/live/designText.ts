@@ -181,3 +181,15 @@ export function parts(text: string): Parts {
 
 /** The white space after the end of the body. The browser puts it into the body. */
 export const tail = (after: string) => after.replace(/<!--[\s\S]*?-->|<\/(body|html)\s*>/gi, "").replace(/\r\n?/g, "\n");
+
+const NAMED_ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" };
+export const decodeEntities = (s: string) => s
+  .replace(/&#x([0-9a-f]+);/gi, (all, h: string) => {
+    const cp = parseInt(h, 16);
+    return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : all;
+  })
+  .replace(/&#(\d+);/g, (all, d: string) => {
+    const cp = parseInt(d, 10);
+    return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : all;
+  })
+  .replace(/&(quot|apos|lt|gt|amp);/g, (all, k: string) => NAMED_ENTITIES[k] ?? all);

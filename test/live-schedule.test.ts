@@ -7,6 +7,9 @@ test("how often a task runs", () => {
   assert.deepEqual((["hour", "day", "weekdays", "week", "once"] as const).map((every) => often({ ...x, every }, "en-GB")),
     ["Every hour, at 5 minutes past", "Every day at 9:05", "Monday to Friday at 9:05", "Every Friday at 9:05", "Once, on 31 December 2026 at 9:05"]);
   assert.equal(often({ ...x, at: "00:00", every: "hour" }, "en-GB"), "Every hour, on the hour");
+  assert.equal(often({ every: "cron", at: "", day: 0, cron: "0 9 * * 1-5" }, "en-GB"), "Cron: 0 9 * * 1-5");
+  assert.equal(often({ every: "cron", at: "", day: 0, cron: "  */15 * * * *  " }, "en-GB"), "Cron: */15 * * * *");
+  assert.equal(often({ every: "cron", at: "", day: 0 }, "en-GB"), "Cron: (not set)");
 });
 
 test("when it runs next, or did", () => {
