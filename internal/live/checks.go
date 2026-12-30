@@ -401,16 +401,24 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			return agent.Refused("No matching approved checks.")
 		}
 	}
+	baseDir := ss.project.Folder
+	inWorktree := how.Dir != ""
+	if inWorktree {
+		baseDir = how.Dir
+	}
 	other := func(list ...runplan.Check) bool { // what one stands for is not what the person saw
-		if !explained(ss.project.Folder, slices.Clone(list)) {
+		if !explained(baseDir, slices.Clone(list)) {
 			return false
+		}
+		if inWorktree {
+			return true
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !ss.checks.asks {
 			ss.checks.asks = true
-			ss.checks.last = map[string]CheckResult{}        // they were for the script of before
-			_ = explained(ss.project.Folder, ss.checks.list) // so that the person sees what it is now
+			ss.checks.last = map[string]CheckResult{} // they were for the script of before
+			_ = explained(baseDir, ss.checks.list)    // so that the person sees what it is now
 			s.changed()
 		}
 		return true
@@ -436,10 +444,12 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			return
 		}
 		a := agent.Check{Name: c.Name, Command: c.Command, Dir: c.Dir, Status: agent.CheckRuns}
-		s.noteCheck(ss, a)
+		if !inWorktree {
+			s.noteCheck(ss, a)
+		}
 		tell(a)
 		began := time.Now()
-		out, err := runCheck(ctx, filepath.Join(ss.project.Folder, filepath.FromSlash(c.Dir)), c.Command)
+		out, err := runCheck(ctx, filepath.Join(baseDir, filepath.FromSlash(c.Dir)), c.Command)
 		a.Output, a.Ms = out, time.Since(began).Milliseconds()
 		var code *exec.ExitError
 		switch {
@@ -456,7 +466,9 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			a.Status, a.Output = agent.CheckStopped, "It could not start: "+err.Error()
 		}
 		tell(a)
-		s.noteCheck(ss, a)
+		if !inWorktree {
+			s.noteCheck(ss, a)
+		}
 	}
 	var all sync.WaitGroup
 	next := make(chan runplan.Check)
@@ -477,7 +489,7 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	if changed.Load() {
 		return errOther
 	}
-	if !how.Before && len(how.Names) == 0 && !how.Since.IsZero() && ctx.Err() == nil {
+	if !inWorktree && !how.Before && len(how.Names) == 0 && !how.Since.IsZero() && ctx.Err() == nil {
 		s.checkPages(ctx, ss, how, tell)
 	}
 	return ctx.Err()

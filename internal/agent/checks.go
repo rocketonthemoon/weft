@@ -41,6 +41,7 @@ type CheckRun struct {
 	Began  time.Time       // when the agent began
 	Since  time.Time       // when the agent changed a file last
 	Names  []string        // if non-empty, only run approved checks matching these names
+	Dir    string          // if non-empty, run approved checks in this directory (e.g. a helper worktree)
 }
 
 // How a check went.
