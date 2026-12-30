@@ -188,6 +188,53 @@
     );
   });
 
+  let navHandlingPop = false;
+  let navDepth = 0;
+
+  function pushNav(layer: string) {
+    if (navHandlingPop) return;
+    try {
+      history.pushState({ weftNav: layer, depth: ++navDepth }, "");
+    } catch {
+      // ignore restricted history environments
+    }
+  }
+
+  function handlePopState() {
+    navHandlingPop = true;
+    try {
+      if (navDepth > 0) navDepth--;
+      if (showLockConfirm) {
+        showLockConfirm = false;
+      } else if (showLogoutConfirm) {
+        showLogoutConfirm = false;
+      } else if (showNewThread) {
+        showNewThread = false;
+      } else if (showFolderBrowse) {
+        showFolderBrowse = false;
+        folderError = "";
+        createFolderError = "";
+      } else if (showProjects) {
+        showProjects = false;
+        pendingSwitch = null;
+        homeError = "";
+        folderError = "";
+        createFolderError = "";
+      } else if (showDrawer) {
+        showDrawer = false;
+      } else if (screen === "diffs") {
+        diffTargetFile = "";
+        screen = "thread";
+      } else if (screen === "thread") {
+        threadError = "";
+        screen = "home";
+        void refreshState();
+      }
+    } finally {
+      navHandlingPop = false;
+    }
+  }
+
   function openNewThreadSheet() {
     showDrawer = false;
     newThreadError = "";
@@ -198,6 +245,7 @@
     if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
       newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
     }
+    if (!showNewThread) pushNav("new-thread");
     showNewThread = true;
   }
 
@@ -851,11 +899,13 @@
       updateReady = true;
     };
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("popstate", handlePopState);
     window.addEventListener("weft-sw-update", onSwUpdate);
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("popstate", handlePopState);
       window.removeEventListener("weft-sw-update", onSwUpdate);
       document.removeEventListener("visibilitychange", onVisibility);
       clearResumeFallback();
@@ -901,6 +951,7 @@
   }
 
   async function openThread(id: string) {
+    const fromHome = screen === "home";
     showDrawer = false;
     diffTargetFile = "";
     ensureDraftKey(id);
@@ -910,6 +961,7 @@
     threadParent = null;
     threadChildren = [];
     threadError = "";
+    if (fromHome) pushNav("thread");
     screen = "thread";
     await loadThread(id);
   }
@@ -1001,6 +1053,7 @@
   }
 
   async function openFolderBrowser(dir = "") {
+    if (!showFolderBrowse) pushNav("folder-browse");
     showFolderBrowse = true;
     folderLoading = true;
     folderError = "";
@@ -1119,6 +1172,7 @@
 
 <svelte:window onkeydown={handleGlobalKey} />
 
+<div class="app-root" class:has-update={updateReady}>
 {#if updateReady}
   <div class="update-bar" role="status">
     <span>Update ready</span>
@@ -1193,14 +1247,17 @@
     }}
     ondiffs={(filePath) => {
       diffTargetFile = filePath ?? "";
+      if (screen !== "diffs") pushNav("diffs");
       screen = "diffs";
     }}
     onopenDrawer={() => {
       drawerSearch = "";
+      if (!showDrawer) pushNav("drawer");
       showDrawer = true;
     }}
     onopenProjects={() => {
       pendingSwitch = null;
+      if (!showProjects) pushNav("projects");
       showProjects = true;
     }}
     onnewThreadWithAgent={(agentId) => {
@@ -1210,9 +1267,11 @@
       }
       newThreadError = "";
       newThreadFailed = false;
+      if (!showNewThread) pushNav("new-thread");
       showNewThread = true;
     }}
     onlockRequest={() => {
+      if (!showLockConfirm) pushNav("lock");
       showLockConfirm = true;
     }}
     onthreadUpdated={replaceThreadSummary}
@@ -1236,6 +1295,7 @@
         title="Menu"
         onclick={() => {
           drawerSearch = "";
+          if (!showDrawer) pushNav("drawer");
           showDrawer = true;
         }}
       >
@@ -1246,6 +1306,7 @@
         type="button"
         onclick={() => {
           pendingSwitch = null;
+          if (!showProjects) pushNav("projects");
           showProjects = true;
         }}
         aria-label="Switch project"
@@ -1280,7 +1341,10 @@
         type="button"
         aria-label="Lock remote access"
         title="Lock"
-        onclick={() => (showLockConfirm = true)}
+        onclick={() => {
+          if (!showLockConfirm) pushNav("lock");
+          showLockConfirm = true;
+        }}
       >
         <i aria-hidden="true" class="codicon codicon-lock"></i>
       </button>
@@ -1386,7 +1450,10 @@
           <span class="pill scope-pill">{scopeLabel(me.scope)}</span>
         {/if}
       </div>
-      <button class="btn btn-ghost signout-btn" type="button" onclick={() => (showLogoutConfirm = true)}>
+      <button class="btn btn-ghost signout-btn" type="button" onclick={() => {
+        if (!showLogoutConfirm) pushNav("logout");
+        showLogoutConfirm = true;
+      }}>
         Sign out
       </button>
     </footer>
@@ -1454,6 +1521,7 @@
                   onclick={() => {
                     showDrawer = false;
                     pendingSwitch = null;
+                    if (!showProjects) pushNav("projects");
                     showProjects = true;
                   }}
                 >
@@ -1794,14 +1862,33 @@
       </form>
     </MobileSheet>
   {/if}
+</div>
 
 <style>
+  .app-root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .app-root > :global(:not(.update-bar)) {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+
+  .app-root.has-update > :global(.home-shell),
+  .app-root.has-update > :global(.thread-view),
+  .app-root.has-update > :global(.diff-view),
+  .app-root.has-update > :global(.pair-shell) {
+    padding-top: 0;
+  }
+
   .update-bar {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    z-index: 60;
+    position: relative;
+    z-index: 40;
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;

@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "weft remote",
   "short_name": "weft",
   "description": "Remote control and approvals for your weft desktop session.",

@@ -2227,6 +2227,35 @@ func safeContentDispositionName(name, fallbackExt string) string {
 	return out
 }
 
+func isByteZeroProbe(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Range")) == "bytes=0-0" || r.Method == http.MethodHead || r.URL.Query().Get("probe") == "1"
+}
+
+func writeByteZeroProbe(w http.ResponseWriter, r *http.Request, contentType string, size int64, head []byte) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	if r.Method == http.MethodHead || r.URL.Query().Get("probe") == "1" {
+		if size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if len(head) == 0 {
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	total := size
+	if total <= 0 {
+		total = int64(len(head))
+	}
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", total))
+	w.Header().Set("Content-Length", "1")
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write(head[:1])
+}
+
 func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 	_, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
@@ -2315,6 +2344,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 				ct = imgMime
 			}
 		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, ct, of.Size, head)
+			return
+		}
 		w.Header().Set("Content-Type", ct)
 		if of.Size > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2345,6 +2378,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
 				return
 			}
+			if isByteZeroProbe(r) {
+				writeByteZeroProbe(w, r, "text/plain; charset=utf-8", of.Size, head)
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			if of.Size > 0 {
 				w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2355,6 +2392,19 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 			if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
 				_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
 			}
+			return
+		}
+		if isByteZeroProbe(r) && !wantJSON {
+			head, herr := sniffPrefix(of.Reader, 512)
+			if herr != nil {
+				writeErr(w, http.StatusBadRequest, "Could not read document.")
+				return
+			}
+			if bytes.IndexByte(head, 0) >= 0 {
+				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+				return
+			}
+			writeByteZeroProbe(w, r, "text/plain; charset=utf-8", of.Size, head)
 			return
 		}
 		data, rerr := io.ReadAll(io.LimitReader(of.Reader, MaxDocTextBytes+1))
@@ -2403,6 +2453,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
 			return
 		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, "application/pdf", of.Size, head)
+			return
+		}
 		w.Header().Set("Content-Type", "application/pdf")
 		if of.Size > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
@@ -2421,6 +2475,10 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
 			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+			return
+		}
+		if isByteZeroProbe(r) {
+			writeByteZeroProbe(w, r, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", of.Size, head)
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")

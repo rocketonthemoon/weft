@@ -1612,6 +1612,23 @@
     return btoa(bin);
   }
 
+  let composerHeightPx = $state(0);
+
+  function observeComposerHeight(node: HTMLElement) {
+    const update = () => {
+      composerHeightPx = Math.ceil(node.getBoundingClientRect().height);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(node);
+    return {
+      destroy() {
+        ro.disconnect();
+      },
+    };
+  }
+
   async function handleExternalFilesPicked(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const picked = Array.from(input.files ?? []);
@@ -1626,7 +1643,10 @@
     try {
       let remaining = MAX_FILES - files.length;
       for (const f of picked) {
-        if (/^image\/(png|jpeg|webp)$/i.test(f.type)) {
+        const isAllowedImage =
+          /^image\/(png|jpeg|webp)$/i.test(f.type) ||
+          (!f.type && /\.(png|jpe?g|webp)$/i.test(f.name));
+        if (isAllowedImage) {
           imageFiles.push(f);
           continue;
         }
@@ -2351,7 +2371,11 @@
 
 <svelte:window onkeydown={handleWindowKey} />
 
-<div class="thread-view" inert={drawerOpen ? true : undefined}>
+<div
+  class="thread-view"
+  inert={drawerOpen ? true : undefined}
+  style:--composer-h={composerHeightPx ? `${composerHeightPx}px` : undefined}
+>
   <header class="top-bar">
     {#if onopenDrawer}
       <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
@@ -3117,7 +3141,7 @@
       </div>
     {/if}
 
-    <form class="composer" onsubmit={handleSend}>
+    <form class="composer" use:observeComposerHeight onsubmit={handleSend}>
       {#if slashSuggestion}
         <div class="slash-suggest" role="status">
           <button
@@ -3146,7 +3170,7 @@
         class="sr"
         type="file"
         tabindex="-1"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/*"
         capture="environment"
         onchange={handleFilesPicked}
       />
@@ -5954,9 +5978,16 @@
   }
 
   .pop-item.warn-item,
+  .pop-item.warn-item:disabled,
   .pop-item.warn-item .pop-lead,
-  .pop-item.warn-item .pop-check {
+  .pop-item.warn-item:disabled .pop-lead,
+  .pop-item.warn-item .pop-check,
+  .pop-item.warn-item:disabled .pop-check {
     color: var(--weld);
+  }
+
+  .pop-item.warn-item:disabled .pop-about {
+    color: var(--ink-3);
   }
 
   .pop-lead,
@@ -6793,27 +6824,23 @@
 
   /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */
   @media (max-height: 560px) {
+    .pop-menu,
+    .plus-menu,
+    .slash-menu,
+    .at-menu {
+      max-height: calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b));
+    }
+
     .pop-menu {
-      max-height: calc(100dvh - 220px - var(--safe-t) - var(--safe-b));
       padding: 2px 4px;
     }
   }
 
   @media (max-height: 500px) {
-    .plus-menu {
-      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
-      padding: 2px 0;
-    }
-
+    .plus-menu,
     .slash-menu,
     .at-menu {
-      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
       padding: 2px 0;
-    }
-
-    .pop-menu {
-      max-height: calc(100dvh - 220px - var(--safe-t) - var(--safe-b));
-      padding: 2px 4px;
     }
   }
 </style>

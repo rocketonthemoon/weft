@@ -294,7 +294,7 @@ type ThreadSummary struct {
 	Size           int64           `json:"size,omitempty"`
 	Quota          *agent.Quota    `json:"quota,omitempty"`
 	Commands       []agent.Command `json:"commands"`
-	Access         string          `json:"access,omitempty"`
+	Access         string          `json:"access"`
 	Options        []agent.Option  `json:"options"`
 	Stopping       bool            `json:"stopping"`
 	Queue          []agent.Waiting `json:"queue"`

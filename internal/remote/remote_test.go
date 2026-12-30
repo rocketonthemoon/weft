@@ -1830,6 +1830,19 @@ func TestFileDocRoute(t *testing.T) {
 	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/pdf" {
 		t.Fatalf("valid pdf = %d ct=%q", rr.Code, rr.Header().Get("Content-Type"))
 	}
+	// Range: bytes=0-0 probe returns 206 with 1 byte + Content-Range + Accept-Ranges; >10 MiB still returns 413.
+	prr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/report.pdf", readTok, nil, map[string]string{"Range": "bytes=0-0"})
+	if prr.Code != http.StatusPartialContent || prr.Body.Len() != 1 || prr.Header().Get("Accept-Ranges") != "bytes" || !strings.HasPrefix(prr.Header().Get("Content-Range"), "bytes 0-0/") {
+		t.Fatalf("pdf range probe = %d len=%d ar=%q cr=%q", prr.Code, prr.Body.Len(), prr.Header().Get("Accept-Ranges"), prr.Header().Get("Content-Range"))
+	}
+	prr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/guide.md", readTok, nil, map[string]string{"Range": "bytes=0-0"})
+	if prr.Code != http.StatusPartialContent || prr.Body.Len() != 1 || !strings.HasPrefix(prr.Header().Get("Content-Range"), "bytes 0-0/") {
+		t.Fatalf("md range probe = %d len=%d cr=%q", prr.Code, prr.Body.Len(), prr.Header().Get("Content-Range"))
+	}
+	prr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.pdf", readTok, nil, map[string]string{"Range": "bytes=0-0"})
+	if prr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("big pdf range probe = %d, want 413", prr.Code)
+	}
 	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "inline;") {
 		t.Fatalf("pdf disposition = %q, want inline", rr.Header().Get("Content-Disposition"))
 	}
