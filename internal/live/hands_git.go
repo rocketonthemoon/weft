@@ -162,7 +162,7 @@ func (s *Server) gitTools() {
 
 	type saving struct {
 		Message string   `json:"message"`
-		Files   []string `json:"files,omitempty" about:"paths in the project; left out: what is staged, or else everything"`
+		Files   []string `json:"files,omitempty" about:"project paths; omit for staged/all"`
 	}
 	add(s, "git_commit", "Commit", usual, "Commits changes on the branch that is checked out.",
 		func(ctx context.Context, u use, in saving) (words, error) {
@@ -242,10 +242,10 @@ func (s *Server) gitTools() {
 
 	type change struct {
 		Do     string   `json:"do" one:"switch|create|pull|push|discard|request"`
-		Branch string   `json:"branch,omitempty" about:"to switch to or create; for a pull request: the one it goes to"`
-		Files  []string `json:"files,omitempty" about:"to discard their changes"`
-		Title  string   `json:"title,omitempty" about:"of the pull request"`
-		Text   string   `json:"text,omitempty" about:"of the pull request, in Markdown"`
+		Branch string   `json:"branch,omitempty" about:"target branch"`
+		Files  []string `json:"files,omitempty" about:"to discard"`
+		Title  string   `json:"title,omitempty" about:"PR title"`
+		Text   string   `json:"text,omitempty" about:"PR body (Markdown)"`
 		Draft  bool     `json:"draft,omitempty"`
 	}
 	add(s, "git_change", "Change something in git", danger, "Switches or creates a branch, pulls, pushes (never forced), discards changes of files or opens a pull request.",

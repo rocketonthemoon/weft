@@ -154,10 +154,10 @@ func (s *Server) windowTools() {
 	}
 	validViews := []string{"pages", "files", "search", "images", "run", "git", "terminal", "changes"}
 	type showing struct {
-		File string `json:"file,omitempty" about:"path in the project"`
+		File string `json:"file,omitempty" about:"project path"`
 		Line int    `json:"line,omitempty"`
-		Page string `json:"page,omitempty" about:"or a page on the canvas"`
-		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"or a part of weft; changes: what you changed, to review"`
+		Page string `json:"page,omitempty" about:"canvas page"`
+		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"weft view (changes: review)"`
 	}
 	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft.",
 		func(_ context.Context, u use, in showing) (words, error) {

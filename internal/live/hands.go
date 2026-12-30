@@ -482,7 +482,7 @@ func (s *Server) handTools() {
 	aim := add(s, "goal", "Say how the goal stands", looks, "Says that the goal the person set is reached, or that you can't go on without them.", nil,
 		func(_ context.Context, u use, in struct {
 			Is  string `json:"is" about:"reached or blocked"`
-			Why string `json:"why" about:"in one or two sentences: how you know that it works, or what you need"`
+			Why string `json:"why" about:"1-2 sentences: proof or need"`
 		}) (tools.Result, error) {
 			if in.Is != "reached" && in.Is != "blocked" || strings.TrimSpace(in.Why) == "" {
 				return tools.Result{}, tools.Mistake("Give is as reached or blocked, and why.")
@@ -502,11 +502,11 @@ func (s *Server) handTools() {
 			}
 		})
 	focus.Looks = false // nobody is asked, but it updates thread display state
-	ask := add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
+	ask := add(s, "ask_question", "Ask the person a question", looks, "Ask the person to choose between options (plus an Other box).", nil,
 		func(ctx context.Context, u use, in struct {
-			Question string   `json:"question" about:"clear, concise question for the person"`
-			Options  []string `json:"options" about:"2 to 8 short options for the person to choose from"`
-			Multi    bool     `json:"multi,omitempty" about:"true if the person may select more than one option"`
+			Question string   `json:"question"`
+			Options  []string `json:"options" about:"2-8 short options"`
+			Multi    bool     `json:"multi,omitempty" about:"allow multiple"`
 		}) (tools.Result, error) {
 			qText := strings.TrimSpace(in.Question)
 			if qText == "" {
