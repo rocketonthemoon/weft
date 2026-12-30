@@ -52,7 +52,7 @@
       {#each list.slice(0, 200) as x (`${x.staged} ${x.f.path}`)}<button class="tab" class:on={x === here} aria-pressed={x === here} title={x.f.path} onclick={() => (shown = { ...shown, path: x.f.path, staged: x.staged })}>{base(x.f.path)}<small class={x.f.kind} title={meaning[x.f.kind]}>{letter[x.f.kind]}</small>{#if x.staged}<em>staged</em>{/if}</button>{/each}
       {#if list.length > 200}<span class="more" title="Only the first 200 files are listed">+{list.length - 200} more</span>{/if}
   </div>
-  {#if shown.commit}<div class="bar"><b title={shown.commit.title}>{shown.commit.title}</b><span>{shown.commit.who}, {ago(shown.commit.when)}</span></div>{/if}
+  {#if shown.commit}<div class="bar"><b title={shown.commit.title}>{shown.commit.title}</b><span class="who" title="{shown.commit.who}, {ago(shown.commit.when)}">{shown.commit.who}, {ago(shown.commit.when)}</span></div>{/if}
   {#if here}
     <div class="bar"><span class="path" title={here.f.from ? `${here.f.from} → ${here.f.path}` : here.f.path}>{#if here.f.from}{here.f.from} → {/if}{#if here.f.path.includes("/")}<span class="d">{here.f.path.split("/").slice(0, -1).join(" / ")} / </span>{/if}{base(here.f.path)}</span>{#if diff}<span class="plus">+{diff.plus}</span><span class="minus">−{diff.minus}</span>{/if}
       {#if here.f.kind !== "deleted"}<button onclick={() => onopen(here.f.path, diff?.hunks[0] ? line(diff.hunks[0]) : 0)}>Open the file</button>{/if}</div>
@@ -84,7 +84,8 @@
   .bar { display: flex; align-items: center; gap: 10px; flex: none; min-height: 40px; padding: 0 16px 0 30px; color: var(--ink-3); }
   .bar b { font-weight: 600; color: var(--ink-hi); }
   .bar b, .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar span:not(.path, .d) { flex: none; white-space: nowrap; }
+  .bar span:not(.path, .d, .who) { flex: none; white-space: nowrap; }
+  .bar .who { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { flex: 1; min-width: 0; font: 12px/19px var(--mono); color: var(--ink-hi); }
   .bar button { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; }

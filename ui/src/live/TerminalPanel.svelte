@@ -39,7 +39,7 @@
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="list" role="tablist" aria-label="Terminals" bind:this={listEl} use:tabRow={shown?.id} onkeydown={tabKey}>
       {#each processes as p (p.id)}
-        <button id="term-tab-{p.id}" class="row" role="tab" tabindex={p.id === shown?.id ? 0 : -1} aria-selected={p.id === shown?.id} aria-controls="term-panel" class:on={p.id === shown?.id} title={p.by ? `${p.by} opened this terminal` : p.address ? port(p) : undefined} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
+        <button id="term-tab-{p.id}" class="row" role="tab" tabindex={p.id === shown?.id ? 0 : -1} aria-selected={p.id === shown?.id} aria-controls="term-panel" class:on={p.id === shown?.id} title={[p.name, p.by ? `${p.by} opened this terminal` : p.address ? port(p) : ""].filter(Boolean).join(" — ")} onclick={() => (chosen = p.id)}><i aria-hidden="true" class="codicon codicon-terminal"></i><span class="what">{p.name}</span>{#if p.by}<small>{p.by}</small>{/if}{#if failed(p)}<State is="failed" /><span class="sr">{says(p)}</span>{/if}</button>
       {/each}
     </div>
     <span class="space"></span>
@@ -71,7 +71,9 @@
   .icon:disabled { opacity: 0.4; cursor: default; }
   .space { flex: 1; }
   .list { display: flex; gap: 3px; min-width: 0; height: 40px; padding-right: 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
-  .row { display: flex; align-items: center; gap: 8px; flex: none; height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .row { display: flex; align-items: center; gap: 8px; flex: none; max-width: 240px; min-width: 0; height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .row i, .row small { flex: none; }
+  .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row:hover { color: var(--ink-hi); }
   .row.on { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   small { font-size: 12px; color: var(--ink-3); }

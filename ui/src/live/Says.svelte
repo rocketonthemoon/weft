@@ -135,7 +135,7 @@
         {:else if n.shape === "circle"}
           <circle {cx} {cy} r={Math.min(n.w, n.h) / 2} class="mm-node circle" class:dot={!n.label} />
         {:else}
-          <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={n.shape === "round" ? 18 : 4} class="mm-node" />
+          <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={n.shape === "round" ? 18 : 2} class="mm-node" />
         {/if}
         {#if n.label}
           <text x={cx} y={cy + 4} text-anchor="middle" class="mm-label">{n.label}</text>
@@ -152,7 +152,7 @@
       </defs>
       {#each diagram.participants as p (p.id)}
         <line x1={p.x} y1="48" x2={p.x} y2={diagram.height - 14} class="mm-lifeline" />
-        <rect x={p.x - 52} y="14" width="104" height="32" rx="3" class="mm-node" />
+        <rect x={p.x - p.w / 2} y="14" width={p.w} height="32" rx="2" class="mm-node" />
         <text x={p.x} y="34" text-anchor="middle" class="mm-label">{p.label}</text>
       {/each}
       {#each diagram.messages as m, mi (mi)}
@@ -253,7 +253,7 @@
       {:else if diagram}
         <div class="code-box mermaid-box">
           <div class="code-head">
-            <span class="lang">mermaid</span>
+            <span class="lang" title="mermaid">mermaid</span>
             <div class="head-acts">
               <button class="copy" onclick={() => (showSource[key] = !showSource[key])}>
                 <span>{showSource[key] ? "Diagram" : "Source"}</span>
@@ -272,7 +272,7 @@
       {:else}
         <div class="code-box">
           <div class="code-head">
-            <span class="lang">{b.lang || "code"}</span>
+            <span class="lang" title={b.lang || "code"}>{b.lang || "code"}</span>
             <button class="copy" class:ok={copied === key} aria-label="Copy code" onclick={() => copyCode(key, b.text)}>
               <i aria-hidden="true" class="codicon codicon-{copied === key ? 'check' : 'copy'}"></i><span>{copied === key ? "Copied" : "Copy"}</span>
             </button>
@@ -310,19 +310,20 @@
   .alert-body { color: var(--ink); white-space: pre-wrap; }
   .carousel { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); overflow: hidden; }
   .car-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
-  .car-nav { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line); background: var(--panel); user-select: none; }
-  .car-btn { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; color: var(--ink-2); font-size: 11.5px; }
+  .car-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; border-top: 1px solid var(--line); background: var(--panel); user-select: none; }
+  .car-btn { display: inline-flex; flex: none; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-2); font-size: 11.5px; }
   .car-btn:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
   .car-btn:disabled { color: var(--off); border-color: var(--line); cursor: default; }
   .car-btn i { font-size: 13px; }
-  .car-dots { display: flex; align-items: center; gap: 0; margin: 0 auto; }
-  .car-dot { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 2px; background: none; }
-  .car-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--edge); transition: background-color 120ms ease; }
+  .car-dots { display: flex; align-items: center; gap: 0; min-width: 0; max-width: 100%; margin: 0 auto; padding-inline: 6px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, transparent, #000 8px, #000 calc(100% - 8px), transparent); }
+  .car-dot { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 2px; background: none; }
+  .car-dot::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--edge); transition: background-color 120ms ease; }
   .car-dot:hover::before { background: var(--ink-2); }
   .car-dot.on::before { background: var(--ink-hi); }
-  .car-count { font: 11px/16px var(--mono); color: var(--ink-3); }
+  .car-count { flex: none; font: 11px/16px var(--mono); color: var(--ink-3); }
   ul { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
   li { display: flex; align-items: flex-start; gap: 8px; }
+  li > span:last-child { flex: 1; min-width: 0; }
   li.task.done > span:last-child { color: var(--ink-3); }
   .task-box { display: grid; place-items: center; flex: none; width: 14px; height: 14px; margin-top: 3px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--lichen); }
   .task-box.checked { border-color: var(--lichen); background: var(--added); }
@@ -345,15 +346,15 @@
   .art-title { color: var(--ink-hi); font-size: 13.5px; line-height: 19px; font-weight: 600; }
   .art-go { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 12px; }
   .art-go i { font-size: 12px; }
-  .code-head { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .head-acts { display: flex; align-items: center; gap: 2px; }
-  .lang { font: 11px/16px var(--mono); color: var(--ink-3); text-transform: lowercase; }
-  .copy { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 2px; color: var(--ink-3); font-size: 11.5px; }
+  .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .head-acts { display: flex; flex: none; align-items: center; gap: 2px; }
+  .lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px var(--mono); color: var(--ink-3); text-transform: lowercase; }
+  .copy { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 2px; color: var(--ink-3); font-size: 11.5px; }
   .copy:hover { background: var(--hover-2); color: var(--ink-hi); }
   .copy.ok { color: var(--lichen); }
   .copy i { font-size: 12px; }
   .mm-wrap { padding: 12px; overflow-x: auto; scrollbar-width: thin; }
-  .mm-svg { display: block; height: auto; margin: 0 auto; overflow: visible; }
+  .mm-svg { display: block; height: auto; margin: 0 auto; }
   .mm-node { fill: var(--raised); stroke: var(--edge-2); stroke-width: 1.25; }
   .mm-node.diamond { fill: var(--over); stroke: var(--orchil); }
   .mm-node.circle.dot { fill: var(--ink-hi); stroke: var(--ink-hi); }

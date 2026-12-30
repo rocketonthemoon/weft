@@ -63,7 +63,7 @@
   .lines { overflow-x: auto; padding: 6px 0; background: var(--panel); font: 12px/21px var(--mono); user-select: text; }
   .in { min-width: max-content; }
   .in div { display: flex; white-space: pre; }
-  .n { flex: none; width: 40px; text-align: right; color: #8f8f8c; user-select: none; }
+  .n { flex: none; width: 40px; text-align: right; color: var(--off); user-select: none; }
   :is(.add, .del) .n { color: var(--ink-3); }
   .op { flex: none; width: 34px; text-align: center; font-weight: 700; user-select: none; }
   .add .op { color: var(--lichen); }
@@ -74,6 +74,6 @@
   mark { border-radius: 0; color: var(--ink-hi); }
   .add mark { background: var(--added); }
   .del mark { background: var(--taken); }
-  .add { background: #1e2a1c; }
-  .del { background: #321e1a; }
+  .add { background: color-mix(in srgb, var(--added) 55%, var(--bg)); }
+  .del { background: color-mix(in srgb, var(--taken) 55%, var(--bg)); }
 </style>

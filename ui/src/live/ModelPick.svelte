@@ -62,9 +62,13 @@
   );
 
   function checkRoom() {
-    if (!root) return;
-    const rect = root.getBoundingClientRect();
-    inlineSub = rect.left < 200;
+    if (popEl) {
+      inlineSub = popEl.getBoundingClientRect().left < 198;
+      return;
+    }
+    const anchor = root?.offsetParent ?? root;
+    if (!anchor) return;
+    inlineSub = anchor.getBoundingClientRect().left + 8 < 198;
   }
 
   const targetModel = $derived(hoveredModel || model.value);
@@ -100,6 +104,7 @@
     }
     checkRoom();
     tick().then(() => {
+      checkRoom();
       const on = mainMenu?.querySelector<HTMLElement>("[aria-checked=true]");
       on?.scrollIntoView({ block: "nearest" });
       updateScrollCue();
@@ -415,8 +420,8 @@
 
   .pop { position: absolute; left: 8px; bottom: calc(100% - 19px); z-index: 8; width: 280px; max-width: calc(100% - 16px); }
   .pop.inline { display: flex; flex-direction: column; gap: 3px; padding: 3px; max-height: min(60vh, calc(100vh - 180px)); overflow-y: auto; }
-  .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; background: var(--over); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--panel); }
-  .ways.more-below { box-shadow: inset 0 -10px 10px -8px rgba(0, 0, 0, 0.55), 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--panel); }
+  .ways { max-height: min(420px, 55vh); overflow: auto; padding: 4px; border-bottom: 1px solid transparent; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .ways.more-below { border-bottom-color: var(--edge); }
   .ways.has-search { padding-top: 0; }
   .search-wrap { position: sticky; top: 0; z-index: 1; margin: 0 -4px 2px; padding: 4px 4px 2px; background: var(--over); }
   .sub-wrap { position: absolute; right: calc(100% + 6px); width: 184px; }

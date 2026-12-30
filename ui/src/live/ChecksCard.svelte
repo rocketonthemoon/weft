@@ -65,7 +65,7 @@
   .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 23px; margin: -2px 0; text-align: left; color: var(--ink); }
   .head:disabled { cursor: default; opacity: 1; }
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
-  .name { min-width: 0; overflow-wrap: anywhere; }
+  .name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .bad { color: var(--madder); }
   p { margin: 0; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; }
   ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }

@@ -121,11 +121,14 @@
       </div>
       <div class="bar-right">
         {#if artifacts.length > 1}
-          <select aria-label="Choose artifact" value={active.id} onchange={(e) => (pickedId = e.currentTarget.value)}>
-            {#each artifacts as a (a.id)}
-              <option value={a.id}>{kindLabel[a.kind]}: {a.title}</option>
-            {/each}
-          </select>
+          <div class="picker">
+            <select aria-label="Choose artifact" title="{kindLabel[active.kind]}: {active.title}" value={active.id} onchange={(e) => (pickedId = e.currentTarget.value)}>
+              {#each artifacts as a (a.id)}
+                <option value={a.id}>{kindLabel[a.kind]}: {a.title}</option>
+              {/each}
+            </select>
+            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+          </div>
         {/if}
         <button class="act" class:ok={copied} onclick={copy}>{copied ? "Copied" : "Copy"}</button>
       </div>
@@ -182,14 +185,20 @@
 <style>
   .artifact { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
   .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; flex: none; min-height: 40px; padding: 6px 16px; border-bottom: 1px solid var(--line); }
-  .bar-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 160px; }
-  .bar-right { display: flex; align-items: center; gap: 8px; flex: none; max-width: 100%; }
+  .bar-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px; overflow: hidden; }
+  .bar-right { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .kind { flex: none; padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font: 600 11px/16px var(--mono); }
-  b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
-  .file-btn { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font: 11.5px/18px var(--mono); }
+  b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
+  .file-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 22px; padding: 0 7px; overflow: hidden; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font: 11.5px/18px var(--mono); }
+  .file-btn i { flex: none; }
+  .file-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-btn:hover { color: var(--ink-hi); border-color: var(--ink-hi); }
-  select { max-width: 180px; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; }
-  .act { height: 26px; padding: 0 8px; border-radius: 2px; color: var(--ink-2); }
+  .picker { position: relative; display: flex; align-items: center; flex: 0 1 200px; min-width: 110px; max-width: 100%; }
+  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
+  select { display: block; appearance: none; width: 100%; min-width: 0; height: 26px; padding: 0 24px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; font-size: 12px; line-height: 24px; cursor: pointer; }
+  select:hover { border-color: var(--ink-hi); color: var(--ink-hi); }
+  option { background: var(--over); }
+  .act { flex: none; height: 26px; padding: 0 8px; border-radius: 2px; color: var(--ink-2); white-space: nowrap; }
   .act:hover { background: var(--hover-2); color: var(--ink-hi); }
   .act.ok { color: var(--lichen); }
   .gate { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 16px 16px 10px; border-bottom: 1px solid var(--line-2); background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); }
@@ -201,10 +210,11 @@
   .revise-form textarea { width: 100%; min-height: 60px; padding: 7px 9px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: vertical; user-select: text; }
   .revise-form textarea:focus { border-color: var(--ink-hi); }
   .choose { height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); }
-  .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .choose:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
+  .choose:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .go { height: 28px; padding: 0 14px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go:disabled { opacity: 1; background: var(--raised); color: var(--off); cursor: default; }
+  .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .doc { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 36px; }
   .doc-inner { max-width: 72ch; margin: 0 auto; }
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--ink-3); }

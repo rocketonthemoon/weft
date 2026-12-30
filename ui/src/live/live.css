@@ -31,17 +31,12 @@ input:is([type="radio"], [type="checkbox"]) { width: 16px; height: 16px; }
 ::-webkit-scrollbar-corner { background: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* On a light button the ring lies around it, and on a light tool it is dark. */
-button:is(.go, .send, .asks, .qsend):focus-visible { outline-offset: 2px; }
-:is([role="toolbar"] button[aria-pressed="true"], .overlay-strip .seg button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"])):focus-visible { outline-color: var(--on); outline-offset: -4px; }
+:is(button.go, button.send, button.asks, button.qsend, button.words.first, button.all, .empty button, .late button, .plan button):focus-visible { outline-offset: 2px; }
+:is([role="toolbar"] button[aria-pressed="true"], .overlay-strip .seg button[aria-pressed="true"], .field .icon.active, .icon.round:not([aria-label="Stop"]), .icon.on):focus-visible { outline-color: var(--on); outline-offset: -4px; }
 ::selection { background: var(--edge); color: var(--ink-hi); }
-/* Lists to choose from open in weft's own look. */
-select, ::picker(select) { appearance: base-select; }
-select { display: inline-flex; align-items: center; justify-content: space-between; }
-select::picker-icon { content: ""; display: inline-block; width: 14px; height: 14px; background: currentColor; color: var(--ink-3); mask: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.25"%3E%3Cpath d="m4 6 4 4 4-4"/%3E%3C/svg%3E') center / contain no-repeat; }
-::picker(select) { margin: 3px 0; padding: 4px 0; border: 0; background: var(--over); color: var(--ink); box-shadow: 0 0 0 3px var(--panel); }
-option { min-height: 26px; padding: 0 10px 0 6px; gap: 6px; }
-option::checkmark { content: ""; display: inline-block; width: 14px; height: 14px; background: currentColor; mask: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.25"%3E%3Cpath d="m3 8.5 3.3 3.3L13 4.8"/%3E%3C/svg%3E') center / contain no-repeat; }
-option:is(:hover, :focus-visible) { background: var(--hover-2); color: var(--ink-hi); outline: 0; }
+/* Lists to choose from use native popups with custom chevron styling so text never wraps on macOS Electron. */
+select { display: block; appearance: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+option { background: var(--over); }
 ::placeholder { color: var(--ink-3); opacity: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sizing iframe { pointer-events: none; }

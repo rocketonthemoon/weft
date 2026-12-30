@@ -209,8 +209,8 @@
   :global(.low) .asks > .card { min-height: 40px; margin-bottom: 4px; }
   .asks > * { flex: none; }
   .asks > .card { flex: 0 1 auto; min-height: 46px; overflow: auto; }
-  .who { display: flex; align-items: center; gap: 10px; }
-  h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
+  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
   .asks .card { margin-bottom: 8px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); }
   .asks .head { margin: 0; padding: 4px 12px; gap: 10px; }
   .asks .head.big { min-height: 38px; padding: 9px 12px; }
@@ -229,10 +229,10 @@
   :global(.low) .ask kbd { display: none; }
   :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
-  .always { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
+  .always { white-space: normal; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
   code { font: 12px var(--mono); color: var(--ink); }
   .line.subtle { opacity: 0.72; }
-  .qhint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+  .qhint { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
   .qtext { margin: 10px 0 8px; color: var(--ink-hi); font-size: 13px; line-height: 19px; }
   .qopts { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
   .qopt { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 10px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--well); color: var(--ink); text-align: left; white-space: normal; }
@@ -251,4 +251,5 @@
   .qdone-head { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 12px; }
   .qdone-head i { flex: none; font-size: 13px; color: var(--ink-3); }
   .qdone-ans { display: flex; align-items: center; gap: 8px; color: var(--ink-hi); font-size: 12px; font-weight: 600; }
+  .qdone-head span, .qdone-ans span { min-width: 0; overflow-wrap: anywhere; }
 </style>

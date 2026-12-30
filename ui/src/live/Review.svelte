@@ -140,12 +140,12 @@
   .deleted { text-decoration: line-through; }
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
-  .bar { display: flex; align-items: center; gap: 10px; flex: none; height: 52px; padding: 0 16px 0 30px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: none; min-height: 52px; padding: 8px 16px 8px 30px; }
   .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); color: var(--ink-hi); }
   .path:hover:enabled { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .d { color: var(--ink-3); }
   .g { flex: 1; }
-  .wait-note { flex: none; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+  .wait-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
   .plain, .go { flex: none; height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .plain.quiet { border-color: transparent; }
   .plain:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
@@ -153,7 +153,7 @@
   .path:disabled { color: var(--ink-hi); }
   .go { border-color: var(--blue); background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
-  .go:disabled { background: var(--over); }
+  .go:disabled { opacity: 1; border-color: transparent; background: var(--over); color: var(--off); cursor: default; }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 6px 16px 16px; }
   .hunk { margin-bottom: 14px; outline: 0; }
   .hunk:focus-visible .which b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }

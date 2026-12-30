@@ -107,7 +107,7 @@
     <div id="branches" role="listbox" aria-label="Branches">
       {#if list === null}<p class="loading" role="status">Loading branches…</p>{/if}
       {#each found as b, i (`${b.remote ?? ""}/${b.name}`)}
-        <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em>{b.title}</em></button>
+        <button id="branch-{i}" role="option" tabindex="-1" aria-selected={i === at} class:on={i === at} disabled={busy} onclick={() => to(b)} onpointermove={() => (at = i)}><i aria-hidden="true" class="codicon codicon-{b.here ? 'check' : b.remote ? 'cloud' : 'git-branch'}"></i><span title={b.name}>{b.name}</span><small>{b.remote ? `on ${b.remote}, ` : ""}{ago(b.when)}</small><em title={b.title}>{b.title}</em></button>
       {/each}
       {#if canMake}<button id="branch-{found.length}" role="option" tabindex="-1" aria-selected={at === found.length} class:on={at === found.length} disabled={busy} onclick={make} onpointermove={() => (at = found.length)}><i aria-hidden="true" class="codicon codicon-add"></i><span>Create {fresh}</span><small>from {now}</small></button>{/if}
       {#if list && !rows}<p>There is no commit yet, so there is only this branch.</p>{/if}
@@ -123,14 +123,14 @@
   [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; }
   [role="option"].on { --ink-3: var(--ink-2); background: var(--hover-2); color: var(--ink-hi); }
   i { flex: none; }
-  span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { flex: none; font-size: 12px; color: var(--ink-3); }
+  span { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
   em { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: normal; color: var(--ink-3); }
   .way { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
   h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-hi); }
   p { margin: 0; padding: 4px 8px; color: var(--ink-3); }
-  .way p { padding: 0 0 4px; color: var(--ink); }
-  .way button { min-height: 28px; border: 1px solid var(--edge); border-radius: 2px; }
+  .way p { padding: 0 0 4px; color: var(--ink); overflow-wrap: anywhere; }
+  .way button { min-height: 28px; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 2px; }
   .way button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .way .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .way .go:hover:enabled { background: var(--blue-hover); }

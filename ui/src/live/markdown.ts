@@ -29,7 +29,7 @@ export interface MermaidFlow {
 export interface MermaidSeqMsg { from: string; to: string; label: string; dashed: boolean; y: number }
 export interface MermaidSequence {
   kind: "sequence";
-  participants: { id: string; label: string; x: number }[];
+  participants: { id: string; label: string; x: number; w: number }[];
   messages: MermaidSeqMsg[];
   width: number;
   height: number;
@@ -237,14 +237,16 @@ function clipLabel(label: string, max: number): string {
 }
 
 function measureLabel(label: string, shape: MermaidNodeShape): { w: number; h: number } {
-  const len = Math.min(34, Math.max(4, label.length));
   if (shape === "circle") {
-    const d = Math.max(40, Math.min(104, Math.round(len * 7.5 + 24)));
+    const len = Math.min(16, Math.max(4, label.length));
+    const d = Math.max(40, Math.min(148, Math.round(len * 7.2 + 28)));
     return { w: d, h: d };
   }
   if (shape === "diamond") {
-    return { w: Math.max(88, Math.min(220, Math.round(len * 8 + 44))), h: 52 };
+    const len = Math.min(22, Math.max(4, label.length));
+    return { w: Math.max(96, Math.min(280, Math.round(len * 10 + 40))), h: 52 };
   }
+  const len = Math.min(34, Math.max(4, label.length));
   return { w: Math.max(76, Math.min(260, Math.round(len * 7.5 + 28))), h: 38 };
 }
 
@@ -272,14 +274,40 @@ export function parseMermaid(source: string): MermaidDiagram | null {
       }
     }
     if (!pMap.size || pMap.size > 60 || rawMsgs.length > 100) return null;
-    const colW = 148;
     const padX = 24;
-    const participants = [...pMap.entries()].map(([id, label], idx) => ({ id, label: clipLabel(label, 28), x: padX + 56 + idx * colW }));
+    const minGap = 44;
+    const rawParticipants = [...pMap.entries()].map(([id, label]) => {
+      const clipped = clipLabel(label, 28);
+      const w = Math.max(104, Math.round(clipped.length * 7.2 + 28));
+      return { id, label: clipped, w };
+    });
+    let cursorX = padX;
+    const participants = rawParticipants.map((p) => {
+      const x = cursorX + p.w / 2;
+      cursorX += p.w + minGap;
+      return { ...p, x };
+    });
+    const pIndex = new Map(participants.map((p) => [p.id, p]));
     const msgGap = 44;
     const topY = 58;
     const messages = rawMsgs.map((m, idx) => ({ ...m, label: clipLabel(m.label, 48), y: topY + 26 + idx * msgGap }));
-    const hasSelf = messages.some((m) => m.from === m.to);
-    const width = Math.max(240, padX * 2 + Math.max(1, participants.length) * colW + (hasSelf ? 120 : 0));
+    let maxRight = participants.reduce((m, p) => Math.max(m, p.x + p.w / 2), 0);
+    for (const m of messages) {
+      if (m.from === m.to) {
+        const a = pIndex.get(m.from);
+        if (!a) continue;
+        const lw = m.label ? Math.max(24, m.label.length * 6.8 + 12) : 0;
+        maxRight = Math.max(maxRight, a.x + 36, m.label ? a.x + 34 + lw : 0);
+      } else {
+        const a = pIndex.get(m.from);
+        const b = pIndex.get(m.to);
+        if (a && b && m.label) {
+          const lw = Math.max(24, m.label.length * 6.8 + 12);
+          maxRight = Math.max(maxRight, (a.x + b.x) / 2 + lw / 2);
+        }
+      }
+    }
+    const width = Math.max(240, Math.ceil(maxRight + padX));
     const height = Math.max(120, topY + 34 + messages.length * msgGap);
     return { kind: "sequence", participants, messages, width, height };
   }
@@ -393,7 +421,8 @@ export function parseMermaid(source: string): MermaidDiagram | null {
 
   const sized = new Map<string, { id: string; label: string; shape: MermaidNodeShape; w: number; h: number }>();
   for (const [id, n] of nodeMap) {
-    const label = clipLabel(n.label, 34);
+    const maxLen = n.shape === "circle" ? 16 : n.shape === "diamond" ? 22 : 34;
+    const label = clipLabel(n.label, maxLen);
     const dim = n.shape === "circle" && !label ? { w: 22, h: 22 } : measureLabel(label, n.shape);
     sized.set(id, { ...n, label, ...dim });
   }
@@ -408,7 +437,11 @@ export function parseMermaid(source: string): MermaidDiagram | null {
   const totalMain = layerMetrics.reduce((s, l) => s + l.main, 0) + Math.max(0, layerMetrics.length - 1) * gapMain;
   const totalCross = Math.max(...layerMetrics.map((l) => l.cross));
   const hasSelf = edges.some((e) => e.from === e.to);
-  const width = (horizontal ? totalMain : totalCross) + pad * 2 + (hasSelf ? 56 : 0);
+  const maxSelfLabelW = edges
+    .filter((e) => e.from === e.to && e.label)
+    .reduce((m, e) => Math.max(m, Math.max(24, e.label.length * 7.2 + 12)), 0);
+  const selfExtra = hasSelf ? Math.max(56, Math.ceil(36 + maxSelfLabelW / 2)) : 0;
+  const width = (horizontal ? totalMain : totalCross) + pad * 2 + selfExtra;
   const height = (horizontal ? totalCross : totalMain) + pad * 2;
 
   const nodes: MermaidNode[] = [];

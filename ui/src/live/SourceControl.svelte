@@ -263,12 +263,13 @@
   .flat, .calm { padding: 0; }
   .pad { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
   .sep-sm { width: 1px; height: 14px; margin: 0 3px; background: var(--line); }
-  .go:disabled { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); cursor: default; opacity: 1; }
+  .go:disabled { opacity: 1; border: 1px solid transparent; background: var(--over); color: var(--off); cursor: default; }
   .message { position: relative; }
   textarea { display: block; width: 100%; min-height: 58px; max-height: 220px; field-sizing: content; padding: 8px 32px 8px 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; resize: none; overflow: hidden auto; user-select: text; }
   textarea:focus { outline: 0; border-color: var(--ink-hi); }
   .message .icon { position: absolute; right: 4px; bottom: 4px; height: 24px; color: var(--ink-3); }
-  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; }
+  .go, .plain { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 28px; padding: 3px 8px; border-radius: 2px; white-space: normal; overflow-wrap: anywhere; }
+  .go i { flex: none; }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
   .go.needs-msg { background: var(--panel); border: 1px solid var(--edge-off); color: var(--off); }

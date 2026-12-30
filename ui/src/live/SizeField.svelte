@@ -11,9 +11,9 @@
 <div class="line">
   <span id="size-{name}">{name}</span>
   {#if open}
-    <span class="said">{auto ? "Auto" : ""}</span>
+    <span class="said" title={auto ? "Auto" : undefined}>{auto ? "Auto" : ""}</span>
     <label class="box" title={auto ? "As large as it comes out. A number makes it fixed." : "The sides differ. A number sets all of them."}><input type="number" aria-label="{name} in pixels" min="0" value="" placeholder={auto ? String(px ?? "") : "Mixed"} onchange={save} onkeydown={orBack("")} /><small>px</small></label>
-  {:else if px === null}<span class="said">{value || "None"}</span>
+  {:else if px === null}<span class="said" title={value || "None"}>{value || "None"}</span>
   {:else}
     <input type="range" aria-labelledby="size-{name}" min="0" max={most} value={px} style:--at="{(px / most) * 100}%" oninput={(e) => { e.currentTarget.style.setProperty("--at", `${(+e.currentTarget.value / most) * 100}%`); ontry(`${e.currentTarget.value}px`); }} onchange={(e) => onsave(`${e.currentTarget.value}px`)} />
     <label class="box"><input type="number" aria-label="{name} in pixels" min="0" value={px} onchange={save} onkeydown={orBack(String(px))} /><small>px</small></label>
@@ -24,7 +24,7 @@
 <style>
   .line { display: flex; align-items: center; gap: 8px; min-height: 30px; }
   .line > span:first-child { flex: none; width: 76px; }
-  .said { flex: 1; color: var(--ink-3); }
+  .said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .box input::placeholder { color: var(--ink-3); }
   button { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   button:hover { text-decoration: underline; }

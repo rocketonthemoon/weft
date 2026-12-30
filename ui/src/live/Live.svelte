@@ -1300,7 +1300,7 @@
     const own = accent !== usualSettings["look.accentColor"];
     look.setProperty("--blue", own ? accent : "");
     look.setProperty("--blue-hover", own ? `color-mix(in srgb, ${accent} 88%, black)` : "");
-    look.setProperty("--sel", own ? `color-mix(in srgb, ${accent} 30%, #1c1c1c)` : "");
+    look.setProperty("--sel", own ? `color-mix(in srgb, ${accent} 30%, var(--bg))` : "");
     look.setProperty("--on", own ? onColour(accent) : "");
     look.setProperty("--focus", own ? `color-mix(in srgb, ${accent} 60%, white)` : "");
     look.setProperty("--canvas", chosenSettings.now["canvas.background"]);
@@ -2561,6 +2561,10 @@
       const boards = [...canvas.artboards];
       void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
         if (project?.id !== projId) return;
+        if (!anyway && agents.busy) {
+          changesReady = true;
+          return;
+        }
         for (const a of boards) if (canvas.artboards.includes(a)) model.reload(canvas, a);
       });
     };
@@ -3057,26 +3061,26 @@
           <div class="seg" role="group" aria-label="Turn comparison mode">
             {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
           </div>
-          {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" bind:value={turnShots.split} />{/if}
+          {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" style:--at="{turnShots.split}%" bind:value={turnShots.split} />{/if}
           {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual change" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
           <button class="send-back" disabled={sendingDiff || turnShots.diffChanged === 0} title={turnShots.diffChanged === 0 ? "No visual change detected" : "Attach diff image to the composer"} onclick={() => sendRegression().catch(fail)}>Send diff to agent</button>
           <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         {/if}
         {#if ghost.on}
           {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
-          <select aria-label="Design file" value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
+          <span class="sel-wrap"><select aria-label="Design file" title={ghost.file.split("/").at(-1)} value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
             {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
-          </select>
+          </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
           {#if ghost.boards.length > 1}
-            <select aria-label="Artboard" value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
+            <span class="sel-wrap"><select aria-label="Artboard" title={ghost.board} value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
               {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
-            </select>
+            </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
           {/if}
           {#if ghost.loading}<span class="overlay-note" role="status">Loading…</span>
           {:else if !activeBoard}<span class="overlay-note" role="status">Open a page first</span>
           {:else if !ghost.url}<span class="overlay-note" role="status">No artboards in this design</span>
           {:else}<span class="overlay-note" title="Overlaying on {activeBoard.path}">→ {activeBoard.path}</span>{/if}
-          <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" aria-label="Ghost overlay opacity" disabled={!ghost.url || !activeBoard} value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
+          <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" aria-label="Ghost overlay opacity" style:--at="{((ghost.opacity - 0.05) / 0.95) * 100}%" disabled={!ghost.url || !activeBoard} value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
           <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; }}><i aria-hidden="true" class="codicon codicon-close"></i></button>
         {/if}
       </div>
@@ -3269,16 +3273,16 @@
   <footer>
     {#if git.now?.has === "yes"}<button class="toggle first" title="Change the branch" onclick={() => (picking = true)}><i aria-hidden="true" class="codicon codicon-git-branch"></i><b title={git.now.branch}>{git.now.branch || git.now.commit.slice(0, 7)}{git.count ? "*" : ""}</b></button>
       {#if !git.count && git.now.canAsk && git.now.upstream && !git.now.ahead}<button class="toggle blue" onclick={() => (asking = true)}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>Create pull request</button>{/if}{/if}
-    <span class="app">{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i>{app}{:else}{#if home}<i aria-hidden="true" class="codicon codicon-folder"></i>{/if}{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}{/if}</span>
+    <span class="app" title={app || (home ? "No folder open" : draw.path ? undefined : "No app on the canvas")}>{#if app}<i aria-hidden="true" class="codicon codicon-globe"></i><span class="trunc">{app}</span>{:else}{#if home}<i aria-hidden="true" class="codicon codicon-folder"></i>{/if}<span class="trunc">{home ? "No folder open" : draw.path ? "" : "No app on the canvas"}</span>{/if}</span>
     {#if code.tabs.length}<button class="toggle" aria-pressed={facing === "code"} onclick={() => bring(facing === "code" ? "canvas" : "code")}><i aria-hidden="true" class="codicon codicon-file-code"></i>Code{unsaved ? `, ${unsaved} not saved` : ""}</button>{/if}
     {#if project}<button class="toggle" aria-pressed={terminalShown} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-terminal"></i>Terminal</button>{/if}
     <span class="space"></span>
-    {#if webCheck}<button class="toggle calls" onclick={() => { bring(`web ${webCheck.id}`); openSide("agent"); agentPanel?.show(webCheck.id); }}><State is="asks" />{webCheck.by} asks you</button>
-    {:else if agents.calls.length}<button class="toggle calls" onclick={answer}><State is="asks" />{callers}</button>
-    {:else if webs.of(agents.open)?.taken}<button class="toggle calls" onclick={() => bring(`web ${agents.open}`)}><State is="loose" />{webs.of(agents.open)?.by} waits for you</button>
-    {:else if agents.busy && agents.thread}<button class="toggle calls" onclick={() => openSide("agent")}><State is="working" />{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing.split("/").at(-1)}</span>{/if}</button>
-    {:else if agents.thread?.files.length}<button class="toggle calls" onclick={openReview}><State is="review" />{agents.thread.files.length === 1 ? "1 file waits" : `${agents.thread.files.length} files wait`} for your review</button>
-    {:else if agents.agent}<button class="toggle" onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i>{agents.agent.name}</button>{/if}
+    {#if webCheck}<button class="toggle calls" title="{webCheck.by} asks you" onclick={() => { bring(`web ${webCheck.id}`); openSide("agent"); agentPanel?.show(webCheck.id); }}><State is="asks" /><span class="trunc">{webCheck.by} asks you</span></button>
+    {:else if agents.calls.length}<button class="toggle calls" title={callers} onclick={answer}><State is="asks" /><span class="trunc">{callers}</span></button>
+    {:else if webs.of(agents.open)?.taken}<button class="toggle calls" title="{webs.of(agents.open)?.by} waits for you" onclick={() => bring(`web ${agents.open}`)}><State is="loose" /><span class="trunc">{webs.of(agents.open)?.by} waits for you</span></button>
+    {:else if agents.busy && agents.thread}<button class="toggle calls" title="{agents.nameOf(agents.thread)} works{doing ? ` on ${doing.split('/').at(-1)}` : ''}" onclick={() => openSide("agent")}><State is="working" /><span class="trunc">{agents.nameOf(agents.thread)} works{#if doing}{" on "}<span class="m">{doing.split("/").at(-1)}</span>{/if}</span></button>
+    {:else if agents.thread?.files.length}<button class="toggle calls" title="{agents.thread.files.length === 1 ? '1 file waits' : `${agents.thread.files.length} files wait`} for your review" onclick={openReview}><State is="review" /><span class="trunc">{agents.thread.files.length === 1 ? "1 file waits" : `${agents.thread.files.length} files wait`} for your review</span></button>
+    {:else if agents.agent}<button class="toggle calls" title={agents.agent.name} onclick={() => (settings && part === "agents" ? shutSettings() : openSettings("agents"))}><i aria-hidden="true" class="codicon codicon-sparkle"></i><span class="trunc">{agents.agent.name}</span></button>{/if}
   </footer>
 </div>
 
@@ -3343,7 +3347,7 @@
   /* What is chosen lies over the seam, and joins what it opens. */
   .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
   .row.on .m { font-weight: 700; }
-  .page .m { flex: 1 0 auto; max-width: 100%; }
+  .page .m { flex: 1 1 auto; min-width: 0; }
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: var(--ink); }
@@ -3356,15 +3360,15 @@
   input::placeholder { color: var(--ink-3); }
   .go { height: 28px; padding: 0 13px; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover { background: var(--blue-hover); }
-  .go:disabled { background: var(--over); color: var(--ink-3); cursor: default; }
+  .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .bar.behind { display: none; }
-  .check-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 200px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink); font-size: 12px; }
+  .check-pill { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; align-items: center; gap: 6px; height: 24px; max-width: 200px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink); font-size: 12px; }
   .check-pill:hover { border-color: var(--ink-hi); color: var(--ink-hi); }
   .check-pill.bad { border-color: var(--madder); color: var(--madder); }
   .check-pill .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
   @container (max-width: 560px) { .check-pill:not(.bad) { display: none; } .check-pill.bad .cname { display: none; } }
-  .overlay-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; font-size: 12px; color: var(--ink); }
+  .overlay-btn { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; font-size: 12px; color: var(--ink); }
   .overlay-btn:hover { background: var(--hover-2); color: var(--ink-hi); }
   .overlay-btn[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
   @container (max-width: 480px) { .overlay-btn span { display: none; } }
@@ -3375,14 +3379,23 @@
   .overlay-strip .seg button { height: 22px; padding: 0 8px; color: var(--ink); }
   .overlay-strip .seg button:hover { background: var(--hover-2); }
   .overlay-strip .seg button[aria-pressed="true"] { background: var(--blue); color: var(--on); font-weight: 600; }
-  .overlay-strip .slider { width: 76px; accent-color: var(--blue); }
+  .overlay-strip .slider { width: 76px; height: 18px; margin: 0; appearance: none; background: none; cursor: pointer; }
+  .overlay-strip .slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--blue) var(--at, 100%), var(--rib) var(--at, 100%)); }
+  .overlay-strip .slider::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px; margin-top: -6px; border-radius: 0; background: var(--ink-hi); }
+  .overlay-strip .slider:hover:enabled::-webkit-slider-thumb { background: var(--blue); }
+  .overlay-strip .slider:focus-visible { outline: 1.5px solid var(--ink-hi); outline-offset: 2px; border-radius: 2px; }
   .overlay-strip .slider:disabled { opacity: 0.45; cursor: default; }
   .overlay-strip .px-count { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .overlay-strip .send-back { height: 22px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); white-space: nowrap; }
   .overlay-strip .send-back:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .overlay-strip .send-back:disabled { border-color: var(--line-2); color: var(--off); cursor: default; }
-  .overlay-strip select { height: 22px; max-width: 150px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; }
-  .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .overlay-strip .sel-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 150px; }
+  .overlay-strip .sel-wrap > .codicon-chevron-down { position: absolute; right: 5px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
+  .overlay-strip select { display: block; appearance: none; width: 100%; min-width: 0; height: 22px; line-height: 20px; padding: 0 22px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; cursor: pointer; }
+  .overlay-strip select:hover { border-color: var(--ink-hi); }
+  .overlay-strip option { background: var(--over); }
+  .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .overlay-strip .opacity-ctl span { min-width: 34px; text-align: right; }
   .overlay-strip .sep { width: 1px; height: 16px; background: var(--line-2); }
   .ghost { position: absolute; object-fit: contain; object-position: top left; pointer-events: none; }
   .space { flex: 1; }
@@ -3507,6 +3520,7 @@
   footer .toggle { flex: none; }
   footer .toggle.first, footer .toggle.calls { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   footer .toggle.first b { min-width: 0; }
+  footer .trunc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   footer i { font-size: 14px !important; }
   @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path { transition: none; } }
 </style>

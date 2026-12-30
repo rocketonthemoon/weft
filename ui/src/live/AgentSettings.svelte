@@ -183,7 +183,7 @@
       <ul>
         {#each shown as o (o.id)}
           <li class:open={chosen === o.id}>
-            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => { const next = chosen === o.id ? "" : o.id; if (!next && wrong === o.id) { problem = ""; wrong = ""; } chosen = next; }}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
+            <button class="offer" aria-expanded={chosen === o.id} disabled={!!o.missing} onclick={() => { const next = chosen === o.id ? "" : o.id; if (!next && wrong === o.id) { problem = ""; wrong = ""; } chosen = next; }}><i aria-hidden="true" class="codicon codicon-chevron-{chosen === o.id ? 'down' : 'right'}" class:none={o.missing}></i><strong title={o.name}>{o.name}{#if agents.list.some((a) => a.source === o.id)}<small class="has">Added</small>{/if}</strong><span title={o.missing ?? o.about}>{o.missing ?? o.about}</span></button>
             {#if chosen === o.id}
               {@const website = safeWebUrl(o.website)}
               <div class="detail">
@@ -211,7 +211,7 @@
   .page { container-type: inline-size; }
   h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); }
   h2 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
-  p { margin: 6px 0 16px; color: var(--ink-3); }
+  p { margin: 6px 0 16px; color: var(--ink-3); overflow-wrap: anywhere; }
   .problem { max-height: 160px; overflow: auto; padding: 8px 12px; background: var(--bad); color: var(--ink-hi); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
   .icon { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
@@ -244,9 +244,10 @@
   .mono, input.mono:not([type="radio"]) { font: 12px/18px var(--mono); }
   input[readonly] { color: var(--ink-3) !important; }
   .secret { display: flex; gap: 6px; }
+  .secret input { flex: 1; min-width: 0; }
   .end { display: flex; justify-content: flex-end; gap: 8px; }
   .end .go, .go { min-height: 28px; padding: 0 13px; border: 0; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
-  .end .go:disabled, .go:disabled { opacity: 1; background: var(--over); color: var(--off); }
+  .end .go:disabled, .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
   .end .go:hover:enabled, .go:hover:enabled { background: var(--blue-hover); }
   ul { margin: 8px 0 0; padding: 0; list-style: none; }
   ul li { border-bottom: 1px solid var(--line); }
@@ -256,14 +257,17 @@
   .offer i { flex: none; align-self: flex-start; line-height: 18px; font-size: 14px; }
   .offer i.none { visibility: hidden; }
   .offer:hover:enabled { background: var(--hover); }
-  .offer strong { flex: none; width: 160px; font-weight: 400; }
+  .offer strong { flex: none; width: 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
   .has { margin-left: 8px; color: var(--lichen); }
   .offer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .open .offer span { white-space: normal; }
   .detail { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 4px 14px 194px; color: var(--ink-3); }
   .detail .go { margin-top: 4px; }
+  .detail a { overflow-wrap: anywhere; }
   a { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .warn { color: var(--weld); }
   @container (max-width: 520px) { .offer { flex-wrap: wrap; row-gap: 0; } .offer strong { flex: 1; } .offer span { flex-basis: 100%; padding-left: 22px; } .detail { padding-left: 26px; } }
   .rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 4px; }
+  .rules li code { flex: 1; min-width: 0; }
+  .rules li button { flex: none; }
 </style>

@@ -133,7 +133,7 @@
     <form onsubmit={add}><input autofocus aria-label="Command of the check" placeholder="npm run test" spellcheck="false" autocomplete="off" bind:value={own} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); own = null; } }} /><button class="plain" disabled={!own.trim() || dup}>Add</button></form>
     {#if dup}<p role="alert">This check is already in the list.</p>{/if}
   {:else}<button class="link" onclick={() => (own = "")}>Add a check</button>{/if}
-  {#if seeker}<div class="seek" role="status"><State is="working" /><span>{seeker} looks for checks</span><button class="link" onclick={onseek}>Show</button></div>
+  {#if seeker}<div class="seek" role="status"><State is="working" /><span title="{seeker} looks for checks">{seeker} looks for checks</span><button class="link" onclick={onseek}>Show</button></div>
   {:else if !proposed.length}<button class="link" title="It reads the project and proposes commands. It uses a little of your agent's plan." onclick={onseek}>Find checks with your agent</button>{/if}
   {#if removed.length}<p>{removed.length} removed. <button class="link" disabled={busy} onclick={back}>Bring {removed.length === 1 ? "it" : "them"} back</button></p>{/if}
   {#if list.length || gone.length && first}
@@ -159,9 +159,12 @@
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
   .whole code { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .seek { display: flex; align-items: center; gap: 8px; }
+  .seek { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+  .seek span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seek button { flex: none; }
   .means, .where, small { color: var(--ink-3); }
-  .says { color: var(--ink-3); }
+  .where { min-width: 0; overflow-wrap: anywhere; }
+  .says { flex: none; white-space: nowrap; color: var(--ink-3); }
   .says.bad { color: var(--madder); }
   pre { max-height: 160px; margin-block: 4px 0; padding: 8px 10px; overflow: auto; background: var(--well); font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   form { display: flex; gap: 6px; align-self: stretch; }

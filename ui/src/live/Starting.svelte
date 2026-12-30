@@ -36,7 +36,7 @@
 <div role="status">
   <h2><i aria-hidden="true" class="codicon {stuck ? "codicon-error" : "codicon-loading codicon-modifier-spin"}"></i>{stuck ? `${name} can't start` : installing ? `Installing what ${name} needs` : long ? `${name} gave no address yet` : `Starting ${name}`}</h2>
   {#if !stuck}
-    <p class="stage"><span>{activeStage}</span>{#if elapsed >= 2}<small class="elapsed">{elapsed}s</small>{/if}</p>
+    <p class="stage"><span title={activeStage}>{activeStage}</span>{#if elapsed >= 2}<small class="elapsed">{elapsed}s</small>{/if}</p>
     <div class="steps" aria-hidden="true">
       {#each stages as s, i (s)}
         {#if i > 0 || sawCompile}
@@ -62,10 +62,11 @@
 <style>
   h2 { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); overflow-wrap: anywhere; }
   i { flex: none; color: var(--ink-3); }
-  p { max-width: 380px; margin: 8px auto 0; color: var(--ink-3); }
+  p { max-width: 380px; margin: 8px auto 0; color: var(--ink-3); overflow-wrap: anywhere; }
   .early-err { color: var(--weld); font-size: 12px; }
-  .stage { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink); font-size: 12px; }
-  .elapsed { font: 11px/16px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .stage { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin-top: 10px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink); font-size: 12px; }
+  .stage span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .elapsed { flex: none; font: 11px/16px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .steps { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; margin-top: 8px; font-size: 11px; color: var(--off); }
   .steps span.now { color: var(--ink-hi); font-weight: 600; }
   .steps span.done { color: var(--lichen); }

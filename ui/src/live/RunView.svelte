@@ -16,7 +16,7 @@
 </div>
 {#each processes as p (p.id)}
   <article aria-label={p.name}>
-    <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" && (p.ready || !p.pages) ? "runs" : "working"} /><b>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running" && (p.ready || !p.pages)}>{says(p)}</span></div>
+    <div class="name"><State is={failed(p) ? "failed" : p.status === "ended" ? "loose" : p.status === "running" && (p.ready || !p.pages) ? "runs" : "working"} /><b title={p.name}>{p.name}</b><span class="says" class:failed={failed(p)} class:up={p.status === "running" && (p.ready || !p.pages)} title={says(p)}>{says(p)}</span></div>
     {#if p.static}<p>weft shows the folder itself.</p>{:else}<code title={p.means || p.command}>{p.command}</code>{/if}
     {#if p.address}<p><a class="addr" href={p.address} target="_blank" rel="noreferrer">{p.address}</a></p>{/if}
     {#if p.status === "running" && p.pages && !p.static && (p.problem || !p.address)}<p>{p.problem || "It gave no address yet."}</p>{/if}
@@ -44,7 +44,7 @@
   article { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 14px; }
   .name { display: flex; align-items: center; gap: 8px; }
   b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font-weight: 600; }
-  .says { color: var(--ink-3); }
+  .says { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .says.up { color: var(--ink); }
   .says.failed { color: var(--madder); }
   code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); user-select: text; }
@@ -60,7 +60,7 @@
   button:disabled { opacity: 0.4; cursor: default; }
   .plain, .go { height: 28px; padding: 0 13px; border-radius: 2px; }
   .plain { border: 1px solid var(--edge); }
-  .plain:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .go { background: var(--blue); color: var(--on); font-weight: 600; }
   .go:hover:enabled { background: var(--blue-hover); }
   .link { min-height: 24px; margin: 8px 12px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }

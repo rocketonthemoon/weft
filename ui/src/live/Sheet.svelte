@@ -22,8 +22,8 @@
   dialog::backdrop { background: rgb(0 0 0 / 55%); }
   /* A picture of the canvas is taken: nothing may lie over it. */
   dialog.away, dialog.away::backdrop { visibility: hidden; }
-  .top { display: flex; align-items: center; margin-bottom: 8px; }
-  h2 { flex: 1; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); }
-  .icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 2px; }
+  .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--ink-hi); overflow-wrap: anywhere; }
+  .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   .icon:hover { background: var(--hover-2); }
 </style>

@@ -233,8 +233,8 @@ test("Reset takes back all of it", async () => {
 });
 
 test("padding, two sides at a time, and a size that nothing sets", async () => {
-  assert.equal(await win.getByLabel("Left, right in pixels").inputValue(), "20");
-  assert.equal(await win.getByLabel("Top, bottom in pixels").inputValue(), "0");
+  await until(async () => (await win.getByLabel("Left, right in pixels").inputValue()) === "20", "left/right padding reset");
+  await until(async () => (await win.getByLabel("Top, bottom in pixels").inputValue()) === "0", "top/bottom padding reset");
   // Far down in the panel, a save changes neither what is seen nor where the person is.
   await win.locator(".right .body").evaluate((b) => { b.style.maxHeight = "260px"; });
   const field = win.getByLabel("Left, right in pixels");
