@@ -150,6 +150,7 @@ export interface RemoteThreadSummary {
   turns?: number;
   problem?: string;
   supportsImages?: boolean;
+  met?: boolean;
   parentId?: string;
   goal?: string;
   childCount?: number;
@@ -560,6 +561,10 @@ export const getDiffs = (threadId: string, signal?: AbortSignal) =>
 
 export function getThreadImageUrl(threadId: string, entryId: number, idx: number): string {
   return `/remote/api/thread/image?threadId=${encodeURIComponent(threadId)}&entryId=${encodeURIComponent(String(entryId))}&idx=${encodeURIComponent(String(idx))}`;
+}
+
+export function getProjectImageUrl(relPath: string): string {
+  return `/remote/api/file/raw?path=${encodeURIComponent(relPath)}`;
 }
 
 export async function fetchThreadImageBlob(

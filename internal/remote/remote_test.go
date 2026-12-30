@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -194,6 +195,19 @@ func (f *fakeHost) ListFiles(_ context.Context, query string) ([]FileItem, error
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+	switch relPath {
+	case "shots/landing.png":
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, nil
+	case "shots/icon.svg":
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"), nil
+	case "shots/huge.png":
+		return nil, ErrProjectImageTooLarge
+	default:
+		return nil, os.ErrNotExist
+	}
 }
 
 func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
@@ -1569,6 +1583,56 @@ func TestThreadImageRoute(t *testing.T) {
 	}
 	// Valid PNG -> 200 with strict headers.
 	rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=0", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
+	}
+}
+
+func TestFileRawRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/landing.png", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /file/raw = %d, want 401", rr.Code)
+	}
+	// Traversal, absolute, and backslash paths -> 400.
+	for _, bad := range []string{"", "../secret.png", "shots/../../etc/passwd", "/etc/passwd", "shots\\landing.png", "./shots/landing.png", "shots/"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusBadRequest {
+			t.Fatalf("bad path %q = %d, want 400", bad, rr.Code)
+		}
+	}
+	// Risky path -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=.env.local", readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("risky path = %d, want 403", rr.Code)
+	}
+	// Missing file -> 404.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/missing.png", readTok, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("missing path = %d, want 404", rr.Code)
+	}
+	// Oversized -> 413.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/huge.png", readTok, nil, nil); rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized = %d, want 413", rr.Code)
+	}
+	// SVG payload rejected -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/icon.svg", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg /file/raw = %d, want 415", rr.Code)
+	}
+	// Valid PNG -> 200 with strict headers.
+	rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/landing.png", readTok, nil, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("valid png = %d: %s", rr.Code, rr.Body.String())
 	}

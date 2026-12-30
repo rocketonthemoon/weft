@@ -996,6 +996,7 @@
     parent={threadParent}
     children={threadChildren}
     scope={me?.scope ?? "read"}
+    projectFolder={remoteState.project?.folder ?? ""}
     {agents}
     {conn}
     drawerOpen={showDrawer}

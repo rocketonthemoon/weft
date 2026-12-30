@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -381,6 +383,7 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 		PendingGates:   pendingCount,
 		Turns:          t.Turns,
 		SupportsImages: t.Images,
+		Met:            t.Met,
 		ParentID:       t.Parent,
 		Goal:           goal,
 		Used:           t.Used,
@@ -1122,6 +1125,62 @@ func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send 
 	}
 	_, err = ss.threads.Take(id, waiting)
 	return err
+}
+
+func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+	if relPath == "" || len(relPath) > 512 ||
+		strings.ContainsRune(relPath, 0) ||
+		strings.ContainsRune(relPath, '\\') ||
+		strings.HasPrefix(relPath, "/") ||
+		strings.HasSuffix(relPath, "/") ||
+		filepath.IsAbs(relPath) ||
+		(len(relPath) >= 2 && relPath[1] == ':') {
+		return nil, errors.New("invalid project file path")
+	}
+	for _, seg := range strings.Split(relPath, "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return nil, errors.New("invalid project file path")
+		}
+	}
+	clean := path.Clean(relPath)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
+		return nil, errors.New("invalid project file path")
+	}
+	if remote.IsRiskyPath(clean) {
+		return nil, remote.ErrForbiddenPath
+	}
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(ss.project.Folder)
+	if err != nil {
+		return nil, errors.New("could not access project folder")
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(filepath.FromSlash(clean))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, os.ErrNotExist
+	}
+	if info.Size() > remote.MaxProjectImageBytes {
+		return nil, remote.ErrProjectImageTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, remote.MaxProjectImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > remote.MaxProjectImageBytes {
+		return nil, remote.ErrProjectImageTooLarge
+	}
+	return data, nil
 }
 
 func (h remoteHost) SaveUpload(ctx context.Context, name string, data []byte) (remote.UploadResult, error) {

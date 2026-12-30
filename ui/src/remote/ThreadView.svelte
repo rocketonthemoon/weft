@@ -6,9 +6,11 @@
   import {
     ApiError,
     answerGate,
+    getProjectImageUrl,
     getThreadImageUrl,
     listFiles,
     queueThreadAction,
+    refreshThreadUsage,
     scopeLabel,
     sendThreadMessage,
     setThreadAccess,
@@ -36,6 +38,7 @@
   const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
   const MAX_EDGE_PX = 1600;
   const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
+  const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
   const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
   const EXT_MIME_MAP: Record<string, string> = {
     png: "image/png",
@@ -52,6 +55,7 @@
     children = [],
     agents = [],
     scope,
+    projectFolder = "",
     conn = "live",
     threadError = "",
     draft = "",
@@ -84,6 +88,7 @@
     children?: SubagentSummary[];
     agents?: RemoteAgent[];
     scope: RemoteScope;
+    projectFolder?: string;
     conn?: ConnState;
     threadError?: string;
     draft?: string;
@@ -121,21 +126,31 @@
   let guardBtnEl = $state<HTMLButtonElement>();
   let guardMenuEl = $state<HTMLElement>();
   let slashMenuEl = $state<HTMLElement>();
+  let atMenuEl = $state<HTMLElement>();
   let showPlusMenu = $state(false);
   let showModelMenu = $state(false);
   let showGuardMenu = $state(false);
   let optionBusy = $state(false);
+  let loadModelsBusy = $state(false);
   let optionError = $state("");
   let showAgentSheet = $state(false);
   let usageOpenReq = $state(0);
   let slashDismissed = $state(false);
   let slashIndex = $state(0);
+  let atDismissed = $state(false);
+  let atIndex = $state(0);
+  let atResults = $state<RemoteFileItem[]>([]);
+  let atLoading = $state(false);
+  let atError = $state("");
+  let atTimer: number | null = null;
+  let atAbort: AbortController | null = null;
+  let draftCaret = $state(0);
   let copiedEntryId = $state<number | null>(null);
   let copyEntryTimer = 0;
   let copyNotice = $state("");
   let copyNoticeTimer = 0;
   let failedImages = $state<Record<string, boolean>>({});
-  let lightbox = $state<{ url: string; name: string } | null>(null);
+  let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
   let lightboxZoom = $state(false);
   let sendingQuick = $state(false);
 
@@ -166,17 +181,52 @@
     }, 1800);
   }
 
+  function toRelativeProjectPath(rawPath: string): string | null {
+    let norm = rawPath.trim().replace(/^file:\/\//i, "").replace(/\\/g, "/");
+    if (!norm) return null;
+    if (/^\/[A-Za-z]:\//.test(norm)) norm = norm.slice(1);
+    if (projectFolder) {
+      const root = projectFolder.replace(/\\/g, "/").replace(/\/+$/, "");
+      if (root && norm === root) return null;
+      if (root && norm.startsWith(root + "/")) {
+        norm = norm.slice(root.length + 1);
+      } else if (norm.startsWith("/") || /^[A-Za-z]:\//.test(norm)) {
+        return null;
+      }
+    } else if (norm.startsWith("/") || /^[A-Za-z]:\//.test(norm)) {
+      return null;
+    }
+    while (norm.startsWith("./")) norm = norm.slice(2);
+    if (!norm || norm.endsWith("/")) return null;
+    const parts = norm.split("/");
+    if (parts.some((p) => !p || p === "." || p === "..")) return null;
+    return norm;
+  }
+
+  async function copyPathWithNotice(path: string, msg?: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      showCopyNotice(msg ?? `Copied ${baseName(path)}`);
+    } catch {
+      showCopyNotice(msg ?? path);
+    }
+  }
+
   async function handleFileChipClick(path: string) {
+    if (IMAGE_EXT_RE.test(path)) {
+      const rel = toRelativeProjectPath(path);
+      if (rel) {
+        openLightbox(getProjectImageUrl(rel), rel, path);
+        return;
+      }
+      await copyPathWithNotice(path, `Copied ${baseName(path)}`);
+      return;
+    }
     if (hasThreadDiff(path)) {
       ondiffs(path);
       return;
     }
-    try {
-      await navigator.clipboard.writeText(path);
-      showCopyNotice(`Copied ${baseName(path)}`);
-    } catch {
-      showCopyNotice(path);
-    }
+    await copyPathWithNotice(path);
   }
 
   setContext("file", (path: string) => {
@@ -196,14 +246,21 @@
     }
   }
 
-  function openLightbox(url: string, name: string) {
+  function openLightbox(url: string, name: string, fallbackPath?: string) {
     lightboxZoom = false;
-    lightbox = { url, name };
+    lightbox = { url, name, fallbackPath };
   }
 
   function closeLightbox() {
     lightbox = null;
     lightboxZoom = false;
+  }
+
+  function handleLightboxError() {
+    const fb = lightbox?.fallbackPath;
+    if (!fb) return;
+    closeLightbox();
+    void copyPathWithNotice(fb, `Could not preview — copied ${baseName(fb)}`);
   }
 
   function setupLightbox(node: HTMLDialogElement) {
@@ -444,6 +501,31 @@
     }
   }
 
+  async function loadModelsForThread() {
+    if (loadModelsBusy) return;
+    loadModelsBusy = true;
+    optionError = "";
+    try {
+      const res = await refreshThreadUsage(thread.id);
+      if (res?.thread) onthreadUpdated?.(res.thread);
+      onrefresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        showModelMenu = false;
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        showModelMenu = false;
+        onunauthorized?.();
+        return;
+      }
+      optionError = err instanceof Error ? err.message : "Could not load models.";
+    } finally {
+      loadModelsBusy = false;
+    }
+  }
+
   const ACCESS_WAYS: { id: "ask" | "risky" | "full"; name: string; icon: string; about: string; disabled?: boolean }[] = [
     {
       id: "ask",
@@ -528,6 +610,131 @@
       filteredCommands.length > 0,
   );
 
+  const atPrefix = $derived(draft.slice(0, Math.min(draftCaret, draft.length)));
+  const atMatch = $derived(atPrefix.match(/(?:^|\s)(@([^\s]*))$/));
+  const atQuery = $derived(atMatch ? atMatch[2] : "");
+  const atOpen = $derived(
+    !!atMatch &&
+      !atDismissed &&
+      !showPlusMenu &&
+      !showModelMenu &&
+      !showGuardMenu &&
+      !drawerOpen &&
+      !showFilePicker &&
+      !slashOpen,
+  );
+
+  function clearAtFetch() {
+    if (atTimer !== null) {
+      window.clearTimeout(atTimer);
+      atTimer = null;
+    }
+    atAbort?.abort();
+    atAbort = null;
+  }
+
+  async function fetchAtResults(q: string) {
+    atAbort?.abort();
+    const ac = new AbortController();
+    atAbort = ac;
+    atLoading = true;
+    atError = "";
+    try {
+      const res = await listFiles(q, ac.signal);
+      if (atAbort === ac) {
+        atResults = res.files ?? [];
+        atIndex = 0;
+      }
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 423) {
+        clearAtFetch();
+        atDismissed = true;
+        onlocked();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        clearAtFetch();
+        atDismissed = true;
+        onunauthorized?.();
+        return;
+      }
+      if (atAbort === ac) {
+        atError = err instanceof Error ? err.message : "Could not load project files.";
+      }
+    } finally {
+      if (atAbort === ac) atLoading = false;
+    }
+  }
+
+  $effect(() => {
+    const active = atOpen;
+    const q = atQuery;
+    if (!active) {
+      untrack(() => {
+        clearAtFetch();
+        atLoading = false;
+        atError = "";
+      });
+      return;
+    }
+    untrack(() => {
+      atIndex = 0;
+      atError = "";
+      atLoading = true;
+      if (atTimer !== null) window.clearTimeout(atTimer);
+      atTimer = window.setTimeout(() => {
+        atTimer = null;
+        void fetchAtResults(q);
+      }, 150);
+    });
+    return () => {
+      if (atTimer !== null) {
+        window.clearTimeout(atTimer);
+        atTimer = null;
+      }
+    };
+  });
+
+  function selectAtFile(item: RemoteFileItem) {
+    if (!files.includes(item.path)) {
+      if (files.length >= MAX_FILES) {
+        attachError = `You can attach up to ${MAX_FILES} files per message.`;
+        atDismissed = true;
+        clearAtFetch();
+        return;
+      }
+      attachError = "";
+      onFilesChange?.([...files, item.path]);
+    }
+    const caret = Math.min(draftCaret, draft.length);
+    const before = draft.slice(0, caret);
+    const after = draft.slice(caret);
+    const m = before.match(/(?:^|\s)(@[^\s]*)$/);
+    let nextDraft = draft;
+    let nextCaret = caret;
+    if (m) {
+      const start = before.length - m[1].length;
+      const left = before.slice(0, start);
+      const right = left.endsWith(" ") && after.startsWith(" ") ? after.slice(1) : after;
+      nextDraft = left + right;
+      nextCaret = left.length;
+    }
+    atDismissed = true;
+    clearAtFetch();
+    onDraftChange?.(nextDraft);
+    draftCaret = nextCaret;
+    queueMicrotask(() => {
+      composerEl?.focus();
+      composerEl?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function syncDraftCaret(e: Event) {
+    const el = e.currentTarget as HTMLTextAreaElement;
+    draftCaret = el.selectionStart ?? el.value.length;
+  }
+
   // Reset slash highlight index when query changes.
   $effect(() => {
     void slashQuery;
@@ -606,6 +813,10 @@
         optionError = "";
         slashDismissed = false;
         slashIndex = 0;
+        atDismissed = false;
+        atIndex = 0;
+        atResults = [];
+        clearAtFetch();
         failedImages = {};
         lightbox = null;
         copyNotice = "";
@@ -1047,8 +1258,11 @@
   }
 
   function handleDraftInput(e: Event) {
-    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    const el = e.currentTarget as HTMLTextAreaElement;
+    const val = el.value;
+    draftCaret = el.selectionStart ?? val.length;
     slashDismissed = false;
+    atDismissed = false;
     onDraftChange?.(val);
     if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
   }
@@ -1285,7 +1499,45 @@
     });
   }
 
+  function scrollActiveAtItem() {
+    queueMicrotask(() => {
+      atMenuEl
+        ?.querySelector<HTMLElement>(".at-item.active")
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function handleComposerKey(e: KeyboardEvent) {
+    if (atOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        atDismissed = true;
+        return;
+      }
+      if (atResults.length > 0) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          atIndex = (atIndex + 1) % atResults.length;
+          scrollActiveAtItem();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          atIndex = (atIndex - 1 + atResults.length) % atResults.length;
+          scrollActiveAtItem();
+          return;
+        }
+        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+          const picked = atResults[atIndex];
+          if (picked) {
+            e.preventDefault();
+            selectAtFile(picked);
+            return;
+          }
+        }
+      }
+    }
     if (slashOpen) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -1545,6 +1797,9 @@
       } else if (showGuardMenu) {
         e.preventDefault();
         closeGuardMenu(true);
+      } else if (atOpen) {
+        e.preventDefault();
+        atDismissed = true;
       }
     }
   }
@@ -1690,7 +1945,7 @@
                 <button
                   class="file-tag mono"
                   type="button"
-                  title={hasThreadDiff(f) ? `Open diff for ${f}` : `Copy ${f}`}
+                  title={IMAGE_EXT_RE.test(f) ? `Preview ${f}` : hasThreadDiff(f) ? `Open diff for ${f}` : `Copy ${f}`}
                   onclick={() => void handleFileChipClick(f)}
                 >{f}</button>
               {/each}
@@ -1836,7 +2091,19 @@
                 <pre class="tool-pre mono">{t.command}</pre>
               {/if}
               {#if t.path}
-                <div class="tool-path mono">{t.path}</div>
+                {#if IMAGE_EXT_RE.test(t.path)}
+                  <button
+                    class="tool-path mono tool-path-img"
+                    type="button"
+                    title="Preview {t.path}"
+                    onclick={() => void handleFileChipClick(t.path ?? "")}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-file-media"></i>
+                    <span>{t.path}</span>
+                  </button>
+                {:else}
+                  <div class="tool-path mono">{t.path}</div>
+                {/if}
               {/if}
               {#if t.why}
                 <p class="tool-why">{t.why}</p>
@@ -2277,6 +2544,45 @@
         onchange={handleExternalFilesPicked}
       />
       <div class="composer-box">
+        {#if atOpen}
+          <div
+            bind:this={atMenuEl}
+            class="at-menu"
+            role="listbox"
+            aria-label="Project files"
+          >
+            {#if atError}
+              <p class="at-state at-err" role="alert">{atError}</p>
+            {:else if atLoading && !atResults.length}
+              <p class="at-state">Loading files…</p>
+            {:else if !atResults.length}
+              <p class="at-state">No matching files.</p>
+            {:else}
+              {#each atResults as item, i (item.path)}
+                {@const picked = files.includes(item.path)}
+                <button
+                  class="at-item"
+                  class:active={i === atIndex}
+                  class:picked
+                  type="button"
+                  role="option"
+                  aria-selected={i === atIndex}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => selectAtFile(item)}
+                >
+                  <i aria-hidden="true" class="codicon codicon-file-code at-icon"></i>
+                  <span class="at-path mono" title={item.path}><bdi>{item.path}</bdi></span>
+                  {#if item.risky}
+                    <span class="pill warn">Sensitive</span>
+                  {/if}
+                  {#if picked}
+                    <i aria-hidden="true" class="codicon codicon-check at-check"></i>
+                  {/if}
+                </button>
+              {/each}
+            {/if}
+          </div>
+        {/if}
         {#if slashOpen}
           <div
             bind:this={slashMenuEl}
@@ -2427,6 +2733,8 @@
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
+          onclick={syncDraftCaret}
+          onkeyup={syncDraftCaret}
           onkeydown={handleComposerKey}
           disabled={sending}
         ></textarea>
@@ -2602,7 +2910,23 @@
               {/if}
 
               {#if !modelOption && !effortOption}
-                <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
+                {#if thread.met}
+                  <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
+                {:else}
+                  <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
+                  <button
+                    class="pop-item"
+                    type="button"
+                    role="menuitem"
+                    disabled={loadModelsBusy || optionBusy}
+                    onclick={() => void loadModelsForThread()}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-{loadModelsBusy ? 'loading codicon-modifier-spin' : 'sync'} pop-lead"></i>
+                    <span class="pop-text">
+                      <span class="pop-name">{loadModelsBusy ? "Loading models…" : "Load models"}</span>
+                    </span>
+                  </button>
+                {/if}
               {/if}
 
               <button
@@ -2754,7 +3078,7 @@
         </button>
       </div>
       <div class="lightbox-frame" class:zoomed={lightboxZoom}>
-        <img src={lightbox.url} alt={lightbox.name} />
+        <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
       </div>
     </div>
   </dialog>
@@ -3732,6 +4056,31 @@
     overflow-wrap: anywhere;
   }
 
+  .tool-path-img {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--raised);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .tool-path-img:hover,
+  .tool-path-img:active {
+    background: var(--over);
+    border-color: var(--ink-hi);
+  }
+
+  .tool-path-img i {
+    font-size: 14px;
+    color: var(--ink-3);
+    flex: none;
+  }
+
   .tool-why {
     margin: 0;
     font-size: 13px;
@@ -4105,17 +4454,6 @@
 
     .composer-actions {
       padding: 0 2px 2px;
-    }
-
-    .plus-menu,
-    .slash-menu {
-      max-height: calc(100dvh - 140px - var(--safe-t) - var(--safe-b));
-      padding: 2px 0;
-    }
-
-    .pop-menu {
-      max-height: calc(100dvh - 140px - var(--safe-t) - var(--safe-b));
-      padding: 2px 4px;
     }
 
     .plus-sep {
@@ -4849,6 +5187,82 @@
     white-space: nowrap;
   }
 
+  .at-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 6px);
+    z-index: 31;
+    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 0;
+    background: var(--over);
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 0 0 3px var(--panel);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .at-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    flex: none;
+    min-height: 44px;
+    padding: 6px 14px;
+    text-align: left;
+    color: var(--ink);
+  }
+
+  .at-item:hover:enabled,
+  .at-item:active:enabled,
+  .at-item.active {
+    background: var(--hover-2);
+    color: var(--ink-hi);
+  }
+
+  .at-item.picked {
+    color: var(--ink-hi);
+  }
+
+  .at-icon {
+    font-size: 14px;
+    color: var(--ink-3);
+    flex: none;
+  }
+
+  .at-path {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .at-check {
+    font-size: 14px;
+    color: var(--lichen);
+    flex: none;
+  }
+
+  .at-state {
+    margin: 0;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: var(--ink-3);
+    flex: none;
+  }
+
+  .at-err {
+    color: var(--madder);
+  }
+
   .plus-item {
     display: flex;
     align-items: center;
@@ -5104,5 +5518,24 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+
+  /* Keep landscape menu caps after base popover rules so they win the cascade. */
+  @media (max-height: 500px) {
+    .plus-menu {
+      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
+      padding: 2px 0;
+    }
+
+    .slash-menu,
+    .at-menu {
+      max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
+      padding: 2px 0;
+    }
+
+    .pop-menu {
+      max-height: calc(100dvh - 170px - var(--safe-t) - var(--safe-b));
+      padding: 2px 4px;
+    }
   }
 </style>

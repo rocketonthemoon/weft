@@ -40,6 +40,9 @@ const (
 	MinMaxDiffLines     = 20
 	MaxMaxDiffLines     = 400
 
+	// MaxProjectImageBytes caps a single project image served over GET /remote/api/file/raw (10 MiB).
+	MaxProjectImageBytes = 10 << 20
+
 	// ScopeRead allows status, project list, thread reading, redacted diffs, and opt-in screenshots.
 	ScopeRead = "read"
 	// ScopeApprove adds switching/opening projects, answering one-shot gates/questions, and stopping threads.
@@ -55,6 +58,10 @@ var (
 	ErrForbiddenAction = errors.New("action is forbidden over remote access")
 	// ErrGateGone is returned when a gate/question is no longer waiting for an answer.
 	ErrGateGone = errors.New("gate is no longer waiting for an answer")
+	// ErrProjectImageTooLarge is returned when a requested project image exceeds MaxProjectImageBytes.
+	ErrProjectImageTooLarge = errors.New("image is larger than 10 MB")
+	// ErrForbiddenPath is returned when a requested path is blocked for remote access.
+	ErrForbiddenPath = errors.New("file path is not allowed")
 )
 
 // ValidScope reports whether s is a valid remote device scope.
@@ -264,8 +271,9 @@ type ThreadSummary struct {
 	Pending        bool   `json:"pending,omitempty"`
 	PendingGates   int    `json:"pendingGates,omitempty"`
 	Turns          int    `json:"turns,omitempty"`
-	SupportsImages bool   `json:"supportsImages,omitempty"`
-	ParentID       string `json:"parentId,omitempty"`
+	SupportsImages bool            `json:"supportsImages,omitempty"`
+	Met            bool            `json:"met,omitempty"`
+	ParentID       string          `json:"parentId,omitempty"`
 	Goal           string `json:"goal,omitempty"`
 	ChildCount     int          `json:"childCount,omitempty"`
 	ChildAsking    int          `json:"childAsking,omitempty"`
@@ -468,6 +476,7 @@ type Host interface {
 	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string, now bool) error
 	QueueAction(ctx context.Context, id string, waiting int, send bool) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
+	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
 	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)

@@ -1002,6 +1002,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/thread/queue", m.handleThreadQueue)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
 	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
+	mux.HandleFunc("GET /remote/api/file/raw", m.handleFileRaw)
 	mux.HandleFunc("POST /remote/api/file/upload", m.handleFileUpload)
 	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
 	mux.HandleFunc("GET /remote/ws", m.handleWS)
@@ -1932,6 +1933,79 @@ func (m *Manager) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	m.audit.Record(r.Context(), dev.Label, "file/upload", res.Path, "ok", fmt.Sprintf("bytes=%d", res.Size))
 	writeJSON(w, http.StatusOK, res)
+}
+
+func validateProjectImageRelPath(raw string) (string, error) {
+	if raw == "" || len(raw) > 512 {
+		return "", errors.New("invalid file path")
+	}
+	if strings.ContainsRune(raw, 0) || strings.ContainsRune(raw, '\\') {
+		return "", errors.New("invalid file path")
+	}
+	if strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return "", errors.New("invalid file path")
+	}
+	if len(raw) >= 2 && raw[1] == ':' {
+		return "", errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return "", errors.New("invalid file path")
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
+		return "", errors.New("invalid file path")
+	}
+	if IsRiskyPath(clean) {
+		return "", ErrForbiddenPath
+	}
+	return clean, nil
+}
+
+func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	relPath, err := validateProjectImageRelPath(r.URL.Query().Get("path"))
+	if err != nil {
+		if errors.Is(err, ErrForbiddenPath) {
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid project file path.")
+		return
+	}
+	data, err := m.cfg.Host.ReadProjectImage(r.Context(), relPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrForbiddenPath):
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.Is(err, ErrProjectImageTooLarge):
+			writeErr(w, http.StatusRequestEntityTooLarge, "Image is larger than 10 MB.")
+		case errors.Is(err, os.ErrNotExist):
+			writeErr(w, http.StatusNotFound, "Image not found.")
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	if len(data) > MaxProjectImageBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "Image is larger than 10 MB.")
+		return
+	}
+	mime := sniffAllowedImageMIME(data)
+	if mime == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (m *Manager) handleFiles(w http.ResponseWriter, r *http.Request) {
