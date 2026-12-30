@@ -160,7 +160,7 @@ func (s *Server) windowTools() {
 		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"or a part of weft; changes: what you changed, to review"`
 	}
 	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft.",
-		func(_ context.Context, _ use, in showing) (words, error) {
+		func(_ context.Context, u use, in showing) (words, error) {
 			if in.File != "" && strings.TrimSpace(in.File) == "" {
 				return words{}, tools.Mistake("A file path can't be empty.")
 			}
@@ -187,11 +187,16 @@ func (s *Server) windowTools() {
 				return words{}, tools.Mistake("Line can only be used with file.")
 			}
 			if file != "" {
-				if !filepath.IsAbs(file) && !filepath.IsLocal(filepath.Clean(file)) {
-					return words{}, tools.Mistake(file + " is outside the project folder.")
-				}
 				if strings.ContainsFunc(file, unicode.IsControl) {
 					return words{}, tools.Mistake("A file path can't hold control characters.")
+				}
+				if filepath.IsAbs(file) {
+					rel, err := filepath.Rel(u.ss.project.Folder, file)
+					if err != nil || !filepath.IsLocal(rel) {
+						return words{}, tools.Mistake(file + " is outside the project folder.")
+					}
+				} else if !filepath.IsLocal(filepath.Clean(file)) {
+					return words{}, tools.Mistake(file + " is outside the project folder.")
 				}
 			}
 			if page != "" && strings.ContainsFunc(page, unicode.IsControl) {

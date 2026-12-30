@@ -3,6 +3,10 @@ package gitcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -103,37 +107,89 @@ func (r *Repo) RawDiff(ctx context.Context, files []string, staged, stat bool, m
 		args = append(args, "--")
 		args = append(args, files...)
 	}
-	out, err := r.run(ctx, nil, args...)
+	out, cut, next, err := r.runCapped(ctx, maxBytes, args...)
 	if err != nil {
 		return "", false, err
 	}
-	if maxBytes > 0 && len(out) > maxBytes {
-		cut := bytes.LastIndexByte(out[:maxBytes], '\n')
-		if cut <= 0 {
-			cut = maxBytes
+	if cut {
+		c := bytes.LastIndexByte(out, '\n')
+		if c <= 0 {
+			c = len(out)
+			if !utf8.RuneStart(next) {
+				for c > 0 && !utf8.RuneStart(out[c-1]) {
+					c--
+				}
+				if c > 0 {
+					c--
+				}
+			}
 		}
-		return string(out[:cut]), true, nil
+		return string(out[:c]), true, nil
 	}
 	return string(out), false, nil
 }
 
-// HooksActive inspects .git/hooks and .git/config without spawning git.
+// parseCoreHooksPath returns core.hooksPath from git config bytes, ignoring other sections.
+func parseCoreHooksPath(b []byte) string {
+	inCore := false
+	val := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		if line[0] == '[' {
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				continue
+			}
+			inCore = strings.EqualFold(strings.TrimSpace(line[1:end]), "core")
+			continue
+		}
+		if !inCore {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "hooksPath") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if strings.HasPrefix(v, "\"") && strings.HasSuffix(v, "\"") && len(v) >= 2 {
+			v = v[1 : len(v)-1]
+		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		if v != "" {
+			val = v
+		}
+	}
+	return val
+}
+
+func (r *Repo) hooksDir() string {
+	if cfgPath := r.marks["config"]; cfgPath != "" {
+		return filepath.Join(filepath.Dir(cfgPath), "hooks")
+	}
+	return filepath.Join(r.Dir, ".git", "hooks")
+}
+
+// HooksActive inspects .git/hooks and the [core] section of .git/config(.worktree) without spawning git.
 func (r *Repo) HooksActive() []string {
 	var found []string
-	cfgPath := r.marks["config"]
-	hooksDir := filepath.Join(r.Dir, ".git", "hooks")
-	if cfgPath != "" {
-		hooksDir = filepath.Join(filepath.Dir(cfgPath), "hooks")
-		if b, err := os.ReadFile(cfgPath); err == nil {
-			for _, line := range strings.Split(string(b), "\n") {
-				k, v, ok := strings.Cut(line, "=")
-				if ok && strings.EqualFold(strings.TrimSpace(k), "hooksPath") && strings.TrimSpace(v) != "" {
-					found = append(found, "core.hooksPath="+strings.TrimSpace(v))
+	if cfgPath := r.marks["config"]; cfgPath != "" {
+		hp := ""
+		for _, p := range []string{cfgPath, filepath.Join(filepath.Dir(cfgPath), "config.worktree")} {
+			if b, err := os.ReadFile(p); err == nil {
+				if v := parseCoreHooksPath(b); v != "" {
+					hp = v
 				}
 			}
 		}
+		if hp != "" {
+			found = append(found, "core.hooksPath="+hp)
+		}
 	}
-	entries, err := os.ReadDir(hooksDir)
+	entries, err := os.ReadDir(r.hooksDir())
 	if err != nil {
 		return found
 	}
@@ -150,6 +206,50 @@ func (r *Repo) HooksActive() []string {
 		}
 	}
 	return found
+}
+
+// HookState returns active hook keys mapped to their value or content signature.
+// It uses `git config --get core.hooksPath` so config.worktree and includes are respected.
+func (r *Repo) HookState(ctx context.Context) map[string]string {
+	state := map[string]string{}
+	if out, err := r.run(ctx, nil, "config", "--get", "core.hooksPath"); err == nil {
+		if hp := strings.TrimSpace(string(out)); hp != "" {
+			state["core.hooksPath"] = hp
+		}
+	}
+	hooksDir := r.hooksDir()
+	entries, err := os.ReadDir(hooksDir)
+	if err != nil {
+		return state
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".sample") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Mode().Perm()&0o111 != 0 || os.PathSeparator == '\\' {
+			state[".git/hooks/"+e.Name()] = hookSig(filepath.Join(hooksDir, e.Name()), info)
+		}
+	}
+	return state
+}
+
+func hookSig(p string, info os.FileInfo) string {
+	const maxHash = 1 << 20
+	if info.Size() <= maxHash {
+		if f, err := os.Open(p); err == nil {
+			h := sha256.New()
+			_, err = io.Copy(h, io.LimitReader(f, maxHash))
+			_ = f.Close()
+			if err == nil {
+				return fmt.Sprintf("%o:%s", info.Mode().Perm(), hex.EncodeToString(h.Sum(nil)))
+			}
+		}
+	}
+	return fmt.Sprintf("%o:%d:%d", info.Mode().Perm(), info.Size(), info.ModTime().UnixNano())
 }
 
 // Diff shows what changed in a file.

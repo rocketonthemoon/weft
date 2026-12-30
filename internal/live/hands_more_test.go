@@ -206,6 +206,7 @@ func TestShowCanvasExportValidation(t *testing.T) {
 	d.has(d.ask(`tool show {"view":"   "}`), "no:", "view has to be one of")
 	d.has(d.ask(`tool show {"file":"a.txt","page":"/"}`), "no:", "Give a file, a page or a view.")
 	d.has(d.ask(`tool show {"file":"../outside.txt"}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool show {"file":"/etc/passwd"}`), "no:", "outside the project folder")
 	d.has(d.ask(`tool show {"view":"git","line":5}`), "no:", "Line can only be used with file.")
 	d.has(d.ask(`tool show {"file":"a.txt","line":-1}`), "no:", "Line must be 1 or greater.")
 	d.has(d.ask(`tool show {"view":"bogus"}`), "no:", "view has to be one of")

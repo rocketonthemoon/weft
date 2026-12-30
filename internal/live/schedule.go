@@ -73,7 +73,11 @@ func clock(at string) (hour, minute int, ok bool) {
 }
 
 // cronExpr is a minimal 5-field cron schedule: minute hour dom month dow.
-type cronExpr [5]map[int]bool
+type cronExpr struct {
+	fields  [5]map[int]bool
+	domStar bool
+	dowStar bool
+}
 
 var cronBounds = [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 6}}
 
@@ -83,8 +87,14 @@ func parseCron(expr string) (cronExpr, error) {
 	if len(fields) != 5 {
 		return c, fmt.Errorf("cron needs 5 fields (min hour dom month dow)")
 	}
+	c.domStar = fields[2] == "*"
+	c.dowStar = fields[4] == "*"
 	for i, f := range fields {
 		lo, hi := cronBounds[i][0], cronBounds[i][1]
+		maxHi := hi
+		if i == 4 {
+			maxHi = 7
+		}
 		set := map[int]bool{}
 		for _, part := range strings.Split(f, ",") {
 			if part == "" {
@@ -100,8 +110,10 @@ func parseCron(expr string) (cronExpr, error) {
 				}
 			}
 			a, b := lo, hi
+			isRange := false
 			if rng != "*" {
-				if left, right, isRange := strings.Cut(rng, "-"); isRange {
+				var left, right string
+				if left, right, isRange = strings.Cut(rng, "-"); isRange {
 					var err error
 					if a, err = strconv.Atoi(left); err != nil {
 						return c, fmt.Errorf("invalid cron value %q", left)
@@ -117,52 +129,94 @@ func parseCron(expr string) (cronExpr, error) {
 					a, b = n, n
 					if hasStep {
 						b = hi
+						if i == 4 && a == 7 {
+							b = 7
+						}
 					}
 				}
 			}
-			if i == 4 && a == 7 {
-				a = 0
-			}
-			if i == 4 && b == 7 {
-				b = 6
-				set[0] = true
-			}
-			if a < lo || b > hi || a > b {
+			if a < lo || b > maxHi || a > b {
 				return c, fmt.Errorf("cron value out of range in %q", part)
 			}
 			for v := a; v <= b; v += step {
-				set[v] = true
+				if i == 4 && v == 7 {
+					set[0] = true
+				} else {
+					set[v] = true
+				}
 			}
 		}
 		if len(set) == 0 {
 			return c, fmt.Errorf("empty cron field %q", f)
 		}
-		c[i] = set
+		c.fields[i] = set
 	}
 	return c, nil
 }
 
 func (c cronExpr) next(after time.Time) (time.Time, bool) {
-	t := after.Truncate(time.Minute).Add(time.Minute)
-	limit := t.AddDate(1, 0, 1)
-	for !t.After(limit) {
-		if !c[3][int(t.Month())] {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
-			continue
+	loc := after.Location()
+	years := 4
+	if c.fields[3][2] && c.fields[2][29] {
+		years = 8
+	}
+	limit := after.AddDate(years, 0, 1)
+	hours := make([]int, 0, len(c.fields[1]))
+	for h := 0; h <= 23; h++ {
+		if c.fields[1][h] {
+			hours = append(hours, h)
 		}
-		if !c[2][t.Day()] || !c[4][int(t.Weekday())] {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
-			continue
+	}
+	mins := make([]int, 0, len(c.fields[0]))
+	for m := 0; m <= 59; m++ {
+		if c.fields[0][m] {
+			mins = append(mins, m)
 		}
-		if !c[1][t.Hour()] {
-			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
-			continue
+	}
+	startY, startM, startD := after.Date()
+	endY := limit.Year()
+	for y := startY; y <= endY; y++ {
+		m0 := time.January
+		if y == startY {
+			m0 = startM
 		}
-		if !c[0][t.Minute()] {
-			t = t.Add(time.Minute)
-			continue
+		for m := m0; m <= time.December; m++ {
+			if !c.fields[3][int(m)] {
+				continue
+			}
+			d0 := 1
+			if y == startY && m == startM {
+				d0 = startD
+			}
+			for d := d0; d <= 31; d++ {
+				dayStart := time.Date(y, m, d, 0, 0, 0, 0, loc)
+				if dayStart.Month() != m || dayStart.Day() != d {
+					break
+				}
+				if dayStart.After(limit) {
+					return after, false
+				}
+				domMatch := c.fields[2][d]
+				dowMatch := c.fields[4][int(dayStart.Weekday())]
+				var dayMatch bool
+				if !c.domStar && !c.dowStar {
+					dayMatch = domMatch || dowMatch
+				} else {
+					dayMatch = domMatch && dowMatch
+				}
+				if !dayMatch {
+					continue
+				}
+				for _, h := range hours {
+					for _, min := range mins {
+						cand := time.Date(y, m, d, h, min, 0, 0, loc)
+						if cand.After(after) && !cand.After(limit) {
+							return cand, true
+						}
+					}
+				}
+			}
 		}
-		return t, true
 	}
 	return after, false
 }
@@ -281,7 +335,7 @@ func (x *Schedule) check(now time.Time) error {
 			return agent.Refused("Invalid cron expression: " + err.Error() + ".")
 		}
 		if _, ok := x.after(now); !ok {
-			return agent.Refused("That cron schedule never matches within the next year.")
+			return agent.Refused("That cron schedule never matches.")
 		}
 		return nil
 	}
@@ -457,7 +511,7 @@ func (s *Server) working(ss *session, id int64, target string) (own bool, other 
 	}
 	if target != "" {
 		switch heads[target] {
-		case agent.Working, agent.Checking, agent.Starting, agent.Asking, agent.SignIn:
+		case agent.Working, agent.Checking, agent.Starting:
 			other = "Target thread is busy."
 		}
 	}
@@ -531,6 +585,10 @@ func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, 
 	if _, err := s.agents.Get(in.Agent); err != nil {
 		return in, err
 	}
+	in.Target = strings.TrimSpace(in.Target)
+	if in.Target != "" && !slices.ContainsFunc(ss.threads.List(), func(h agent.Head) bool { return h.ID == in.Target }) {
+		return in, agent.Refused("Target thread was not found.")
+	}
 	ss.planned.do.Lock()
 	defer ss.planned.do.Unlock()
 	list := s.planned(ss)
@@ -571,12 +629,20 @@ func (s *Server) changeSchedule(ctx context.Context, ss *session, id int64, do s
 		if _, err := s.agents.Get(x.Agent); err != nil {
 			return "", err
 		}
-		last, on := x.Last, x.On
+		last, on, why := x.Last, x.On, x.Why
 		thread := s.runSchedule(ctx, ss, x, Run{Due: now.UnixMilli()}, now)
-		// Its own times stay as they are.
+		// Its own times stay as they are, unless this run hit maxRuns.
 		for _, y := range s.planned(ss) {
 			if y.ID == id {
-				y.Last, y.On = last, on
+				y.Last = last
+				if y.MaxRuns > 0 && y.RunsDone >= y.MaxRuns {
+					y.On = false
+					if y.Why == "" {
+						y.Why = fmt.Sprintf("Reached max runs (%d).", y.MaxRuns)
+					}
+				} else if y.Why == "" {
+					y.On, y.Why = on, why
+				}
 				return thread, s.keep(ctx, ss, &y)
 			}
 		}
@@ -632,20 +698,29 @@ var weekdays = []string{"sunday", "monday", "tuesday", "wednesday", "thursday", 
 func (s *Server) scheduleTool() {
 	type planning struct {
 		Text    string `json:"text" about:"full prompt (new thread)"`
-		Every   string `json:"every" one:"once|hour|day|weekdays|week"`
-		At      string `json:"at" about:"local HH:MM; hour uses MM"`
+		Every   string `json:"every" one:"once|hour|day|weekdays|week|cron"`
+		At      string `json:"at,omitempty" about:"local HH:MM; hour uses MM"`
 		Day     string `json:"day,omitempty" about:"week: monday..sunday"`
 		Date    string `json:"date,omitempty" about:"once: YYYY-MM-DD"`
+		Cron    string `json:"cron,omitempty" about:"cron: 5 fields"`
 		MaxRuns int    `json:"maxRuns,omitempty" about:"stop after N"`
+		Target  string `json:"target,omitempty" about:"skip while thread runs"`
 	}
 	read := func(u use, in planning) (Schedule, error) {
-		x := Schedule{Text: in.Text, Agent: u.Agent(), Every: in.Every, At: in.At, Date: in.Date, MaxRuns: in.MaxRuns}
+		target := strings.TrimSpace(in.Target)
+		x := Schedule{Text: in.Text, Agent: u.Agent(), Every: in.Every, At: in.At, Date: in.Date, Cron: in.Cron, MaxRuns: in.MaxRuns, Target: target}
 		if in.Every == "week" {
 			if x.Day = slices.Index(weekdays, strings.ToLower(in.Day)); x.Day < 0 {
 				return x, tools.Mistake("For week, give the day, such as monday.")
 			}
 		}
-		return x, x.check(s.now())
+		if err := x.check(s.now()); err != nil {
+			return x, err
+		}
+		if target != "" && !slices.ContainsFunc(u.ss.threads.List(), func(h agent.Head) bool { return h.ID == target }) {
+			return x, tools.Mistake("Target thread was not found.")
+		}
+		return x, nil
 	}
 	add(s, "schedule", "Schedule a task", danger, "Schedules a request while project is open (always asks).",
 		func(_ context.Context, u use, in planning) (words, error) {

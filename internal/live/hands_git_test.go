@@ -215,3 +215,34 @@ func TestGitDiffAndStatus(t *testing.T) {
 	write(filepath.Join(".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", 0o755)
 	d.has(d.ask("tool git_status"), "hooksChanged", ".git/hooks/pre-commit")
 }
+
+func TestGitPreExistingHookNotFlagged(t *testing.T) {
+	d := newDeck(t, nil)
+	dir := d.s.session.project.Folder
+	gitIn(t, dir, "init", "-q", "-b", "main")
+	gitIn(t, dir, "config", "user.name", "Ada")
+	gitIn(t, dir, "config", "user.email", "ada@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "add", "a.txt")
+	gitIn(t, dir, "commit", "-q", "-m", "init")
+	hookPath := filepath.Join(dir, ".git", "hooks", "pre-push")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.s.trust(d.Context(), d.s.session); err != nil {
+		t.Fatal(err)
+	}
+	d.access(agent.Full)
+
+	// Pre-existing untouched hook (e.g. git-lfs) must NOT be flagged as hooksChanged.
+	if st := d.ask("tool git_status"); strings.Contains(st, "hooksChanged") {
+		t.Errorf("pre-existing hook falsely flagged as hooksChanged: %s", st)
+	}
+	// Modifying that hook during the session MUST be flagged.
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho modified\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.has(d.ask("tool git_status"), "hooksChanged", ".git/hooks/pre-push")
+}

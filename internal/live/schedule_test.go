@@ -321,3 +321,124 @@ func TestScheduleEnhancements(t *testing.T) {
 	}
 	d.until(y.Runs[0].Thread, agent.Idle)
 }
+
+func TestScheduleCronAndMaxRunsRegressions(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nyc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(loc *time.Location, s string) time.Time {
+		x, err := time.ParseInLocation("2006-01-02 15:04", s, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+
+	// dow 7 and 7-7 expand to Sunday (0) only; 5-7 expands to Fri/Sat/Sun; 7/2 expands to Sunday only.
+	for _, tc := range []struct {
+		expr string
+		want map[int]bool
+	}{
+		{"0 9 * * 7", map[int]bool{0: true}},
+		{"0 9 * * 7-7", map[int]bool{0: true}},
+		{"0 9 * * 7/2", map[int]bool{0: true}},
+		{"0 9 * * 5-7", map[int]bool{5: true, 6: true, 0: true}},
+		{"0 9 * * 5-7/2", map[int]bool{5: true, 0: true}},
+	} {
+		c, err := parseCron(tc.expr)
+		if err != nil {
+			t.Fatalf("parseCron(%q): %v", tc.expr, err)
+		}
+		if len(c.fields[4]) != len(tc.want) {
+			t.Errorf("parseCron(%q) dow=%v, want %v", tc.expr, c.fields[4], tc.want)
+			continue
+		}
+		for k := range tc.want {
+			if !c.fields[4][k] {
+				t.Errorf("parseCron(%q) missing dow %d (got %v)", tc.expr, k, c.fields[4])
+			}
+		}
+	}
+	if _, err := parseCron("0 9 * * 7-5"); err == nil {
+		t.Error("expected error for reversed dow range 7-5")
+	}
+
+	// 7-7 fires on Sunday only (2026-12-28 is Monday -> next is Sunday 2027-01-03).
+	sunOnly, _ := parseCron("0 9 * * 7-7")
+	if got, ok := sunOnly.next(at(berlin, "2026-12-28 08:00")); !ok || !got.Equal(at(berlin, "2027-01-03 09:00")) {
+		t.Errorf("7-7 next = %v %v, want 2027-01-03 09:00", got, ok)
+	}
+
+	// Standard cron OR semantics when both dom and dow are restricted:
+	// 0 9 13 * 5 after Thursday 2026-11-12 10:00 -> Friday 2026-11-13 (both);
+	// after 2026-11-13 10:00 -> Friday 2026-11-20 (dow only);
+	// after 2026-12-12 10:00 -> Sunday 2026-12-13 (dom only).
+	fri13, err := parseCron("0 9 13 * 5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := fri13.next(at(berlin, "2026-11-13 10:00")); !ok || !got.Equal(at(berlin, "2026-11-20 09:00")) {
+		t.Errorf("dom+dow OR (dow match) = %v %v, want 2026-11-20 09:00", got, ok)
+	}
+	if got, ok := fri13.next(at(berlin, "2026-12-12 10:00")); !ok || !got.Equal(at(berlin, "2026-12-13 09:00")) {
+		t.Errorf("dom+dow OR (dom match) = %v %v, want 2026-12-13 09:00", got, ok)
+	}
+
+	// Feb 29 accepted in non-leap year (2026 -> 2028-02-29) and across century non-leap gap (2096 -> 2104-02-29).
+	feb29 := Schedule{Text: "leap", Every: "cron", Cron: "0 9 29 2 *"}
+	if err := feb29.check(at(berlin, "2026-12-28 08:00")); err != nil {
+		t.Fatalf("feb29 rejected in 2026: %v", err)
+	}
+	if got, ok := feb29.after(at(berlin, "2026-12-28 08:00")); !ok || !got.Equal(at(berlin, "2028-02-29 09:00")) {
+		t.Errorf("feb29 next after 2026 = %v %v, want 2028-02-29 09:00", got, ok)
+	}
+	if got, ok := feb29.after(at(berlin, "2096-12-28 08:00")); !ok || !got.Equal(at(berlin, "2104-02-29 09:00")) {
+		t.Errorf("feb29 next after 2096 = %v %v, want 2104-02-29 09:00", got, ok)
+	}
+
+	// DST spring-forward: Europe/Berlin 2027-03-28 skips 02:00..02:59 -> must NOT skip the day.
+	springCron, _ := parseCron("30 2 * * *")
+	if got, ok := springCron.next(at(berlin, "2027-03-27 10:00")); !ok || got.Year() != 2027 || got.Month() != time.March || got.Day() != 28 {
+		t.Errorf("spring-forward cron skipped day: %v %v", got, ok)
+	}
+	// DST fall-back: America/New_York 2026-11-01 repeats 01:00..01:59 -> must NOT double-fire 01:30.
+	fallCron, _ := parseCron("30 1 * * *")
+	first, ok := fallCron.next(at(nyc, "2026-11-01 00:00"))
+	if !ok {
+		t.Fatal("fall-back first match missing")
+	}
+	second, ok := fallCron.next(first)
+	if !ok || second.Day() != 2 {
+		t.Errorf("fall-back cron double-fired: first=%v second=%v", first, second)
+	}
+
+	// Target validation in plan().
+	d, clk := clocked(t, nil)
+	var none map[string]any
+	d.call("POST", "/live/schedules", Schedule{Text: "say hi", Agent: d.agent, Every: "day", At: "09:00", Target: "nonexistent-thread"}, &none, 409)
+
+	// Manual do:"run" that reaches MaxRuns must leave On: false with Why set.
+	var x Schedule
+	d.call("POST", "/live/schedules", Schedule{Text: "say ping", Agent: d.agent, Every: "day", At: "09:00", MaxRuns: 2}, &x, 200)
+	*clk = clk.Add(61 * time.Minute)
+	y := d.due()
+	if y.RunsDone != 1 || !y.On {
+		t.Fatalf("after scheduled run 1: %+v", y)
+	}
+	d.until(y.Runs[0].Thread, agent.Idle)
+	var r struct{ Thread string }
+	d.call("POST", "/live/schedules/do", map[string]any{"id": x.ID, "do": "run"}, &r, 200)
+	if r.Thread == "" {
+		t.Fatal("manual run did not start a thread")
+	}
+	d.until(r.Thread, agent.Idle)
+	y = d.scheduled()[0]
+	if y.RunsDone != 2 || y.On || !strings.Contains(y.Why, "max runs (2)") {
+		t.Errorf("after manual run reaching MaxRuns: %+v", y)
+	}
+}
