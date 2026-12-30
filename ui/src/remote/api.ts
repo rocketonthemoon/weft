@@ -567,6 +567,10 @@ export function getProjectImageUrl(relPath: string): string {
   return `/remote/api/file/raw?path=${encodeURIComponent(relPath)}`;
 }
 
+export function getThreadReferencedImageUrl(threadId: string, absPath: string): string {
+  return `/remote/api/file/raw?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(absPath)}`;
+}
+
 export async function fetchThreadImageBlob(
   threadId: string,
   entryId: number,

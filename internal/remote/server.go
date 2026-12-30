@@ -1963,21 +1963,68 @@ func validateProjectImageRelPath(raw string) (string, error) {
 	return clean, nil
 }
 
+func validateThreadReferencedImagePath(raw string) (string, error) {
+	if raw == "" || len(raw) > 1024 {
+		return "", errors.New("invalid file path")
+	}
+	if strings.ContainsRune(raw, 0) || strings.ContainsRune(raw, '\\') {
+		return "", errors.New("invalid file path")
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return "", errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(raw[1:], "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return "", errors.New("invalid file path")
+		}
+		if strings.HasPrefix(seg, ".") {
+			return "", ErrForbiddenPath
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "/" || !strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "/..") {
+		return "", errors.New("invalid file path")
+	}
+	if IsRiskyPath(clean) {
+		return "", ErrForbiddenPath
+	}
+	return clean, nil
+}
+
 func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 	_, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
 		return
 	}
-	relPath, err := validateProjectImageRelPath(r.URL.Query().Get("path"))
-	if err != nil {
-		if errors.Is(err, ErrForbiddenPath) {
-			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	rawPath := r.URL.Query().Get("path")
+	var (
+		data []byte
+		err  error
+	)
+	if threadID != "" {
+		absPath, verr := validateThreadReferencedImagePath(rawPath)
+		if verr != nil {
+			if errors.Is(verr, ErrForbiddenPath) {
+				writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+				return
+			}
+			writeErr(w, http.StatusBadRequest, "Invalid file path.")
 			return
 		}
-		writeErr(w, http.StatusBadRequest, "Invalid project file path.")
-		return
+		data, err = m.cfg.Host.ReadThreadReferencedImage(r.Context(), threadID, absPath)
+	} else {
+		relPath, verr := validateProjectImageRelPath(rawPath)
+		if verr != nil {
+			if errors.Is(verr, ErrForbiddenPath) {
+				writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+				return
+			}
+			writeErr(w, http.StatusBadRequest, "Invalid project file path.")
+			return
+		}
+		data, err = m.cfg.Host.ReadProjectImage(r.Context(), relPath)
 	}
-	data, err := m.cfg.Host.ReadProjectImage(r.Context(), relPath)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrForbiddenPath):

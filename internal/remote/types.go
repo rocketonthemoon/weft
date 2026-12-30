@@ -477,6 +477,7 @@ type Host interface {
 	QueueAction(ctx context.Context, id string, waiting int, send bool) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
 	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
+	ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error)
 	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
 	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)

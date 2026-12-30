@@ -8,6 +8,7 @@
     answerGate,
     getProjectImageUrl,
     getThreadImageUrl,
+    getThreadReferencedImageUrl,
     listFiles,
     queueThreadAction,
     refreshThreadUsage,
@@ -181,8 +182,22 @@
     }, 1800);
   }
 
+  function cleanFilePath(rawPath: string): string {
+    let s = rawPath.trim().replace(/^file:\/\//i, "");
+    const hash = s.indexOf("#");
+    if (hash >= 0) s = s.slice(0, hash);
+    const q = s.indexOf("?");
+    if (q >= 0) s = s.slice(0, q);
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+      // keep raw when percent-encoding is malformed
+    }
+    return s.replace(/\\/g, "/");
+  }
+
   function toRelativeProjectPath(rawPath: string): string | null {
-    let norm = rawPath.trim().replace(/^file:\/\//i, "").replace(/\\/g, "/");
+    let norm = cleanFilePath(rawPath);
     if (!norm) return null;
     if (/^\/[A-Za-z]:\//.test(norm)) norm = norm.slice(1);
     if (projectFolder) {
@@ -213,13 +228,22 @@
   }
 
   async function handleFileChipClick(path: string) {
-    if (IMAGE_EXT_RE.test(path)) {
-      const rel = toRelativeProjectPath(path);
+    const cleaned = cleanFilePath(path);
+    if (IMAGE_EXT_RE.test(cleaned)) {
+      const rel = toRelativeProjectPath(cleaned);
       if (rel) {
-        openLightbox(getProjectImageUrl(rel), rel, path);
+        openLightbox(getProjectImageUrl(rel), rel, cleaned);
         return;
       }
-      await copyPathWithNotice(path, `Copied ${baseName(path)}`);
+      if (
+        cleaned.startsWith("/") &&
+        !cleaned.endsWith("/") &&
+        !cleaned.split("/").slice(1).some((seg) => !seg || seg === "." || seg === "..")
+      ) {
+        openLightbox(getThreadReferencedImageUrl(thread.id, cleaned), baseName(cleaned), cleaned);
+        return;
+      }
+      await copyPathWithNotice(cleaned, `Copied ${baseName(cleaned)}`);
       return;
     }
     if (hasThreadDiff(path)) {

@@ -210,6 +210,22 @@ func (f *fakeHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, 
 	}
 }
 
+func (f *fakeHost) ReadThreadReferencedImage(_ context.Context, threadID, absPath string) ([]byte, error) {
+	if threadID != "t1" {
+		return nil, os.ErrNotExist
+	}
+	switch absPath {
+	case "/Users/alice/Desktop/Screenshot 2026-12-30 at 15.10.22.png":
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, nil
+	case "/Users/alice/Desktop/icon.svg":
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), nil
+	case "/Users/alice/Desktop/unreferenced.png", "/etc/outside.png":
+		return nil, ErrForbiddenPath
+	default:
+		return nil, os.ErrNotExist
+	}
+}
+
 func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
 	return UploadResult{Path: ".weft/uploads/" + name, Name: name, Size: len(data)}, nil
 }
@@ -1647,5 +1663,54 @@ func TestFileRawRoute(t *testing.T) {
 	}
 	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
 		t.Fatal("missing sandbox CSP header")
+	}
+}
+
+func TestFileRawThreadReferencedRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Thread-referenced PNG in $HOME (with spaces) -> 200 with strict headers.
+	ref := "/Users/alice/Desktop/Screenshot 2026-12-30 at 15.10.22.png"
+	rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(ref), readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("referenced png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
+	}
+	// Unreferenced PNG in $HOME -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/unreferenced.png"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("unreferenced png = %d, want 403", rr.Code)
+	}
+	// Path outside $HOME -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/etc/outside.png"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("outside home = %d, want 403", rr.Code)
+	}
+	// Dotdir / risky paths -> 403.
+	for _, blocked := range []string{"/Users/alice/.ssh/key.png", "/Users/alice/.aws/creds.png", "/Users/alice/Desktop/.env.local"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(blocked), readTok, nil, nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("blocked path %q = %d, want 403", blocked, rr.Code)
+		}
+	}
+	// Relative / traversal / backslash paths -> 400.
+	for _, bad := range []string{"shots/landing.png", "/Users/alice/../etc/passwd", "/Users/alice\\Desktop\\a.png"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusBadRequest {
+			t.Fatalf("bad abs path %q = %d, want 400", bad, rr.Code)
+		}
+	}
+	// SVG -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/icon.svg"), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg = %d, want 415", rr.Code)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -1159,6 +1160,214 @@ func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte,
 	}
 	defer func() { _ = root.Close() }()
 	f, err := root.Open(filepath.FromSlash(clean))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, os.ErrNotExist
+	}
+	if info.Size() > remote.MaxProjectImageBytes {
+		return nil, remote.ErrProjectImageTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, remote.MaxProjectImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > remote.MaxProjectImageBytes {
+		return nil, remote.ErrProjectImageTooLarge
+	}
+	return data, nil
+}
+
+func isPathWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func containsPathToken(haystack, needle string) bool {
+	if haystack == "" || needle == "" {
+		return false
+	}
+	off := 0
+	for {
+		idx := strings.Index(haystack[off:], needle)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(needle)
+		startOK := start == 0 || haystack[start-1] == '/' || !isPathWordByte(haystack[start-1])
+		endOK := end == len(haystack)
+		if !endOK {
+			ch := haystack[end]
+			endOK = !isPathWordByte(ch) && ch != '.' && ch != '/' && ch != '%'
+		}
+		if startOK && endOK {
+			return true
+		}
+		off = start + 1
+		if off >= len(haystack) {
+			return false
+		}
+	}
+}
+
+func encodePathSegments(p string) string {
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	return strings.Join(parts, "/")
+}
+
+func entryReferencesImagePath(e agent.Entry, needles []string) bool {
+	check := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, n := range needles {
+			if containsPathToken(s, n) {
+				return true
+			}
+		}
+		if strings.ContainsRune(s, '%') {
+			if decoded, err := url.PathUnescape(s); err == nil && decoded != s {
+				for _, n := range needles {
+					if containsPathToken(decoded, n) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if check(e.Text) {
+		return true
+	}
+	for _, f := range e.Files {
+		if check(f) {
+			return true
+		}
+	}
+	if e.Tool != nil {
+		if check(e.Tool.Title) || check(e.Tool.Words) || check(e.Tool.Output) || check(e.Tool.Command) {
+			return true
+		}
+		for _, tf := range e.Tool.Files {
+			if check(tf.Path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasDotSegment(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error) {
+	if absPath == "" || len(absPath) > 1024 ||
+		strings.ContainsRune(absPath, 0) ||
+		strings.ContainsRune(absPath, '\\') ||
+		!strings.HasPrefix(absPath, "/") ||
+		strings.HasSuffix(absPath, "/") {
+		return nil, errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(absPath[1:], "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return nil, errors.New("invalid file path")
+		}
+		if strings.HasPrefix(seg, ".") {
+			return nil, remote.ErrForbiddenPath
+		}
+	}
+	clean := path.Clean(absPath)
+	if clean == "/" || !strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "/..") || remote.IsRiskyPath(clean) {
+		return nil, remote.ErrForbiddenPath
+	}
+
+	home, err := allowedHomeDir()
+	if err != nil {
+		return nil, remote.ErrForbiddenPath
+	}
+	// Resolve symlinks on the target and confine strictly inside $HOME.
+	realPath, err := filepath.EvalSymlinks(filepath.FromSlash(clean))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, os.ErrNotExist
+		}
+		return nil, remote.ErrForbiddenPath
+	}
+	if !isWithinDir(home, realPath) {
+		return nil, remote.ErrForbiddenPath
+	}
+	relHome, err := filepath.Rel(home, realPath)
+	if err != nil || relHome == "." || relHome == ".." || strings.HasPrefix(relHome, ".."+string(filepath.Separator)) {
+		return nil, remote.ErrForbiddenPath
+	}
+	if hasDotSegment(relHome) || remote.IsRiskyPath(relHome) {
+		return nil, remote.ErrForbiddenPath
+	}
+
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	_, rawEntries, err := ss.threads.Read(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Build exact candidate needles matching raw, realpath, file:// encoded, and ~/ forms.
+	slashHomeRel := filepath.ToSlash(relHome)
+	rawNeedles := []string{
+		clean,
+		encodePathSegments(clean),
+		filepath.ToSlash(realPath),
+		encodePathSegments(filepath.ToSlash(realPath)),
+		"~/" + slashHomeRel,
+		"~/" + encodePathSegments(slashHomeRel),
+	}
+	seen := make(map[string]bool, len(rawNeedles))
+	needles := make([]string, 0, len(rawNeedles))
+	for _, n := range rawNeedles {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			needles = append(needles, n)
+		}
+	}
+
+	referenced := false
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		if entryReferencesImagePath(e, needles) {
+			referenced = true
+			break
+		}
+	}
+	if !referenced {
+		return nil, remote.ErrForbiddenPath
+	}
+
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, errors.New("could not access home directory")
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(relHome)
 	if err != nil {
 		return nil, err
 	}
