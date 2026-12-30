@@ -48,7 +48,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		m.heldBack(t)
 		m.headChanged(t)
 	case u.SessionInfoUpdate != nil:
-		if s, ok := u.SessionInfoUpdate.Title.Value(); ok && !isInternalTitle(s) {
+		if s, ok := u.SessionInfoUpdate.Title.Value(); ok && !t.titleLocked && !isInternalTitle(s) {
 			if title := short(s); title != "" {
 				t.head.Title = title
 				m.headChanged(t)
@@ -414,11 +414,20 @@ func (t *thread) setOptions(list []Option) {
 
 func isInternalTitle(s string) bool {
 	s = strings.TrimSpace(s)
-	return strings.HasPrefix(s, "[You are running inside weft") ||
+	if strings.HasPrefix(s, "[You are running inside weft") ||
 		strings.HasPrefix(s, "[This is a goal:") ||
 		strings.HasPrefix(s, "[Since your last answer:") ||
 		strings.HasPrefix(s, "[This message is from ") ||
-		strings.HasPrefix(s, "[weft sends this at a set time.")
+		strings.HasPrefix(s, "[weft sends this at a set time.") {
+		return true
+	}
+	lower := strings.ToLower(s)
+	for _, phrase := range []string{"weft mcp server", "weft mcp tool", "weft guidelines"} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 func short(s string) string {

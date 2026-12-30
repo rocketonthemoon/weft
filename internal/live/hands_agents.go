@@ -27,10 +27,27 @@ func (s *Server) agentTools() {
 			}
 			b.WriteString("Threads, the last used first:\n")
 			me, _ := u.Thread()
-			for i, h := range u.ss.threads.List() {
-				if i == 30 {
-					b.WriteString("  and older ones\n")
-					break
+			threads := u.ss.threads.List()
+			shown := threads[:min(30, len(threads))]
+			counts := map[string]int{}
+			for _, h := range shown {
+				title := oneLine(h.Title)
+				if title == "" {
+					title = "(untitled)"
+				}
+				counts[title]++
+			}
+			for _, h := range shown {
+				title := oneLine(h.Title)
+				if title == "" {
+					title = "(untitled)"
+				}
+				if counts[title] > 1 {
+					shortID := h.ID
+					if len(shortID) > 4 {
+						shortID = shortID[len(shortID)-4:]
+					}
+					title = fmt.Sprintf("%s (%s)", title, shortID)
 				}
 				whose := ""
 				if h.ID == me {
@@ -38,7 +55,10 @@ func (s *Server) agentTools() {
 				} else if h.Parent == me {
 					whose = ", started by you"
 				}
-				fmt.Fprintf(&b, "  %s %s, %s, %s%s\n", h.ID, oneLine(h.Title), names[h.Agent], state(h), whose)
+				fmt.Fprintf(&b, "  %s %s, %s, %s%s\n", h.ID, title, names[h.Agent], state(h), whose)
+			}
+			if len(threads) > 30 {
+				b.WriteString("  and older ones\n")
 			}
 			return tools.Result{Text: quoted("the list", b.String())}, nil
 		})

@@ -67,6 +67,7 @@ type aside struct {
 	huge  atomic.Bool // one was larger than the connection takes
 	asked int
 	waits map[string]chan quotaAnswer
+	said  []byte // non-JSON stdout lines or JSON-RPC error text containing https://
 }
 
 type quotaAnswer struct {
@@ -86,6 +87,7 @@ func newAside(from io.Reader, told func(Quota)) *aside {
 func (a *aside) Read(b []byte) (int, error) {
 	for len(a.rest) == 0 {
 		line, err := a.from.ReadSlice('\n')
+		wasInside := a.inside
 		whole := err == nil && !a.inside
 		if a.inside = errors.Is(err, bufio.ErrBufferFull); !a.inside {
 			a.size = 0
@@ -95,6 +97,9 @@ func (a *aside) Read(b []byte) (int, error) {
 		if len(line) == 0 {
 			return 0, err
 		}
+		if (whole || errors.Is(err, io.EOF)) && !wasInside {
+			a.note(line)
+		}
 		if !whole || !a.takes(line) {
 			a.rest = line
 		}
@@ -102,6 +107,47 @@ func (a *aside) Read(b []byte) (int, error) {
 	n := copy(b, a.rest)
 	a.rest = a.rest[n:]
 	return n, nil
+}
+
+// note keeps non-JSON stdout lines and JSON-RPC error payloads containing https:// URLs
+// so SignIn can surface browser auth links even when an agent writes them to stdout.
+func (a *aside) note(line []byte) {
+	if !bytes.Contains(line, []byte("https://")) {
+		return
+	}
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return
+	}
+	if trimmed[0] == '{' {
+		var msg struct {
+			Error *struct {
+				Message string `json:"message"`
+				Data    any    `json:"data"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(trimmed, &msg) != nil || msg.Error == nil {
+			return
+		}
+		data, _ := json.Marshal(msg.Error)
+		trimmed = data
+	}
+	a.mu.Lock()
+	a.said = append(a.said, trimmed...)
+	a.said = append(a.said, '\n')
+	if len(a.said) > 8<<10 {
+		a.said = append([]byte(nil), a.said[len(a.said)-4<<10:]...)
+	}
+	a.mu.Unlock()
+}
+
+func (a *aside) text() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return string(a.said)
 }
 
 // takes says whether a message is about the quota, and hands it on.
