@@ -1,5 +1,8 @@
 // Typed HTTP + WebSocket client for weft remote.
 // All POSTs include X-Weft-Remote: 1; auth rides on HttpOnly cookie (with optional in-memory Bearer fallback).
+import type { Meter, Pool, Quota } from "../live/agentTypes.ts";
+
+export type { Meter, Pool, Quota };
 
 export type RemoteScope = "read" | "approve" | "prompt";
 export type ConnState = "live" | "reconnecting" | "offline";
@@ -123,6 +126,14 @@ export interface RemoteThreadSummary {
   childCount?: number;
   childAsking?: number;
   childWorking?: number;
+  used?: number;
+  size?: number;
+  quota?: Quota;
+}
+
+export interface ThreadUsageResponse {
+  told: boolean;
+  thread: RemoteThreadSummary;
 }
 
 export interface RemoteAgent {
@@ -176,6 +187,8 @@ export interface RemoteToolDiff {
   added?: number;
   removed?: number;
   hunks?: RemoteDiffHunk[];
+  redacted?: boolean;
+  truncated?: boolean;
 }
 
 export interface RemoteToolInfo {
@@ -421,6 +434,12 @@ export const stopThread = (id: string) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/stop", {
     body: { id },
     timeoutMs: 15000,
+  });
+
+export const refreshThreadUsage = (id: string) =>
+  request<ThreadUsageResponse>("POST", "/remote/api/thread/usage", {
+    body: { id },
+    timeoutMs: 35000,
   });
 
 export const createThread = (

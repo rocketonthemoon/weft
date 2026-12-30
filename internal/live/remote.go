@@ -169,7 +169,7 @@ func (s *Server) notifyRemote(kind string, v any) {
 					}
 				}
 			}
-			sum := remoteThreadSummary(h, pending)
+			sum := remoteThreadSummary(h, pending, true)
 			// Preserve real child counts on thread WS updates so parent badges never get wiped to 0.
 			if ss != nil {
 				for _, other := range ss.threads.List() {
@@ -251,7 +251,38 @@ func (h remoteHost) currentSession() (*session, error) {
 	return ss, nil
 }
 
-func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
+func sanitizeQuota(q *agent.Quota, redact bool) *agent.Quota {
+	if q == nil {
+		return nil
+	}
+	out := &agent.Quota{Pools: make([]agent.Pool, 0, len(q.Pools))}
+	for _, p := range q.Pools {
+		lbl, _ := remote.RedactText(p.Label, redact)
+		about, _ := remote.RedactText(p.About, redact)
+		url := p.URL
+		if !strings.HasPrefix(url, "https://") {
+			url = ""
+		}
+		meters := make([]agent.Meter, 0, len(p.Meters))
+		for _, m := range p.Meters {
+			ml, _ := remote.RedactText(m.Label, redact)
+			cp := m
+			cp.Label = ml
+			meters = append(meters, cp)
+		}
+		out.Pools = append(out.Pools, agent.Pool{
+			ID:     p.ID,
+			Label:  lbl,
+			About:  about,
+			URL:    url,
+			State:  p.State,
+			Meters: meters,
+		})
+	}
+	return out
+}
+
+func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
 		goal = t.Goal.Text
@@ -270,6 +301,9 @@ func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
 		SupportsImages: t.Images,
 		ParentID:       t.Parent,
 		Goal:           goal,
+		Used:           t.Used,
+		Size:           t.Size,
+		Quota:          sanitizeQuota(t.Quota, redact),
 	}
 }
 
@@ -319,13 +353,28 @@ func toAgentImages(in []remote.ImageAttachment) []agent.Image {
 	return out
 }
 
+type remoteToolDiffDTO struct {
+	Path      string       `json:"path"`
+	Plus      int          `json:"plus,omitempty"`
+	Minus     int          `json:"minus,omitempty"`
+	Hunks     []agent.Hunk `json:"hunks,omitempty"`
+	Redacted  bool         `json:"redacted,omitempty"`
+	Truncated bool         `json:"truncated,omitempty"`
+}
+
+type remoteToolDTO struct {
+	agent.Tool
+	Diffs []remoteToolDiffDTO `json:"diffs,omitempty"`
+}
+
 // redactToolDiffs returns a sanitized, line-capped copy of inline tool diffs for the chat stream.
-func redactToolDiffs(diffs []agent.Diff, redact bool) []agent.Diff {
+func redactToolDiffs(diffs []agent.Diff, redact bool) []remoteToolDiffDTO {
 	const maxInlineLines = 24
-	out := make([]agent.Diff, 0, len(diffs))
+	out := make([]remoteToolDiffDTO, 0, len(diffs))
 	for _, d := range diffs {
-		cp := agent.Diff{Path: d.Path, Plus: d.Plus, Minus: d.Minus}
+		cp := remoteToolDiffDTO{Path: d.Path, Plus: d.Plus, Minus: d.Minus}
 		if redact && remote.IsRiskyPath(d.Path) {
+			cp.Redacted = true
 			cp.Hunks = []agent.Hunk{{
 				OldLine: 1,
 				NewLine: 1,
@@ -335,18 +384,23 @@ func redactToolDiffs(diffs []agent.Diff, redact bool) []agent.Diff {
 			continue
 		}
 		used := 0
-		for _, hk := range d.Hunks {
+		for hi, hk := range d.Hunks {
 			if used >= maxInlineLines {
+				cp.Truncated = true
 				break
 			}
 			lines := make([]agent.Line, 0, len(hk.Lines))
-			for _, ln := range hk.Lines {
+			for li, ln := range hk.Lines {
 				if used >= maxInlineLines {
+					cp.Truncated = true
 					break
 				}
 				txt, _ := remote.RedactText(ln.Text, redact)
 				lines = append(lines, agent.Line{Op: ln.Op, Text: txt})
 				used++
+				if used == maxInlineLines && (li < len(hk.Lines)-1 || hi < len(d.Hunks)-1) {
+					cp.Truncated = true
+				}
 			}
 			if len(lines) > 0 {
 				cp.Hunks = append(cp.Hunks, agent.Hunk{
@@ -513,7 +567,7 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 				}
 			}
 		}
-		sum := remoteThreadSummary(th, pending)
+		sum := remoteThreadSummary(th, pending, true)
 		if cs, ok := childStats[th.ID]; ok {
 			sum.ChildCount = cs.count
 			sum.ChildAsking = cs.asking
@@ -590,10 +644,11 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			}
 			cp.Choices = safeChoices
 			cp.Always = ""
+			toolPayload := remoteToolDTO{Tool: cp}
 			if len(cp.Diffs) > 0 {
-				cp.Diffs = redactToolDiffs(cp.Diffs, redact)
+				toolPayload.Diffs = redactToolDiffs(cp.Diffs, redact)
 			}
-			if b, merr := json.Marshal(cp); merr == nil {
+			if b, merr := json.Marshal(toolPayload); merr == nil {
 				ev.Tool = b
 			}
 			if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
@@ -612,7 +667,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 		}
 		entries = append(entries, ev)
 	}
-	sum := remoteThreadSummary(head, len(gates))
+	sum := remoteThreadSummary(head, len(gates), redact)
 	if sum.Goal != "" {
 		sum.Goal, _ = remote.RedactText(sum.Goal, redact)
 	}
@@ -752,6 +807,36 @@ func (h remoteHost) StopThread(_ context.Context, id string) error {
 	return ss.threads.Stop(id)
 }
 
+func (h remoteHost) RefreshQuota(ctx context.Context, id string, redact bool) (remote.ThreadUsageResponse, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadUsageResponse{}, err
+	}
+	told, qerr := ss.threads.Quota(ctx, id)
+	if qerr != nil {
+		return remote.ThreadUsageResponse{}, qerr
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadUsageResponse{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remote.ThreadUsageResponse{
+		Told:   told,
+		Thread: remoteThreadSummary(head, pending, redact),
+	}, nil
+}
+
 func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment, files []string) (remote.ThreadSummary, error) {
 	ss, err := h.currentSession()
 	if err != nil {
@@ -791,7 +876,7 @@ func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images 
 			return remote.ThreadSummary{}, err
 		}
 	}
-	return remoteThreadSummary(th, 0), nil
+	return remoteThreadSummary(th, 0, true), nil
 }
 
 func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string) error {

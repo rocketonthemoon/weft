@@ -992,6 +992,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
+	mux.HandleFunc("POST /remote/api/thread/usage", m.handleThreadUsage)
 	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
@@ -1586,6 +1587,33 @@ func (m *Manager) handleThreadStop(w http.ResponseWriter, r *http.Request) {
 	m.ExpireThread(in.ID)
 	m.audit.Record(r.Context(), dev.Label, "thread/stop", in.ID, "ok", "")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleThreadUsage(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := m.cfg.Host.RefreshQuota(ctx, strings.TrimSpace(in.ID), redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/usage", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/usage", in.ID, "ok", fmt.Sprintf("told=%t", res.Told))
+	writeJSON(w, http.StatusOK, res)
 }
 
 // MaxPromptFiles caps how many project file references can be attached per remote prompt.

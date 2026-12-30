@@ -83,6 +83,8 @@
         expanded = { [matched.path]: true };
       } else if (files.length === 1) {
         expanded = { [files[0].path]: true };
+      } else {
+        expanded = {};
       }
     } catch (err) {
       if (disposed || ctrl.signal.aborted) return;
@@ -200,7 +202,7 @@
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
     </button>
     <div class="title-wrap">
-      <h1>{initialFile && !showAllFiles ? fileBaseName(initialFile) : "Diffs & screenshot"}</h1>
+      <h1>{initialFile && !showAllFiles && matchedFile ? fileBaseName(matchedFile.path) : "Diffs & screenshot"}</h1>
       <p class="subtitle" title={threadTitle || "Thread"}>{threadTitle || "Thread"}</p>
     </div>
     {#if tab === "changes"}
@@ -275,7 +277,7 @@
             </span>
           </div>
           <div class="sum-right">
-            {#if initialFile && !showAllFiles && files.length > 1}
+            {#if initialFile && !showAllFiles && matchedFile && files.length > 1}
               <button
                 class="wrap-btn"
                 type="button"
@@ -451,6 +453,9 @@
     line-height: 19px;
     font-weight: 600;
     color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .subtitle {
@@ -506,6 +511,7 @@
 
   .summary-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -666,7 +672,7 @@
   }
 
   .pline.add {
-    background: color-mix(in srgb, var(--added) 55%, var(--bg));
+    background: var(--diff-add-bg);
     color: var(--ink-hi);
   }
 
@@ -675,7 +681,7 @@
   }
 
   .pline.del {
-    background: color-mix(in srgb, var(--taken) 55%, var(--bg));
+    background: var(--diff-del-bg);
     color: var(--ink-hi);
   }
 

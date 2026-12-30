@@ -4,10 +4,12 @@
 
   let {
     label,
+    headerActions,
     onclose,
     children,
   }: {
     label: string;
+    headerActions?: Snippet;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -50,6 +52,9 @@
   <div class="sheet-body">
     <div class="sheet-head">
       <h2>{label}</h2>
+      {#if headerActions}
+        {@render headerActions()}
+      {/if}
       <button class="icon-btn" type="button" aria-label="Close" title="Close (Esc)" onclick={onclose}>
         <i aria-hidden="true" class="codicon codicon-close"></i>
       </button>
@@ -78,7 +83,7 @@
   }
 
   .sheet::backdrop {
-    background: rgb(0 0 0 / 55%);
+    background: var(--scrim);
   }
 
   .sheet-body {

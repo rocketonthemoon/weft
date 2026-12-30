@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -266,9 +267,12 @@ type ThreadSummary struct {
 	SupportsImages bool   `json:"supportsImages,omitempty"`
 	ParentID       string `json:"parentId,omitempty"`
 	Goal           string `json:"goal,omitempty"`
-	ChildCount     int    `json:"childCount,omitempty"`
-	ChildAsking    int    `json:"childAsking,omitempty"`
-	ChildWorking   int    `json:"childWorking,omitempty"`
+	ChildCount     int          `json:"childCount,omitempty"`
+	ChildAsking    int          `json:"childAsking,omitempty"`
+	ChildWorking   int          `json:"childWorking,omitempty"`
+	Used           int64        `json:"used,omitempty"`
+	Size           int64        `json:"size,omitempty"`
+	Quota          *agent.Quota `json:"quota,omitempty"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
@@ -405,6 +409,12 @@ type ThreadDetail struct {
 	Children []SubagentSummary `json:"children,omitempty"`
 }
 
+// ThreadUsageResponse is returned by POST /remote/api/thread/usage.
+type ThreadUsageResponse struct {
+	Told   bool          `json:"told"`
+	Thread ThreadSummary `json:"thread"`
+}
+
 // WSMessage is pushed over /remote/ws.
 type WSMessage struct {
 	Type string `json:"type"` // state, thread, entries, gate, locked, revoked
@@ -445,6 +455,7 @@ type Host interface {
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
+	RefreshQuota(ctx context.Context, id string, redact bool) (ThreadUsageResponse, error)
 	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
 	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string) error
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)

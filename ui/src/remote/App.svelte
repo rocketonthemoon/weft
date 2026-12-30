@@ -39,6 +39,7 @@
   import PairView from "./PairView.svelte";
   import StatusDot from "./StatusDot.svelte";
   import ThreadView from "./ThreadView.svelte";
+  import UsageButton from "./UsageButton.svelte";
 
   const PENDING_KEY = "weft_remote_pending";
 
@@ -113,6 +114,19 @@
   const activeThread = $derived(
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
   );
+  const homeUsageThread = $derived(
+    remoteState.threads.find((t) => (t.quota?.pools?.length ?? 0) > 0 || (t.size ?? 0) > 0) ??
+      remoteState.threads[0] ??
+      null,
+  );
+
+  function mergeThreadSummary(next: RemoteThreadSummary) {
+    const idx = remoteState.threads.findIndex((t) => t.id === next.id);
+    if (idx < 0) return;
+    const list = [...remoteState.threads];
+    list[idx] = { ...list[idx], ...next };
+    remoteState = { ...remoteState, threads: list };
+  }
   const currentDraftState = $derived<ThreadDraftState>(
     threadDrafts[activeThreadId] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" },
   );
@@ -123,6 +137,13 @@
   const firstPendingGate = $derived(remoteState.pendingGates[0] ?? null);
   const canPrompt = $derived(me?.scope === "prompt");
   const canSwitchProject = $derived(me?.scope === "approve" || me?.scope === "prompt");
+  const drawerProjects = $derived.by(() => {
+    const top = remoteState.projects.slice(0, 4);
+    const cur = remoteState.project;
+    if (!cur || top.some((p) => p.folder === cur.folder)) return top;
+    const match = remoteState.projects.find((p) => p.folder === cur.folder) ?? cur;
+    return [match, ...top.slice(0, 3)];
+  });
   const drawerThreads = $derived.by(() => {
     const q = drawerSearch.trim().toLowerCase();
     if (!q) return remoteState.threads;
@@ -143,9 +164,65 @@
     showNewThread = true;
   }
 
+  function setupDrawer(node: HTMLElement) {
+    const before = document.activeElement as HTMLElement | null;
+    const panel = node.querySelector<HTMLElement>(".drawer") ?? node;
+    const getFocusable = () =>
+      Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+
+    queueMicrotask(() => {
+      getFocusable()[0]?.focus();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        showDrawer = false;
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = getFocusable();
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    node.addEventListener("keydown", onKeyDown);
+    return {
+      destroy() {
+        node.removeEventListener("keydown", onKeyDown);
+        if (
+          !showProjects &&
+          !showNewThread &&
+          !showLockConfirm &&
+          !showLogoutConfirm &&
+          before?.isConnected
+        ) {
+          before.focus();
+        }
+      },
+    };
+  }
+
   function handleGlobalKey(e: KeyboardEvent) {
     if (showDrawer && e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       showDrawer = false;
     }
   }
@@ -264,10 +341,15 @@
     drawerSearch = "";
     diffTargetFile = "";
     pendingSwitch = null;
+    showFolderBrowse = false;
+    folderState = null;
+    folderError = "";
+    newFolderName = "";
     showLockConfirm = false;
     showLogoutConfirm = false;
     showNewThread = false;
     newThreadText = "";
+    newThreadAgentId = "";
     newThreadError = "";
     newThreadKey = newIdempotencyKey();
     initialPairCode = "";
@@ -298,10 +380,20 @@
       }
       case "state": {
         const next = ev.data as Partial<RemoteStateResponse> | null;
-        if (next && typeof next === "object") {
+        const hasStateFields =
+          !!next &&
+          typeof next === "object" &&
+          ("project" in next ||
+            "projects" in next ||
+            "threads" in next ||
+            "pendingGates" in next ||
+            "appRunning" in next ||
+            "agents" in next);
+        if (hasStateFields && next) {
           remoteState = {
             project: next.project ?? remoteState.project,
             projects: Array.isArray(next.projects) ? next.projects : remoteState.projects,
+            agents: Array.isArray(next.agents) ? next.agents : remoteState.agents,
             threads: Array.isArray(next.threads) ? next.threads : remoteState.threads,
             pendingGates: Array.isArray(next.pendingGates) ? next.pendingGates : remoteState.pendingGates,
             appRunning: typeof next.appRunning === "boolean" ? next.appRunning : remoteState.appRunning,
@@ -334,6 +426,7 @@
         if (gateCount > 0 && !merged.pending) merged.pending = gateCount;
         if (idx >= 0) list[idx] = merged;
         else list.unshift(merged);
+        list.sort((a, b) => toMillis(b.updated) - toMillis(a.updated));
         remoteState = { ...remoteState, threads: list, pendingGates };
         return;
       }
@@ -421,6 +514,7 @@
       remoteState = {
         project: next.project ?? null,
         projects: next.projects ?? [],
+        agents: next.agents ?? [],
         threads: next.threads ?? [],
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
@@ -716,6 +810,8 @@
     }
     if (currentHasRunning) {
       pendingSwitch = proj;
+      showDrawer = false;
+      showProjects = true;
       return;
     }
     void commitProjectSwitch(proj);
@@ -737,6 +833,7 @@
       pendingSwitch = null;
       showProjects = false;
       showDrawer = false;
+      drawerSearch = "";
       activeThreadId = "";
       diffTargetFile = "";
       screen = "home";
@@ -796,6 +893,7 @@
       showFolderBrowse = false;
       showProjects = false;
       showDrawer = false;
+      drawerSearch = "";
       pendingSwitch = null;
       activeThreadId = "";
       diffTargetFile = "";
@@ -895,7 +993,9 @@
     parent={threadParent}
     children={threadChildren}
     scope={me?.scope ?? "read"}
+    {agents}
     {conn}
+    drawerOpen={showDrawer}
     {threadError}
     draft={currentDraftState.draft}
     attachments={currentDraftState.attachments}
@@ -922,6 +1022,15 @@
       pendingSwitch = null;
       showProjects = true;
     }}
+    onnewThreadWithAgent={(agentId) => {
+      newThreadAgentId = agentId;
+      newThreadError = "";
+      showNewThread = true;
+    }}
+    onlockRequest={() => {
+      showLockConfirm = true;
+    }}
+    onthreadUpdated={mergeThreadSummary}
     onrefresh={() => {
       void loadThread(activeThreadId, true);
       void refreshState();
@@ -933,7 +1042,7 @@
     onstopChild={handleStopChild}
   />
 {:else}
-  <div class="home-shell">
+  <div class="home-shell" inert={showDrawer ? true : undefined}>
     <header class="home-bar">
       <button
         class="icon-btn"
@@ -945,7 +1054,7 @@
           showDrawer = true;
         }}
       >
-        <i aria-hidden="true" class="codicon codicon-layout-sidebar-left-off"></i>
+        <i aria-hidden="true" class="codicon codicon-menu"></i>
       </button>
       <button
         class="proj-btn"
@@ -967,6 +1076,13 @@
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
+
+      <UsageButton
+        thread={homeUsageThread}
+        onupdated={mergeThreadSummary}
+        onlocked={() => wipeSessionState("locked")}
+        onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+      />
 
       <button
         class="icon-btn lock-btn"
@@ -1086,8 +1202,8 @@
   </div>
 {/if}
 
-{#if showDrawer && (screen === "home" || screen === "thread" || screen === "diffs")}
-  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation">
+{#if showDrawer && (screen === "home" || screen === "thread")}
+  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
     <button
       class="drawer-backdrop"
       type="button"
@@ -1098,7 +1214,7 @@
     <aside class="drawer">
       <div class="drawer-head">
         <span class="drawer-brand">weft</span>
-        <span class="conn-chip {conn}" title="Connection: {connLabel}">
+        <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
           <span class="dot" aria-hidden="true"></span>
           <span>{connLabel}</span>
         </span>
@@ -1116,7 +1232,7 @@
         <section class="drawer-sec" aria-label="Projects">
           <div class="drawer-label">Projects</div>
           <ul class="drawer-list">
-            {#each remoteState.projects.slice(0, 4) as proj (proj.folder)}
+            {#each drawerProjects as proj (proj.folder)}
               {@const current = remoteState.project?.folder === proj.folder}
               <li>
                 <button
@@ -1179,9 +1295,9 @@
                   >
                     <span class="drawer-item-name">{t.title || "Untitled thread"}</span>
                     {#if pending}
-                      <i aria-hidden="true" class="codicon codicon-warning drawer-ask"></i>
-                    {:else if t.status === "working" || t.status === "starting" || t.status === "checking"}
-                      <StatusDot status={t.status} label="Working" />
+                      <StatusDot status="asking" label="Pending approval" />
+                    {:else if t.status === "working" || t.status === "starting" || t.status === "checking" || t.status === "broken" || t.status === "signin"}
+                      <StatusDot status={t.status} />
                     {:else}
                       <span class="age mono">{formatAge(t.updated)}</span>
                     {/if}
@@ -1207,7 +1323,7 @@
           <i aria-hidden="true" class="codicon codicon-lock"></i>
         </button>
         <input
-          class="drawer-search"
+          class="text-input drawer-search"
           type="search"
           placeholder="Search threads…"
           aria-label="Search threads"
@@ -1221,7 +1337,7 @@
             title="New thread"
             onclick={openNewThreadSheet}
           >
-            <i aria-hidden="true" class="codicon codicon-edit"></i>
+            <i aria-hidden="true" class="codicon codicon-add"></i>
           </button>
         {/if}
       </div>
@@ -1229,7 +1345,7 @@
   </div>
 {/if}
 
-{#if showProjects && (screen === "home" || screen === "thread" || screen === "diffs")}
+{#if showProjects && (screen === "home" || screen === "thread")}
     <MobileSheet
       label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
@@ -1298,7 +1414,7 @@
               <div class="new-folder-row">
                 <input
                   id="new-folder-name"
-                  class="folder-input"
+                  class="text-input folder-input"
                   type="text"
                   placeholder="my-new-app"
                   bind:value={newFolderName}
@@ -1437,7 +1553,7 @@
         <textarea
           id="new-thread-prompt"
           data-first
-          class="new-textarea"
+          class="text-input new-textarea"
           rows="4"
           placeholder="What should the agent do?"
           bind:value={newThreadText}
@@ -1902,64 +2018,11 @@
     color: var(--ink-hi);
   }
 
-  .picker {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-
-  .picker select {
-    display: block;
-    width: 100%;
-    min-height: 44px;
-    padding: 0 34px 0 12px;
-    appearance: none;
-    -webkit-appearance: none;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
-    color: var(--ink-hi);
-    font-size: 16px;
-  }
-
-  .picker select:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-
-  .picker option {
-    background: var(--over);
-    color: var(--ink-hi);
-  }
-
-  .picker i {
-    position: absolute;
-    right: 12px;
-    font-size: 14px;
-    color: var(--ink-3);
-    pointer-events: none;
-  }
-
   .new-textarea {
-    width: 100%;
     min-height: 104px;
     padding: 10px 12px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
-    color: var(--ink-hi);
-    font-size: 16px;
     line-height: 22px;
     resize: vertical;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-
-  .new-textarea:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
   }
 
   .sheet-err {
@@ -2014,19 +2077,6 @@
   .folder-input {
     flex: 1;
     min-width: 0;
-    min-height: 44px;
-    padding: 0 12px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
-    color: var(--ink-hi);
-    font-size: 16px;
-  }
-
-  .folder-input:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
   }
 
   .drawer-layer {
@@ -2039,8 +2089,10 @@
   .drawer-backdrop {
     position: fixed;
     inset: 0;
-    background: rgb(0 0 0 / 55%);
+    background: var(--scrim);
     cursor: default;
+    touch-action: none;
+    overscroll-behavior: contain;
   }
 
   .drawer {
@@ -2067,8 +2119,8 @@
   }
 
   .drawer-brand {
-    font-size: 16px;
-    font-weight: 700;
+    font-size: 15px;
+    font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--ink-hi);
     margin-right: auto;
@@ -2077,6 +2129,7 @@
   .drawer-scroll {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
     padding: 8px 0 12px;
   }
@@ -2145,12 +2198,6 @@
     color: var(--lichen);
   }
 
-  .drawer-ask {
-    flex: none;
-    font-size: 14px;
-    color: var(--weld);
-  }
-
   .drawer-empty {
     margin: 0;
     padding: 10px 16px;
@@ -2171,19 +2218,7 @@
   .drawer-search {
     flex: 1;
     min-width: 0;
-    min-height: 44px;
     padding: 0 10px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
-    color: var(--ink-hi);
-    font-size: 16px;
-  }
-
-  .drawer-search:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
   }
 
   .drawer-new {

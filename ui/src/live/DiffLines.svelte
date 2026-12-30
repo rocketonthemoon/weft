@@ -74,6 +74,6 @@
   mark { border-radius: 0; color: var(--ink-hi); }
   .add mark { background: var(--added); }
   .del mark { background: var(--taken); }
-  .add { background: color-mix(in srgb, var(--added) 55%, var(--bg)); }
-  .del { background: color-mix(in srgb, var(--taken) 55%, var(--bg)); }
+  .add { background: var(--diff-add-bg); }
+  .del { background: var(--diff-del-bg); }
 </style>

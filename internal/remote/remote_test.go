@@ -28,6 +28,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -95,6 +96,26 @@ func (f *fakeHost) StopThread(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.stopped = append(f.stopped, id)
 	return nil
+}
+
+func (f *fakeHost) RefreshQuota(_ context.Context, id string, _ bool) (ThreadUsageResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pct := 42.0
+	return ThreadUsageResponse{
+		Told: true,
+		Thread: ThreadSummary{
+			ID:     id,
+			Status: "idle",
+			Used:   32000,
+			Size:   200000,
+			Quota: &agent.Quota{Pools: []agent.Pool{{
+				ID:     "plan",
+				Label:  "Plan",
+				Meters: []agent.Meter{{ID: "5h", Label: "5-hour window", Percent: &pct, Status: "ok"}},
+			}}},
+		},
+	}, nil
 }
 
 func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error) {
@@ -1351,5 +1372,32 @@ func TestTailscaleFunnelRefusalPortConflictAndSiblings(t *testing.T) {
 		if strings.TrimSpace(string(out)) != `{"ok":true}` {
 			t.Fatalf("stderr leaked into stdout: %q", string(out))
 		}
+	}
+}
+
+func TestThreadUsageRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Missing CSRF header -> 403.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": "t1"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF header, got %d", rr.Code)
+	}
+	// Missing thread id -> 400.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": ""}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty id, got %d", rr.Code)
+	}
+	// Read scope succeeds with CSRF header and returns real quota/context fields.
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": "t1"}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var out ThreadUsageResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode usage response: %v", err)
+	}
+	if !out.Told || out.Thread.ID != "t1" || out.Thread.Size != 200000 || out.Thread.Quota == nil || len(out.Thread.Quota.Pools) != 1 {
+		t.Fatalf("unexpected usage payload: %+v", out)
 	}
 }

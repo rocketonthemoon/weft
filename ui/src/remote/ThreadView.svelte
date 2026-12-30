@@ -5,11 +5,13 @@
     ApiError,
     answerGate,
     listFiles,
+    scopeLabel,
     sendThreadMessage,
     stopThread,
     uploadExternalFile,
     type ConnState,
     type PendingAttachment,
+    type RemoteAgent,
     type RemoteEntry,
     type RemoteFileItem,
     type RemoteGate,
@@ -20,6 +22,7 @@
   } from "./api.ts";
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
+  import UsageButton from "./UsageButton.svelte";
 
   const MAX_IMAGES = 4;
   const MAX_RAW_BYTES = 8 * 1024 * 1024;
@@ -40,6 +43,7 @@
     gates,
     parent = null,
     children = [],
+    agents = [],
     scope,
     conn = "live",
     threadError = "",
@@ -55,6 +59,10 @@
     ondiffs,
     onopenDrawer,
     onopenProjects,
+    onnewThreadWithAgent,
+    onlockRequest,
+    onthreadUpdated,
+    drawerOpen = false,
     onrefresh,
     onlocked,
     onunauthorized,
@@ -67,6 +75,7 @@
     gates: RemoteGate[];
     parent?: SubagentSummary | null;
     children?: SubagentSummary[];
+    agents?: RemoteAgent[];
     scope: RemoteScope;
     conn?: ConnState;
     threadError?: string;
@@ -82,6 +91,10 @@
     ondiffs: (filePath?: string) => void;
     onopenDrawer?: () => void;
     onopenProjects?: () => void;
+    onnewThreadWithAgent?: (agentId: string) => void;
+    onlockRequest?: () => void;
+    onthreadUpdated?: (next: RemoteThreadSummary) => void;
+    drawerOpen?: boolean;
     onrefresh: () => void;
     onlocked: () => void;
     onunauthorized?: () => void;
@@ -94,7 +107,11 @@
   let composerEl = $state<HTMLTextAreaElement>();
   let fileInputEl = $state<HTMLInputElement>();
   let cameraInputEl = $state<HTMLInputElement>();
+  let plusBtnEl = $state<HTMLButtonElement>();
+  let plusMenuEl = $state<HTMLElement>();
   let showPlusMenu = $state(false);
+  let showAgentSheet = $state(false);
+  let showGuardSheet = $state(false);
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -179,6 +196,19 @@
   });
   const visibleChildren = $derived(subagentsOpen ? children : childAsking);
 
+  const activeAgentLabel = $derived.by(() => {
+    if (thread.agent) {
+      const match = agents.find((a) => a.id === thread.agent || a.name === thread.agent);
+      return match?.name || thread.agent;
+    }
+    return agents.find((a) => a.isDefault)?.name ?? agents[0]?.name ?? "Agent";
+  });
+
+  function isCurrentAgent(ag: RemoteAgent): boolean {
+    if (thread.agent) return ag.id === thread.agent || ag.name === thread.agent;
+    return !!ag.isDefault;
+  }
+
   // Reset transient UI state (NOT lifted draft/attachments!) when switching threads.
   let prevThreadId = "";
   $effect(() => {
@@ -186,15 +216,30 @@
     if (prevThreadId && prevThreadId !== id) {
       untrack(() => {
         attachError = "";
+        fileError = "";
         sendError = "";
         openTools = {};
         openThoughts = {};
         showPlusMenu = false;
+        showAgentSheet = false;
+        showGuardSheet = false;
+        closeFilePicker();
         subagentsOpen = false;
         lastCount = 0;
       });
     }
     prevThreadId = id;
+  });
+
+  // Close transient menus/sheets if the navigation drawer opens over the thread view.
+  $effect(() => {
+    if (drawerOpen) {
+      untrack(() => {
+        showPlusMenu = false;
+        showAgentSheet = false;
+        showGuardSheet = false;
+      });
+    }
   });
 
   // Auto-scroll when new entries or gates arrive and user is already near bottom.
@@ -455,7 +500,7 @@
     const next = attachments.filter((a) => a.id !== id);
     onAttachmentsChange?.(next);
     if (next.length < MAX_IMAGES && attachError.includes("up to")) attachError = "";
-    if (!next.length && !draft.trim()) onRotateIdempotencyKey?.();
+    if (!next.length && !draft.trim() && !files.length) onRotateIdempotencyKey?.();
   }
 
   function openFilePicker() {
@@ -515,7 +560,7 @@
   function togglePickedFile(filePath: string) {
     if (files.includes(filePath)) {
       onFilesChange?.(files.filter((f) => f !== filePath));
-      if (attachError.includes("files per message")) attachError = "";
+      if (fileError.includes("files per message")) fileError = "";
       return;
     }
     if (files.length >= MAX_FILES) {
@@ -528,7 +573,7 @@
 
   function removePickedFile(filePath: string) {
     onFilesChange?.(files.filter((f) => f !== filePath));
-    if (attachError.includes("files per message")) attachError = "";
+    if (fileError.includes("files per message")) fileError = "";
   }
 
   async function fileToBase64(file: File): Promise<string> {
@@ -547,7 +592,7 @@
     const picked = Array.from(input.files ?? []);
     input.value = "";
     if (!picked.length) return;
-    fileError = "";
+    attachError = "";
     uploadBusy = true;
     const addedPaths: string[] = [];
     const errors: string[] = [];
@@ -602,7 +647,7 @@
           fileInputEl.dispatchEvent(new Event("change"));
         }
       }
-      if (errors.length) fileError = errors[0];
+      if (errors.length) attachError = errors[0];
     } finally {
       uploadBusy = false;
     }
@@ -825,16 +870,25 @@
   }
 
   interface InlineDiffLine {
-    kind: "add" | "del" | "ctx";
+    kind: "add" | "del" | "ctx" | "hunk";
     op: string;
     text: string;
   }
 
   function inlineDiffPreview(
-    hunks?: { lines?: { op: string; text: string }[] }[],
+    hunks?: { oldLine?: number; newLine?: number; lines?: { op: string; text: string }[] }[],
   ): { lines: InlineDiffLine[]; total: number; hidden: number } {
     const all: InlineDiffLine[] = [];
-    for (const hk of hunks ?? []) {
+    const list = hunks ?? [];
+    for (let hi = 0; hi < list.length; hi++) {
+      const hk = list[hi];
+      if (hi > 0 && hk.lines?.length) {
+        const hdr =
+          hk.oldLine !== undefined && hk.newLine !== undefined
+            ? `@@ -${hk.oldLine} +${hk.newLine} @@`
+            : "⋯";
+        all.push({ kind: "hunk", op: " ", text: hdr });
+      }
       for (const ln of hk.lines ?? []) {
         const kind = ln.op === "+" ? "add" : ln.op === "-" ? "del" : "ctx";
         const op = kind === "add" ? "+" : kind === "del" ? "−" : " ";
@@ -843,21 +897,82 @@
     }
     const maxPreview = 10;
     const lines = all.slice(0, maxPreview);
-    return { lines, total: all.length, hidden: Math.max(0, all.length - lines.length) };
+    const hidden = all.slice(maxPreview).filter((l) => l.kind !== "hunk").length;
+    return { lines, total: all.filter((l) => l.kind !== "hunk").length, hidden };
+  }
+
+  function inlineDiffLabel(
+    path: string,
+    plus: number,
+    minus: number,
+    redacted?: boolean,
+    truncated?: boolean,
+  ): string {
+    const parts = [`Open diff for ${path}`];
+    if (plus > 0) parts.push(`+${plus}`);
+    if (minus > 0) parts.push(`−${minus}`);
+    if (redacted) parts.push("redacted");
+    else if (truncated) parts.push("truncated");
+    return parts.join(", ");
+  }
+
+  function enabledPlusMenuItems(): HTMLButtonElement[] {
+    if (!plusMenuEl) return [];
+    return Array.from(
+      plusMenuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+    );
   }
 
   function togglePlusMenu() {
-    showPlusMenu = !showPlusMenu;
+    if (showPlusMenu) {
+      closePlusMenu(true);
+      return;
+    }
+    showPlusMenu = true;
+    queueMicrotask(() => {
+      enabledPlusMenuItems()[0]?.focus();
+    });
   }
 
-  function closePlusMenu() {
+  function closePlusMenu(restoreFocus = false) {
     showPlusMenu = false;
+    if (restoreFocus) {
+      queueMicrotask(() => {
+        plusBtnEl?.focus();
+      });
+    }
+  }
+
+  function handlePlusMenuKey(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closePlusMenu(true);
+      return;
+    }
+    const items = enabledPlusMenuItems();
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(idx + 1) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
   }
 
   function handleWindowKey(e: KeyboardEvent) {
+    if (drawerOpen) return;
     if (showPlusMenu && e.key === "Escape") {
       e.preventDefault();
-      showPlusMenu = false;
+      closePlusMenu(true);
     }
   }
 
@@ -908,11 +1023,11 @@
 
 <svelte:window onkeydown={handleWindowKey} />
 
-<div class="thread-view">
+<div class="thread-view" inert={drawerOpen ? true : undefined}>
   <header class="top-bar">
     {#if onopenDrawer}
       <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
-        <i aria-hidden="true" class="codicon codicon-layout-sidebar-left-off"></i>
+        <i aria-hidden="true" class="codicon codicon-menu"></i>
       </button>
     {:else}
       <button class="icon-btn" type="button" aria-label="Back to threads" onclick={onback}>
@@ -923,7 +1038,7 @@
       <h1 title={thread.title || "Untitled thread"}>{thread.title || "Untitled thread"}</h1>
       <div class="status-line">
         <StatusDot status={thread.status} label={statusText} />
-        <span>{statusText}{#if thread.agent} · {thread.agent}{/if}</span>
+        <span class="status-text">{statusText}{#if thread.agent}<span class="status-sep" aria-hidden="true">&nbsp;·&nbsp;</span>{thread.agent}{/if}</span>
       </div>
     </div>
     {#if isWorking && canApprove}
@@ -939,6 +1054,12 @@
         <span class="btn-lbl">Stop</span>
       </button>
     {/if}
+    <UsageButton
+      {thread}
+      onupdated={onthreadUpdated}
+      {onlocked}
+      {onunauthorized}
+    />
     <button
       class="icon-btn"
       type="button"
@@ -1076,30 +1197,40 @@
                 <button
                   class="idiff-card"
                   type="button"
+                  aria-label={inlineDiffLabel(d.path, plus, minus, d.redacted, d.truncated)}
                   title="Open diff for {d.path}"
                   onclick={() => ondiffs(d.path)}
                 >
-                  <div class="idiff-head">
+                  <span class="idiff-head">
                     <i aria-hidden="true" class="codicon codicon-diff"></i>
                     <span class="idiff-path mono"><bdi>{d.path}</bdi></span>
+                    {#if d.redacted}
+                      <span class="pill warn">Redacted</span>
+                    {/if}
                     <span class="idiff-counts mono">
                       {#if plus > 0}<span class="idiff-add">+{plus}</span>{/if}
                       {#if minus > 0}<span class="idiff-del">−{minus}</span>{/if}
                     </span>
                     <i aria-hidden="true" class="codicon codicon-chevron-right idiff-chev"></i>
-                  </div>
+                  </span>
                   {#if preview.lines.length > 0}
-                    <div class="idiff-lines mono" aria-hidden="true">
+                    <span class="idiff-lines mono" aria-hidden="true">
                       {#each preview.lines as ln, li (li)}
-                        <div class="idiff-line {ln.kind}">
-                          <span class="idiff-op">{ln.op}</span>
-                          <span class="idiff-txt">{ln.text}</span>
-                        </div>
+                        {#if ln.kind === "hunk"}
+                          <span class="idiff-line hunk">{ln.text}</span>
+                        {:else}
+                          <span class="idiff-line {ln.kind}">
+                            <span class="idiff-op">{ln.op}</span>
+                            <span class="idiff-txt">{ln.text}</span>
+                          </span>
+                        {/if}
                       {/each}
-                      {#if preview.hidden > 0}
-                        <div class="idiff-more">+{preview.hidden} more lines — tap to open diff</div>
+                      {#if d.truncated}
+                        <span class="idiff-more">Tap to open full diff</span>
+                      {:else if preview.hidden > 0}
+                        <span class="idiff-more">+{preview.hidden} more lines — tap to open diff</span>
                       {/if}
-                    </div>
+                    </span>
                   {/if}
                 </button>
               {/each}
@@ -1497,21 +1628,29 @@
         multiple
         onchange={handleExternalFilesPicked}
       />
-      <div class="plus-wrap">
+      <div class="composer-box">
         {#if showPlusMenu}
+          {@const imagesFull = attachments.length >= MAX_IMAGES}
+          {@const filesFull = files.length >= MAX_FILES && imagesFull}
           <button
             class="plus-backdrop"
             type="button"
             tabindex="-1"
             aria-label="Close add menu"
-            onclick={closePlusMenu}
+            onclick={() => closePlusMenu(true)}
           ></button>
-          <div class="plus-menu" role="menu" aria-label="Add to message">
+          <div
+            bind:this={plusMenuEl}
+            class="plus-menu"
+            role="menu"
+            aria-label="Add to message"
+            onkeydown={handlePlusMenuKey}
+          >
             <button
               class="plus-item"
               type="button"
               role="menuitem"
-              disabled={attachBusy || attachments.length >= MAX_IMAGES}
+              disabled={attachBusy || imagesFull}
               onclick={() => {
                 closePlusMenu();
                 cameraInputEl?.click();
@@ -1519,12 +1658,13 @@
             >
               <i aria-hidden="true" class="codicon codicon-device-camera"></i>
               <span>Camera</span>
+              {#if imagesFull}<span class="plus-hint mono">Max {MAX_IMAGES}</span>{/if}
             </button>
             <button
               class="plus-item"
               type="button"
               role="menuitem"
-              disabled={attachBusy || attachments.length >= MAX_IMAGES}
+              disabled={attachBusy || imagesFull}
               onclick={() => {
                 closePlusMenu();
                 fileInputEl?.click();
@@ -1532,12 +1672,13 @@
             >
               <i aria-hidden="true" class="codicon codicon-file-media"></i>
               <span>Photos</span>
+              {#if imagesFull}<span class="plus-hint mono">Max {MAX_IMAGES}</span>{/if}
             </button>
             <button
               class="plus-item"
               type="button"
               role="menuitem"
-              disabled={uploadBusy || files.length >= MAX_FILES}
+              disabled={uploadBusy || filesFull}
               onclick={() => {
                 closePlusMenu();
                 uploadInputEl?.click();
@@ -1545,6 +1686,7 @@
             >
               <i aria-hidden="true" class="codicon codicon-cloud-upload"></i>
               <span>Files</span>
+              {#if filesFull}<span class="plus-hint mono">Max {MAX_FILES}</span>{/if}
             </button>
             <button
               class="plus-item"
@@ -1588,39 +1730,72 @@
             </button>
           </div>
         {/if}
-        <button
-          class="icon-btn attach-btn"
-          class:open={showPlusMenu}
-          type="button"
-          aria-label="Add to message"
-          aria-haspopup="menu"
-          aria-expanded={showPlusMenu}
-          title="Add"
-          disabled={sending || attachBusy || uploadBusy}
-          onclick={togglePlusMenu}
-        >
-          <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : showPlusMenu ? 'close' : 'add'}"></i>
-        </button>
+        <textarea
+          bind:this={composerEl}
+          class="composer-input"
+          rows="1"
+          placeholder="Ask or type @ for files…"
+          aria-label="Message"
+          value={draft}
+          oninput={handleDraftInput}
+          onkeydown={handleComposerKey}
+          disabled={sending}
+        ></textarea>
+        <div class="composer-actions">
+          <div class="composer-left">
+            <button
+              bind:this={plusBtnEl}
+              class="icon-btn attach-btn"
+              class:open={showPlusMenu}
+              type="button"
+              aria-label="Add to message"
+              aria-haspopup="menu"
+              aria-expanded={showPlusMenu}
+              title="Add"
+              disabled={sending || attachBusy || uploadBusy}
+              onclick={togglePlusMenu}
+            >
+              <i aria-hidden="true" class="codicon codicon-{attachBusy || uploadBusy ? 'loading codicon-modifier-spin' : showPlusMenu ? 'close' : 'add'}"></i>
+            </button>
+            <button
+              class="agent-chip-btn"
+              type="button"
+              aria-label="Agent: {activeAgentLabel}"
+              aria-haspopup="dialog"
+              title="Agent: {activeAgentLabel}"
+              onclick={() => {
+                closePlusMenu();
+                showAgentSheet = true;
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-hubot"></i>
+              <span class="agent-chip-label">{activeAgentLabel}</span>
+              <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+            </button>
+            <button
+              class="icon-btn guard-btn"
+              type="button"
+              aria-label="Remote access: {scopeLabel(scope)}"
+              aria-haspopup="dialog"
+              title="Remote access: {scopeLabel(scope)}"
+              onclick={() => {
+                closePlusMenu();
+                showGuardSheet = true;
+              }}
+            >
+              <i aria-hidden="true" class="codicon codicon-shield"></i>
+            </button>
+          </div>
+          <button
+            class="btn btn-primary send-btn"
+            type="submit"
+            aria-label="Send message"
+            disabled={!canSend}
+          >
+            <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
+          </button>
+        </div>
       </div>
-      <textarea
-        bind:this={composerEl}
-        class="composer-input"
-        rows="1"
-        placeholder="Send a message. @ adds context"
-        aria-label="Message"
-        value={draft}
-        oninput={handleDraftInput}
-        onkeydown={handleComposerKey}
-        disabled={sending}
-      ></textarea>
-      <button
-        class="btn btn-primary send-btn"
-        type="submit"
-        aria-label="Send message"
-        disabled={!canSend}
-      >
-        <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
-      </button>
     </form>
   {:else}
     <footer class="scope-footer">
@@ -1634,7 +1809,7 @@
   <MobileSheet label="Project files" onclose={closeFilePicker}>
     <div class="file-picker">
       <input
-        class="file-search"
+        class="text-input"
         data-first
         type="search"
         placeholder="@ Filter project files…"
@@ -1663,7 +1838,7 @@
                 <i aria-hidden="true" class="codicon codicon-{picked ? 'check' : 'file-code'}"></i>
                 <span class="file-row-path mono" title={item.path}><bdi>{item.path}</bdi></span>
                 {#if item.risky}
-                  <span class="file-risk">Sensitive</span>
+                  <span class="pill warn">Sensitive</span>
                 {/if}
               </button>
             </li>
@@ -1673,6 +1848,81 @@
       <div class="file-foot">
         <span class="file-count">{files.length}/{MAX_FILES} selected</span>
         <button class="btn btn-primary" type="button" onclick={closeFilePicker}>Done</button>
+      </div>
+    </div>
+  </MobileSheet>
+{/if}
+
+{#if showAgentSheet}
+  <MobileSheet label="Agent" onclose={() => (showAgentSheet = false)}>
+    <div class="meta-sheet">
+      <p class="meta-note">
+        weft keeps this thread on <strong>{activeAgentLabel}</strong>. Selecting another agent starts a new thread.
+      </p>
+      {#if !agents.length}
+        <p class="file-empty">No other agents are configured on this computer.</p>
+      {:else}
+        <ul class="agent-list">
+          {#each agents as ag (ag.id)}
+            {@const current = isCurrentAgent(ag)}
+            <li>
+              <button
+                class="agent-row"
+                class:current
+                type="button"
+                onclick={() => {
+                  showAgentSheet = false;
+                  if (!current && onnewThreadWithAgent) {
+                    onnewThreadWithAgent(ag.id);
+                  }
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot"></i>
+                <span class="agent-row-name">
+                  {ag.name}{#if ag.isDefault}&nbsp;<span class="agent-default">(default)</span>{/if}
+                </span>
+                {#if current}
+                  <i aria-hidden="true" class="codicon codicon-check agent-check"></i>
+                {:else if onnewThreadWithAgent}
+                  <span class="agent-new-hint">New thread</span>
+                {/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="meta-actions">
+        <button class="btn" type="button" onclick={() => (showAgentSheet = false)}>Close</button>
+      </div>
+    </div>
+  </MobileSheet>
+{/if}
+
+{#if showGuardSheet}
+  <MobileSheet label="Remote access" onclose={() => (showGuardSheet = false)}>
+    <div class="meta-sheet">
+      <div class="guard-status">
+        <i aria-hidden="true" class="codicon codicon-shield"></i>
+        <span class="guard-label">This device</span>
+        <span class="pill">{scopeLabel(scope)}</span>
+      </div>
+      <p class="meta-note">
+        Access is controlled in Settings › Remote on this computer.
+      </p>
+      <div class="meta-actions">
+        <button class="btn" type="button" onclick={() => (showGuardSheet = false)}>Close</button>
+        {#if onlockRequest}
+          <button
+            class="btn btn-danger"
+            type="button"
+            onclick={() => {
+              showGuardSheet = false;
+              onlockRequest();
+            }}
+          >
+            Lock now
+          </button>
+        {/if}
       </div>
     </div>
   </MobileSheet>
@@ -1694,15 +1944,15 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    min-height: 36px;
-    padding: 0 2px 0 8px;
+    min-height: 44px;
+    padding: 0 0 0 10px;
     border: 1px solid var(--line-2);
     border-radius: 2px;
     background: var(--raised);
     color: var(--ink-hi);
     font-size: 12px;
     flex: none;
-    max-width: 220px;
+    max-width: 240px;
   }
 
   .file-chip i {
@@ -1720,8 +1970,8 @@
   .file-chip-rm {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     color: var(--ink-3);
     flex: none;
   }
@@ -1730,23 +1980,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-
-  .file-search {
-    width: 100%;
-    min-height: 44px;
-    padding: 0 12px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
-    color: var(--ink-hi);
-    font-size: 16px;
-  }
-
-  .file-search:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
   }
 
   .file-err {
@@ -1810,16 +2043,6 @@
     white-space: nowrap;
     direction: rtl;
     text-align: left;
-  }
-
-  .file-risk {
-    flex: none;
-    padding: 1px 6px;
-    border: 1px solid var(--weld);
-    border-radius: 2px;
-    color: var(--weld);
-    font-size: 11px;
-    font-weight: 600;
   }
 
   .file-foot {
@@ -1901,6 +2124,17 @@
     margin-top: 2px;
     font-size: 12px;
     line-height: 15px;
+    color: var(--ink-3);
+    min-width: 0;
+  }
+
+  .status-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status-sep {
     color: var(--ink-3);
   }
 
@@ -2573,7 +2807,26 @@
     }
 
     .composer {
-      padding: 4px 10px max(6px, var(--safe-b)) 6px;
+      padding: 4px 8px max(4px, var(--safe-b));
+    }
+
+    .composer-input {
+      min-height: 30px;
+      padding: 5px 10px 2px;
+      line-height: 20px;
+    }
+
+    .composer-actions {
+      padding: 0 2px 2px;
+    }
+
+    .plus-menu {
+      max-height: calc(100dvh - 140px - var(--safe-t) - var(--safe-b));
+      padding: 2px 0;
+    }
+
+    .plus-sep {
+      margin: 2px 0;
     }
 
     .stream {
@@ -2747,29 +3000,210 @@
   }
 
   .composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 6px;
-    padding: 8px 10px max(10px, var(--safe-b)) 6px;
+    position: relative;
+    padding: 6px 8px max(8px, var(--safe-b));
     background: var(--panel);
     border-top: 1px solid var(--line);
     flex: none;
   }
 
-  .attach-btn {
-    border: 1px solid var(--line-2);
-    background: var(--bg);
+  .composer-box {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border: 1px solid var(--edge-2);
+    border-radius: 2px;
+    background: var(--field);
+  }
+
+  .composer-box:focus-within {
+    border-color: var(--focus);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .composer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 2px 4px 4px;
+  }
+
+  .composer-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .agent-chip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
+    padding: 0 8px;
+    border-radius: 2px;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .agent-chip-btn:hover:enabled,
+  .agent-chip-btn:active:enabled {
+    background: var(--hover-2);
     color: var(--ink-hi);
   }
 
-  .attach-btn.open {
-    border-color: var(--ink-hi);
-    background: var(--over);
+  .agent-chip-btn > i {
+    flex: none;
+    font-size: 14px;
+    color: var(--ink-3);
   }
 
-  .plus-wrap {
-    position: relative;
+  .agent-chip-btn > i:last-child {
+    font-size: 12px;
+  }
+
+  .agent-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .guard-btn {
+    color: var(--ink-2);
+  }
+
+  .meta-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-bottom: 6px;
+  }
+
+  .meta-note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--ink-2);
+  }
+
+  .meta-note strong {
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .agent-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .agent-list li {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .agent-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 6px;
+    text-align: left;
+    color: var(--ink);
+    font-size: 14px;
+  }
+
+  .agent-row:hover:enabled,
+  .agent-row:active:enabled {
+    background: var(--hover);
+  }
+
+  .agent-row.current {
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .agent-row > i:first-child {
     flex: none;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .agent-row-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .agent-default {
+    color: var(--ink-3);
+    font-weight: 400;
+    font-size: 12px;
+  }
+
+  .agent-check {
+    flex: none;
+    font-size: 14px;
+    color: var(--lichen);
+  }
+
+  .agent-new-hint {
+    flex: none;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .guard-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--raised);
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+  }
+
+  .guard-status i {
+    flex: none;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+
+  .guard-label {
+    flex: 1;
+    font-size: 14px;
+    color: var(--ink-hi);
+    font-weight: 500;
+  }
+
+  .meta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  .attach-btn {
+    color: var(--ink-2);
+  }
+
+  .attach-btn.open {
+    background: var(--over);
+    color: var(--ink-hi);
   }
 
   .plus-backdrop {
@@ -2783,13 +3217,17 @@
   .plus-menu {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% + 6px);
     z-index: 31;
     min-width: 224px;
+    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     padding: 4px 0;
     background: var(--over);
-    border: 1px solid var(--line-2);
-    border-radius: 2px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 0 0 3px var(--panel);
     display: flex;
     flex-direction: column;
   }
@@ -2863,7 +3301,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 10px;
     background: var(--raised);
   }
@@ -2910,6 +3348,7 @@
   }
 
   .idiff-lines {
+    display: block;
     border-top: 1px solid var(--line);
     padding: 3px 0;
     font-size: 11px;
@@ -2924,13 +3363,19 @@
     color: var(--ink-2);
   }
 
+  .idiff-line.hunk {
+    padding: 0 10px;
+    background: var(--raised);
+    color: var(--type);
+  }
+
   .idiff-line.add {
-    background: color-mix(in srgb, var(--added) 55%, var(--bg));
+    background: var(--diff-add-bg);
     color: var(--ink-hi);
   }
 
   .idiff-line.del {
-    background: color-mix(in srgb, var(--taken) 55%, var(--bg));
+    background: var(--diff-del-bg);
     color: var(--ink-hi);
   }
 
@@ -2960,21 +3405,22 @@
   }
 
   .idiff-more {
+    display: block;
     padding: 3px 10px 2px;
-    font-family: Inter, system-ui, -apple-system, sans-serif;
+    font-family: var(--sans);
     font-size: 11px;
     color: var(--ink-3);
   }
 
   .composer-input {
-    flex: 1;
+    width: 100%;
     min-width: 0;
-    min-height: 44px;
+    min-height: 36px;
     max-height: 120px;
-    padding: 10px 12px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
+    padding: 8px 12px 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     color: var(--ink-hi);
     font-size: 16px;
     line-height: 22px;
@@ -2984,10 +3430,9 @@
     -webkit-user-select: text;
   }
 
+  .composer-input:focus,
   .composer-input:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    outline: none;
   }
 
   .send-btn {

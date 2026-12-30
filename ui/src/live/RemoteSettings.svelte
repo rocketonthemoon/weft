@@ -1224,12 +1224,14 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 0;
+    min-height: 28px;
+    padding: 4px 6px;
+    margin-left: -6px;
     color: var(--ink-hi);
     text-align: left;
     border-radius: 2px;
   }
-  .audit-toggle:hover h2 { color: var(--ink-hi); }
+  .audit-toggle:hover { background: var(--hover); }
   .audit-toggle h2 { margin: 0; }
   .audit-toggle i { font-size: 14px; color: var(--ink-3); }
   .audit-count {

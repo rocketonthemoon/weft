@@ -40,6 +40,10 @@
   --bad: #40241d;
   --warn: #373014;
   --mono: "JetBrains Mono Variable", Menlo, Consolas, monospace;
+  --sans: Inter, system-ui, sans-serif;
+  --scrim: rgb(0 0 0 / 55%);
+  --diff-add-bg: color-mix(in srgb, var(--added) 55%, var(--bg));
+  --diff-del-bg: color-mix(in srgb, var(--taken) 55%, var(--bg));
   --seam-across: linear-gradient(transparent 3px, var(--rib) 3px 4px, transparent 4px 6px, var(--rib) 6px 7px, transparent 7px 9px, var(--rib) 9px 10px, transparent 10px);
   --weld-bar: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat;
   --madder-bar: linear-gradient(var(--madder), var(--madder)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--madder), var(--madder)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--madder), var(--madder)) 0 7px / 100% 1px no-repeat;
@@ -188,6 +192,7 @@ button:disabled {
   border: 1px solid var(--edge-2);
   border-radius: 2px;
   color: var(--ink-hi);
+  font-size: 16px; /* avoids iOS zoom on focus */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
