@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import Pick from "./Pick.svelte";
   import Sheet from "./Sheet.svelte";
   import { encodeQR, qrPixelSize } from "./qr.ts";
   import {
@@ -48,6 +49,7 @@
   let portDirty = $state(false);
   let diffDirty = $state(false);
   let pendingEdits = $state<Record<string, { label: string; scope: RemoteScope }>>({});
+  let auditOpen = $state(false);
   let lockBannerEl: HTMLElement | undefined = $state();
   let devicesHeadingEl: HTMLElement | undefined = $state();
 
@@ -200,7 +202,17 @@
     if (!ms) return "--:--:--";
     const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return "--:--:--";
-    return d.toISOString().replace("T", " ").slice(0, 19);
+    return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function pendingLeftMs(p: RemotePendingDevice): number | null {
+    if (!p.expiresAt) return null;
+    return Math.max(0, p.expiresAt - now);
+  }
+
+  function formatLeft(ms: number): string {
+    const secs = Math.ceil(ms / 1000);
+    return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
   }
 
   function resultTone(result: string): "ok" | "warn" | "bad" {
@@ -320,19 +332,15 @@
     );
   }
 
-  function onScopeSelect(device: RemoteDevice, el: HTMLSelectElement) {
-    const next = el.value as RemoteScope;
+  function onScopePick(device: RemoteDevice, next: RemoteScope) {
     if (next === device.scope) return;
     if (next === "prompt") {
-      el.value = device.scope;
       confirm = { kind: "scope", device, scope: next, prev: device.scope };
       return;
     }
     remote.setScope(device.id, next).then(
       () => flash(`${device.label} set to ${SCOPE_LABELS[next]}.`),
-      () => {
-        el.value = device.scope;
-      },
+      () => {},
     );
   }
 
@@ -435,7 +443,7 @@
         return {
           title: "Turn on Tailscale HTTPS?",
           body: "This shares weft privately on your Tailscale network only (never public internet sharing).",
-          command: `tailscale serve --bg --https=${confirm.httpsPort} http://127.0.0.1:${effectivePort}`,
+          command: serveCmd,
           action: "Turn on HTTPS",
           danger: false,
         };
@@ -538,6 +546,9 @@
           <i aria-hidden="true" class="codicon codicon-error"></i>
           <span>{remote.error}</span>
           <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load(false, true)}>Retry</button>
+          <button type="button" class="plain dismiss-btn" aria-label="Dismiss error" onclick={() => (remote.error = "")}>
+            <i aria-hidden="true" class="codicon codicon-close"></i>
+          </button>
         </div>
       {:else if remote.stale}
         <div class="banner warn-bar" role="status">
@@ -628,7 +639,7 @@
             <i aria-hidden="true" class="codicon codicon-warning"></i>
             <div class="banner-body">
               <strong>Public internet sharing (Funnel) is turned on for this host.</strong>
-              <span>Remote access is meant to stay private on your Tailscale network. Turn off public internet sharing in Tailscale.</span>
+              <span>Remote access is meant to stay private on your Tailscale network. Turn it off with <code>tailscale funnel --https={serveHttpsPort} off</code>.</span>
             </div>
           </div>
         {/if}
@@ -637,6 +648,7 @@
           <div class="banner madder" role="alert">
             <i aria-hidden="true" class="codicon codicon-error"></i>
             <span>{s.tailscale.serveError}</span>
+            <button type="button" class="plain" disabled={isBusy} onclick={() => remote.load(false, true)}>Retry</button>
           </div>
         {/if}
 
@@ -811,15 +823,24 @@
                 <button
                   type="button"
                   class="plain copy-btn"
-                  disabled={!pairUrl}
-                  title={pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS above to create a pairing link"}
+                  disabled={pairExpired || !pairUrl}
+                  title={pairExpired ? "Code expired — generate a new code" : pairUrl ? "Copy pairing link" : "Turn on Tailscale HTTPS above to create a pairing link"}
                   onclick={() => copyText("link", pairUrl)}
                 >
                   <i aria-hidden="true" class="codicon codicon-{copied === 'link' ? 'check' : 'link'}"></i>{copied === "link" ? "Copied" : "Copy link"}
                 </button>
-                <button type="button" class="plain copy-btn" onclick={() => copyText("pair", s.pairing?.code ?? "")}>
+                <button
+                  type="button"
+                  class="plain copy-btn"
+                  disabled={pairExpired}
+                  title={pairExpired ? "Code expired — generate a new code" : "Copy pairing code"}
+                  onclick={() => copyText("pair", s.pairing?.code ?? "")}
+                >
                   <i aria-hidden="true" class="codicon codicon-{copied === 'pair' ? 'check' : 'copy'}"></i>{copied === "pair" ? "Copied" : "Copy code"}
                 </button>
+                {#if pairExpired}
+                  <button type="button" class="go" disabled={isBusy} onclick={() => remote.startPair().catch(() => {})}>New code</button>
+                {/if}
                 <button type="button" class="plain" disabled={isBusy} onclick={() => remote.cancelPair().catch(() => {})}>Cancel</button>
               </div>
               <p class="field-about">
@@ -836,10 +857,15 @@
 
       {#each s.pending as p (p.id)}
         {@const edit = pendingEdits[p.id] ?? { label: p.label || "Mobile device", scope: "read" as RemoteScope }}
+        {@const leftMs = pendingLeftMs(p)}
+        {@const reqExpired = leftMs === 0}
         <div class="pending-card" role="region" aria-label="Pending device {p.label || maskDeviceId(p)}">
           <div class="pending-head">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
             <strong>Device waiting for approval</strong>
+            {#if leftMs !== null}
+              <span class="mono" class:warn-text={leftMs < 60_000}>{reqExpired ? "Expired" : formatLeft(leftMs)}</span>
+            {/if}
             <span class="pending-id mono">{maskDeviceId(p)}</span>
           </div>
           <div class="pending-meta">
@@ -862,22 +888,24 @@
               />
             </div>
             <div class="pending-field">
-              <label for="pending-scope-{p.id}">Access</label>
-              <span class="picker">
-                <select
-                  id="pending-scope-{p.id}"
-                  value={edit.scope}
-                  onchange={(e) => {
-                    pendingEdits = { ...pendingEdits, [p.id]: { ...edit, scope: e.currentTarget.value as RemoteScope } };
-                  }}
-                >
-                  {#each SCOPE_ORDER as sc (sc)}<option value={sc}>{SCOPE_LABELS[sc]}</option>{/each}
-                </select>
-                <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-              </span>
+              <span class="pending-scope-lbl" id="pending-scope-lbl-{p.id}">Access</span>
+              <Pick
+                floating
+                label="Access for {edit.label.trim() || maskDeviceId(p)}: {SCOPE_LABELS[edit.scope]}"
+                menu="Access"
+                disabled={isBusy}
+                onclosed={() => {}}
+                groups={[{
+                  value: edit.scope,
+                  items: SCOPE_ORDER.map((sc) => ({ value: sc, name: SCOPE_LABELS[sc] })),
+                  take: (v) => {
+                    pendingEdits = { ...pendingEdits, [p.id]: { ...edit, scope: v as RemoteScope } };
+                  },
+                }]}
+              ><span>{SCOPE_LABELS[edit.scope]}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
             </div>
             <div class="pending-actions">
-              <button type="button" class="go" disabled={isBusy} onclick={() => onTrustPending(p)}>Trust</button>
+              <button type="button" class="go" disabled={isBusy || reqExpired} onclick={() => onTrustPending(p)}>Trust</button>
               <button type="button" class="plain" disabled={isBusy} onclick={() => onDenyPending(p)}>Deny</button>
             </div>
           </div>
@@ -908,17 +936,19 @@
                 <span class="t-id mono" role="cell" title={maskDeviceId(d)}>{maskDeviceId(d)}</span>
                 <span class="t-seen" role="cell">{formatTime(d.lastSeen)}</span>
                 <span class="t-scope" role="cell">
-                  <span class="picker">
-                    <select
-                      aria-label="Access for {d.label}"
-                      value={d.scope}
-                      disabled={isBusy}
-                      onchange={(e) => onScopeSelect(d, e.currentTarget)}
-                    >
-                      {#each SCOPE_ORDER as sc (sc)}<option value={sc}>{SCOPE_LABELS[sc]}</option>{/each}
-                    </select>
-                    <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-                  </span>
+                  <Pick
+                    floating
+                    end
+                    label="Access for {d.label}: {SCOPE_LABELS[d.scope]}"
+                    menu="Access"
+                    disabled={isBusy}
+                    onclosed={() => {}}
+                    groups={[{
+                      value: d.scope,
+                      items: SCOPE_ORDER.map((sc) => ({ value: sc, name: SCOPE_LABELS[sc] })),
+                      take: (v) => onScopePick(d, v as RemoteScope),
+                    }]}
+                  ><span>{SCOPE_LABELS[d.scope]}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></Pick>
                 </span>
                 <span class="t-act" role="cell">
                   <button type="button" class="plain danger-btn" disabled={isBusy} onclick={() => (confirm = { kind: "revoke", device: d })}>Revoke</button>
@@ -999,44 +1029,69 @@
     <!-- 6. Activity Log Preview -->
     <section class="sec" aria-labelledby="remote-audit-h">
       <div class="sec-head">
-        <div>
+        <button
+          type="button"
+          class="audit-toggle"
+          aria-expanded={auditOpen}
+          aria-controls="remote-audit-panel"
+          onclick={() => (auditOpen = !auditOpen)}
+        >
+          <i aria-hidden="true" class="codicon codicon-chevron-{auditOpen ? 'down' : 'right'}"></i>
           <h2 id="remote-audit-h">Activity log</h2>
-          <p class="field-about">Latest 20 events. Full history is kept on this computer.</p>
-        </div>
-        <div class="audit-btns">
-          <button type="button" class="plain" disabled={isBusy} aria-label="Refresh activity log" onclick={() => remote.load(false, true)}>
-            <i aria-hidden="true" class="codicon codicon-refresh"></i>Refresh
-          </button>
-          <button type="button" class="plain" disabled={isBusy || !auditEntries.length} onclick={() => (confirm = { kind: "clear-audit" })}>Clear older</button>
-        </div>
+          <span class="audit-count mono">{auditEntries.length}</span>
+        </button>
+        {#if auditOpen}
+          <div class="audit-btns">
+            <button type="button" class="plain" disabled={isBusy} aria-label="Refresh activity log" onclick={() => remote.load(false, true)}>
+              <i aria-hidden="true" class="codicon codicon-refresh"></i>Refresh
+            </button>
+            <button
+              type="button"
+              class="plain"
+              disabled={isBusy || s.audit.length <= 20}
+              title={s.audit.length <= 20 ? "Nothing older than the latest 20 entries" : "Clear entries older than the latest 20"}
+              onclick={() => (confirm = { kind: "clear-audit" })}
+            >Clear older</button>
+          </div>
+        {/if}
       </div>
 
-      {#if !auditEntries.length}
-        <p class="muted empty-line">No activity recorded yet.</p>
-      {:else}
-        <div class="audit-list" role="table" aria-label="Activity log">
-          <div role="rowgroup" class="head-group">
-            <div class="audit-row audit-head" role="row">
-              <span role="columnheader">Time</span>
-              <span role="columnheader">Who</span>
-              <span role="columnheader">Action</span>
-              <span role="columnheader">Target</span>
-              <span role="columnheader">Result</span>
-            </div>
-          </div>
-          <div role="rowgroup">
-            {#each auditEntries as entry (entry.id)}
-              <div class="audit-row" role="row">
-                <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
-                <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
-                <span class="audit-action mono" role="cell" title={entry.action}>{entry.action}</span>
-                <span class="audit-target mono" role="cell" title={entry.target}>{entry.target || "—"}</span>
-                <span class="audit-res" role="cell">
-                  <span class="tag {resultTone(entry.result)}">{entry.result}</span>
-                </span>
+      {#if auditOpen}
+        <div id="remote-audit-panel">
+          <p class="field-about audit-sub">Latest 20 events. Full history is kept on this computer.</p>
+          {#if !auditEntries.length}
+            <p class="muted empty-line">No activity recorded yet.</p>
+          {:else}
+            <div class="audit-list" role="table" aria-label="Activity log">
+              <div role="rowgroup" class="head-group">
+                <div class="audit-row audit-head" role="row">
+                  <span role="columnheader">Time</span>
+                  <span role="columnheader">Who</span>
+                  <span role="columnheader">Action</span>
+                  <span role="columnheader">Target</span>
+                  <span role="columnheader">Result</span>
+                </div>
               </div>
-            {/each}
-          </div>
+              <div role="rowgroup">
+                {#each auditEntries as entry (entry.id)}
+                  <div class="audit-row" role="row">
+                    <span class="audit-ts mono" role="cell">{formatAuditTime(entry.at)}</span>
+                    <span class="audit-actor" role="cell" title={entry.actor}>{entry.actor || "system"}</span>
+                    <span class="audit-action mono" role="cell" title={entry.action}>{entry.action}</span>
+                    <span class="audit-target mono" role="cell" title={entry.detail ? `${entry.target || "—"} — ${entry.detail}` : entry.target}>
+                      {entry.target || "—"}
+                      {#if entry.detail}
+                        <small class="audit-detail">{entry.detail}</small>
+                      {/if}
+                    </span>
+                    <span class="audit-res" role="cell">
+                      <span class="tag {resultTone(entry.result)}">{entry.result}</span>
+                    </span>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
     </section>
@@ -1103,19 +1158,20 @@
   .empty-line { padding: 8px 0; font-size: 12px; }
 
   /* Controls */
-  input:not([type="checkbox"]), select { min-height: 28px; height: auto; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
-  input:disabled, select:disabled { opacity: 0.5; cursor: default; }
+  input:not([type="checkbox"]) { min-height: 28px; height: auto; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; user-select: text; }
+  input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+  input:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--blue); }
   .number { width: 96px; font-family: var(--mono); }
   .words { width: 100%; min-width: 0; }
-  .picker { position: relative; display: flex; align-items: center; width: 100%; }
-  .picker > .codicon-chevron-down { position: absolute; right: 7px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
-  .picker select { width: 100%; appearance: none; padding: 3px 24px 3px 8px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-  .picker select:hover:enabled { border-color: var(--ink-hi); }
+  .dismiss-btn { width: 28px; padding: 0; }
+  .pending-scope-lbl { font-size: 12px; color: var(--ink-2); }
 
   .plain { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; max-width: 100%; min-height: 28px; padding: 3px 10px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink); white-space: normal; text-align: left; }
   .plain:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); color: var(--ink-hi); }
-  .plain:disabled { opacity: 0.5; cursor: default; }
+  .plain:disabled { border-color: var(--edge-off); color: var(--off); cursor: default; }
   .plain i { font-size: 14px; }
   .copy-btn { min-width: 92px; }
   .go { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; min-height: 28px; padding: 3px 13px; border: 0; border-radius: 2px; background: var(--blue); color: var(--on); font-weight: 600; }
@@ -1172,7 +1228,7 @@
   .pair-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
   .qr-frame { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line-2); border-radius: 0; background: #ffffff; overflow: hidden; }
   .qr-frame svg { display: block; }
-  .qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 150px; min-height: 150px; padding: 14px; border: 1px solid var(--line); border-radius: 0; background: var(--raised); color: var(--ink-3); font-size: 11px; line-height: 15px; text-align: center; }
+  .qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 148px; min-height: 148px; padding: 14px; border: 1px solid var(--line); border-radius: 0; background: var(--raised); color: var(--ink-3); font-size: 11px; line-height: 15px; text-align: center; }
   .qr-placeholder i { font-size: 16px; color: var(--ink-2); }
   .pair-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .pair-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 12px; }
@@ -1195,7 +1251,7 @@
 
   /* 4. Paired devices table */
   .table-wrap { border-top: 1px solid var(--line); }
-  .t-row { display: grid; grid-template-columns: minmax(110px, 1.4fr) minmax(84px, 0.9fr) minmax(92px, 1fr) 138px auto; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .t-row { display: grid; grid-template-columns: minmax(110px, 1.4fr) minmax(84px, 0.9fr) minmax(92px, 1fr) minmax(148px, auto) auto; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .t-head { padding: 6px 0; font-size: 11px; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line-2); }
   .t-label { min-width: 0; overflow-wrap: anywhere; color: var(--ink-hi); }
   .t-id { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1205,6 +1261,28 @@
 
   /* 6. Activity log */
   .audit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .audit-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 6px;
+    margin-left: -6px;
+    color: var(--ink-hi);
+    text-align: left;
+    border-radius: 2px;
+  }
+  .audit-toggle:hover { background: var(--hover); }
+  .audit-toggle h2 { margin: 0; }
+  .audit-toggle i { font-size: 14px; color: var(--ink-3); }
+  .audit-count {
+    font-size: 11px;
+    padding: 1px 5px;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    color: var(--ink-3);
+  }
+  .audit-sub { margin-bottom: 8px; }
   .audit-list { border: 1px solid var(--line); border-radius: 2px; background: var(--well); }
   .audit-row { display: grid; grid-template-columns: 132px minmax(72px, 0.8fr) minmax(100px, 1fr) minmax(80px, 1.2fr) auto; align-items: center; gap: 6px 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
   .audit-head { font-size: 11px; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line-2); }
@@ -1213,6 +1291,7 @@
   .audit-actor { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-action { color: var(--ink-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-target { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .audit-detail { display: block; color: var(--ink-3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-res { display: flex; justify-content: flex-end; }
   .tag { display: inline-block; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 2px; font: 11px/16px var(--mono); color: var(--ink-2); background: var(--raised); }
   .tag.ok { border-color: var(--lichen); color: var(--lichen); }

@@ -278,5 +278,29 @@
   </div>
 </div>
 </section>
+<section data-board="Mobile" style="left: 10920px; top: 0px; width: 1440px; height: 900px;">
+<div class="a" data-name="Mobile heading" style="left: 48px; top: 40px; width: 900px; font: 300 44px/50px 'Inter Display'; letter-spacing: -1px; color: var(--linen)">Mobile: Over and under</div>
+<div class="a" data-name="Mobile intro" style="left: 48px; top: 100px; width: 820px; color: var(--ink-2)">Extensions for touch viewports (44 px minimum tap targets, 16 px inputs, safe-area insets). Same flat dark surfaces, 0–2 px corners, zero shadows or blur.</div>
+
+<div class="a col" data-name="New tokens" style="left: 48px; top: 170px; width: 1344px; gap: 10px">
+  <span class="b" style="font-size: 15px">Shared tokens</span>
+  <div class="f" style="gap: 24px; flex-wrap: wrap">
+    <span><span class="m hi">--sans</span> <span class="s d">Inter, system-ui, sans-serif — plain UI copy inside mono contexts</span></span>
+    <span><span class="m hi">--scrim</span> <span class="s d">rgb(0 0 0 / 55%) — flat backdrop under sheets and drawers</span></span>
+    <span><span class="m hi">--diff-add-bg</span> <span class="s d">color-mix(in srgb, var(--added) 55%, var(--bg)) — added diff line ground</span></span>
+    <span><span class="m hi">--diff-del-bg</span> <span class="s d">color-mix(in srgb, var(--taken) 55%, var(--bg)) — removed diff line ground</span></span>
+  </div>
+</div>
+
+<div class="a col" data-name="Mobile patterns" style="left: 48px; top: 270px; width: 1344px; gap: 18px">
+  <span class="b" style="font-size: 15px">Four mobile patterns</span>
+  <div class="col" style="gap: 14px; max-width: 980px">
+    <span><span class="b">Slide-out navigation drawer:</span> width min(304px, 84vw), flat --panel surface with 1px solid --line-2 leading edge (compact substitute for the 13px --seam-down), flat --scrim backdrop (no blur or shadow), 44px rows, --raised current row, StatusDot marks for active/asking/error states, safe-area padding, focus trap with background inert, and Escape dismissal.</span>
+    <span><span class="b">Anchored upward composer menu:</span> borderless --over surface, 0px radius, box-shadow: 0 0 0 3px var(--panel) (depth is a gap of 3), 1px --line-2 separator, 44px menuitem rows, right-aligned mono hints in --ink-3, anchored above the unified composer box (left: 0; bottom: calc(100% + 6px)) with max-height scroll so it never overlaps the header or input on short viewports.</span>
+    <span><span class="b">Tappable inline diff preview card:</span> mobile adaptation of plain ToolCard diffs — 1px solid --line-2 with 2px radius signals tap-to-open, --raised header (min-height 44px, RTL bdi path, +/− counts in --lichen/--madder, optional Redacted warn pill, chevron-right), capped mono preview on --diff-add-bg/--diff-del-bg with +/− op gutter and hunk separators, and plain --sans truncation footer.</span>
+    <span><span class="b">Single-file diff header &amp; summary bar:</span> DiffView initialFile mode displays the single-line ellipsis-truncated filename in top-bar h1 only when the file matches, and wraps summary-bar cleanly at 320px with an All N files toggle matching .wrap-btn (44px min-height, 1px --line-2, 2px radius).</span>
+  </div>
+</div>
+</section>
 </body>
 </html>

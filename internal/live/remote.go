@@ -2,10 +2,17 @@ package live
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -166,7 +173,7 @@ func (s *Server) notifyRemote(kind string, v any) {
 					}
 				}
 			}
-			sum := remoteThreadSummary(h, pending)
+			sum := remoteThreadSummary(h, pending, true)
 			// Preserve real child counts on thread WS updates so parent badges never get wiped to 0.
 			if ss != nil {
 				for _, other := range ss.threads.List() {
@@ -248,7 +255,119 @@ func (h remoteHost) currentSession() (*session, error) {
 	return ss, nil
 }
 
-func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
+func sanitizeQuota(q *agent.Quota, redact bool) *agent.Quota {
+	if q == nil {
+		return nil
+	}
+	out := &agent.Quota{Pools: make([]agent.Pool, 0, len(q.Pools))}
+	for _, p := range q.Pools {
+		lbl, _ := remote.RedactText(p.Label, redact)
+		about, _ := remote.RedactText(p.About, redact)
+		url := p.URL
+		if !strings.HasPrefix(url, "https://") {
+			url = ""
+		}
+		meters := make([]agent.Meter, 0, len(p.Meters))
+		for _, m := range p.Meters {
+			ml, _ := remote.RedactText(m.Label, redact)
+			cp := m
+			cp.Label = ml
+			meters = append(meters, cp)
+		}
+		out.Pools = append(out.Pools, agent.Pool{
+			ID:     p.ID,
+			Label:  lbl,
+			About:  about,
+			URL:    url,
+			State:  p.State,
+			Meters: meters,
+		})
+	}
+	return out
+}
+
+var deniedRemoteCommands = map[string]bool{
+	"schedule": true,
+	"settings": true,
+	"access":   true,
+	"trust":    true,
+	"trash":    true,
+	"remote":   true,
+	"agents":   true,
+	"cost":     true,
+	"goal":     true, // desktop-only loop control, matches HIDDEN_AGENT_COMMANDS in ThreadView.svelte
+}
+
+func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := make([]agent.Command, 0, len(cmds))
+	seen := make(map[string]bool, len(cmds))
+	for _, c := range cmds {
+		name := strings.TrimSpace(strings.TrimPrefix(c.Name, "/"))
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if deniedRemoteCommands[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		about, _ := remote.RedactText(c.About, redact)
+		hint, _ := remote.RedactText(c.Hint, redact)
+		out = append(out, agent.Command{Name: name, About: about, Hint: hint})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
+	if len(opts) == 0 {
+		return nil
+	}
+	out := make([]agent.Option, 0, len(opts))
+	for _, o := range opts {
+		name, _ := remote.RedactText(o.Name, redact)
+		vals := make([]agent.OptionValue, 0, len(o.Values))
+		for _, v := range o.Values {
+			vn, _ := remote.RedactText(v.Name, redact)
+			va, _ := remote.RedactText(v.About, redact)
+			vals = append(vals, agent.OptionValue{Value: v.Value, Name: vn, About: va})
+		}
+		out = append(out, agent.Option{
+			ID:       o.ID,
+			Name:     name,
+			Category: o.Category,
+			Value:    o.Value,
+			Values:   vals,
+			Asks:     o.Asks,
+		})
+	}
+	return out
+}
+
+func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
+	if len(q) == 0 {
+		return nil
+	}
+	out := make([]agent.Waiting, 0, len(q))
+	for _, w := range q {
+		txt, _ := remote.RedactText(w.Text, redact)
+		out = append(out, agent.Waiting{
+			ID:    w.ID,
+			Text:  txt,
+			Given: w.Given,
+			Kept:  w.Kept,
+			From:  w.From,
+		})
+	}
+	return out
+}
+
+func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
 		goal = t.Goal.Text
@@ -265,8 +384,17 @@ func remoteThreadSummary(t agent.Head, pendingCount int) remote.ThreadSummary {
 		PendingGates:   pendingCount,
 		Turns:          t.Turns,
 		SupportsImages: t.Images,
+		Met:            t.Met,
 		ParentID:       t.Parent,
 		Goal:           goal,
+		Used:           t.Used,
+		Size:           t.Size,
+		Quota:          sanitizeQuota(t.Quota, redact),
+		Commands:       sanitizeCommands(t.Commands, redact),
+		Access:         t.Access,
+		Options:        sanitizeOptions(t.Options, redact),
+		Stopping:       t.Stopping,
+		Queue:          sanitizeQueue(t.Queue, redact),
 	}
 }
 
@@ -312,6 +440,69 @@ func toAgentImages(in []remote.ImageAttachment) []agent.Image {
 	out := make([]agent.Image, len(in))
 	for i, img := range in {
 		out[i] = agent.Image{Data: img.Data, Mime: img.Mime, Name: img.Name}
+	}
+	return out
+}
+
+type remoteToolDiffDTO struct {
+	Path      string       `json:"path"`
+	Plus      int          `json:"plus,omitempty"`
+	Minus     int          `json:"minus,omitempty"`
+	Hunks     []agent.Hunk `json:"hunks,omitempty"`
+	Redacted  bool         `json:"redacted,omitempty"`
+	Truncated bool         `json:"truncated,omitempty"`
+}
+
+type remoteToolDTO struct {
+	agent.Tool
+	Diffs []remoteToolDiffDTO `json:"diffs,omitempty"`
+}
+
+// redactToolDiffs returns a sanitized, line-capped copy of inline tool diffs for the chat stream.
+func redactToolDiffs(diffs []agent.Diff, redact bool) []remoteToolDiffDTO {
+	const maxInlineLines = 24
+	out := make([]remoteToolDiffDTO, 0, len(diffs))
+	for _, d := range diffs {
+		cp := remoteToolDiffDTO{Path: d.Path, Plus: d.Plus, Minus: d.Minus}
+		if redact && remote.IsRiskyPath(d.Path) {
+			cp.Redacted = true
+			cp.Hunks = []agent.Hunk{{
+				OldLine: 1,
+				NewLine: 1,
+				Lines:   []agent.Line{{Op: " ", Text: "[redacted: sensitive file path]"}},
+			}}
+			out = append(out, cp)
+			continue
+		}
+		used := 0
+		for hi, hk := range d.Hunks {
+			if used >= maxInlineLines {
+				cp.Truncated = true
+				break
+			}
+			lines := make([]agent.Line, 0, len(hk.Lines))
+			for li, ln := range hk.Lines {
+				if used >= maxInlineLines {
+					cp.Truncated = true
+					break
+				}
+				txt, _ := remote.RedactText(ln.Text, redact)
+				lines = append(lines, agent.Line{Op: ln.Op, Text: txt})
+				used++
+				if used == maxInlineLines && (li < len(hk.Lines)-1 || hi < len(d.Hunks)-1) {
+					cp.Truncated = true
+				}
+			}
+			if len(lines) > 0 {
+				cp.Hunks = append(cp.Hunks, agent.Hunk{
+					OldLine: hk.OldLine,
+					NewLine: hk.NewLine,
+					Lines:   lines,
+					Yours:   hk.Yours,
+				})
+			}
+		}
+		out = append(out, cp)
 	}
 	return out
 }
@@ -411,9 +602,20 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 	h.s.mu.Unlock()
 	out := remote.RemoteState{
 		Projects:     projects,
+		Agents:       []remote.AgentSummary{},
 		Threads:      []remote.ThreadSummary{},
 		PendingGates: []remote.GateView{},
 		AppRunning:   appRunning,
+	}
+	defID, _ := h.s.agents.Default(ctx)
+	if list, lerr := h.s.agents.List(ctx); lerr == nil {
+		for _, a := range list {
+			out.Agents = append(out.Agents, remote.AgentSummary{
+				ID:        a.ID,
+				Name:      a.Name,
+				IsDefault: a.ID == defID,
+			})
+		}
 	}
 	if out.Projects == nil {
 		out.Projects = []store.Project{}
@@ -456,7 +658,7 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 				}
 			}
 		}
-		sum := remoteThreadSummary(th, pending)
+		sum := remoteThreadSummary(th, pending, true)
 		if cs, ok := childStats[th.ID]; ok {
 			sum.ChildCount = cs.count
 			sum.ChildAsking = cs.asking
@@ -533,7 +735,11 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			}
 			cp.Choices = safeChoices
 			cp.Always = ""
-			if b, merr := json.Marshal(cp); merr == nil {
+			toolPayload := remoteToolDTO{Tool: cp}
+			if len(cp.Diffs) > 0 {
+				toolPayload.Diffs = redactToolDiffs(cp.Diffs, redact)
+			}
+			if b, merr := json.Marshal(toolPayload); merr == nil {
 				ev.Tool = b
 			}
 			if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
@@ -552,7 +758,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 		}
 		entries = append(entries, ev)
 	}
-	sum := remoteThreadSummary(head, len(gates))
+	sum := remoteThreadSummary(head, len(gates), redact)
 	if sum.Goal != "" {
 		sum.Goal, _ = remote.RedactText(sum.Goal, redact)
 	}
@@ -581,6 +787,40 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 		Parent:   parent,
 		Children: children,
 	}, nil
+}
+
+func (h remoteHost) ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, "", err
+	}
+	_, rawEntries, err := ss.threads.Read(ctx, threadID)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) != nil || e.ID != entryID {
+			continue
+		}
+		if idx < 0 || idx >= len(e.Images) {
+			return nil, "", os.ErrNotExist
+		}
+		img := e.Images[idx]
+		b64 := strings.TrimSpace(img.Data)
+		if comma := strings.IndexByte(b64, ','); strings.HasPrefix(b64, "data:") && comma > 0 {
+			b64 = b64[comma+1:]
+		}
+		data, derr := base64.StdEncoding.DecodeString(b64)
+		if derr != nil {
+			data, derr = base64.RawStdEncoding.DecodeString(b64)
+			if derr != nil {
+				return nil, "", os.ErrNotExist
+			}
+		}
+		return data, http.DetectContentType(data), nil
+	}
+	return nil, "", os.ErrNotExist
 }
 
 func (h remoteHost) PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (remote.GateView, bool, error) {
@@ -692,41 +932,744 @@ func (h remoteHost) StopThread(_ context.Context, id string) error {
 	return ss.threads.Stop(id)
 }
 
-func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment) (remote.ThreadSummary, error) {
+func (h remoteHost) RefreshQuota(ctx context.Context, id string, redact bool) (remote.ThreadUsageResponse, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadUsageResponse{}, err
+	}
+	told, qerr := ss.threads.Quota(ctx, id)
+	if qerr != nil {
+		return remote.ThreadUsageResponse{}, qerr
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadUsageResponse{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remote.ThreadUsageResponse{
+		Told:   told,
+		Thread: remoteThreadSummary(head, pending, redact),
+	}, nil
+}
+
+var forbiddenModeValues = map[string]bool{
+	"bypasspermissions":            true,
+	"full":                         true,
+	"full-access":                  true,
+	"full_access":                  true,
+	"yolo":                         true,
+	"dontask":                      true,
+	"dangerously-skip-permissions": true,
+}
+
+func isForbiddenModeValue(category, optionID, value string) bool {
+	if !strings.EqualFold(category, "mode") && !strings.EqualFold(optionID, "mode") {
+		return false
+	}
+	norm := strings.ToLower(strings.TrimSpace(value))
+	return forbiddenModeValues[norm]
+}
+
+func (h remoteHost) SetThreadOption(ctx context.Context, id, option, value string, redact bool) (remote.ThreadSummary, error) {
 	ss, err := h.currentSession()
 	if err != nil {
 		return remote.ThreadSummary{}, err
 	}
-	if strings.TrimSpace(agentID) == "" {
+	head, _, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	found := false
+	category := ""
+	for _, o := range head.Options {
+		if o.ID != option {
+			continue
+		}
+		category = o.Category
+		for _, v := range o.Values {
+			if v.Value == value {
+				found = true
+				break
+			}
+		}
+		break
+	}
+	if !found {
+		return remote.ThreadSummary{}, errors.New("unknown option or value for this thread")
+	}
+	if isForbiddenModeValue(category, option, value) {
+		return remote.ThreadSummary{}, remote.ErrForbiddenAction
+	}
+	if err := ss.threads.SetOption(ctx, id, option, value); err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remoteThreadSummary(head, pending, redact), nil
+}
+
+func (h remoteHost) SetThreadAccess(ctx context.Context, id, access string, redact bool) (remote.ThreadSummary, error) {
+	if access == agent.Full {
+		return remote.ThreadSummary{}, remote.ErrForbiddenAction
+	}
+	if access != agent.AskAlways && access != agent.AskRisky {
+		return remote.ThreadSummary{}, errors.New("access must be ask or risky")
+	}
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	if err := ss.threads.SetAccess(ctx, id, access); err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	head, rawEntries, err := ss.threads.Read(ctx, id)
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	pending := 0
+	if head.Status == agent.Asking {
+		for _, raw := range rawEntries {
+			var e agent.Entry
+			if json.Unmarshal(raw, &e) == nil {
+				if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
+					pending++
+				}
+			}
+		}
+	}
+	return remoteThreadSummary(head, pending, redact), nil
+}
+
+func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images []remote.ImageAttachment, files []string) (remote.ThreadSummary, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.ThreadSummary{}, err
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
 		agentID, err = h.s.agents.Default(ctx)
 		if err != nil {
 			return remote.ThreadSummary{}, err
 		}
+	} else {
+		list, lerr := h.s.agents.List(ctx)
+		if lerr != nil {
+			return remote.ThreadSummary{}, lerr
+		}
+		found := false
+		for _, a := range list {
+			if a.ID == agentID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return remote.ThreadSummary{}, errors.New("unknown agent")
+		}
 	}
-	if strings.TrimSpace(agentID) == "" {
-		return remote.ThreadSummary{}, errors.New("no default agent is configured on your Mac")
+	if agentID == "" {
+		return remote.ThreadSummary{}, errors.New("no default agent is configured on this computer")
 	}
 	th, err := ss.threads.New(agentID)
 	if err != nil {
 		return remote.ThreadSummary{}, err
 	}
-	if strings.TrimSpace(text) != "" || len(images) > 0 {
-		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images)}); err != nil {
+	if strings.TrimSpace(text) != "" || len(images) > 0 || len(files) > 0 {
+		if err := ss.threads.Ask(th.ID, agent.Request{Text: text, Images: toAgentImages(images), Files: files}); err != nil {
 			return remote.ThreadSummary{}, err
 		}
 	}
-	return remoteThreadSummary(th, 0), nil
+	return remoteThreadSummary(th, 0, true), nil
 }
 
-func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment) error {
+func (h remoteHost) SendThread(_ context.Context, id, text string, images []remote.ImageAttachment, files []string, now bool) error {
 	ss, err := h.currentSession()
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(text) == "" && len(images) == 0 {
+	if strings.TrimSpace(text) == "" && len(images) == 0 && len(files) == 0 {
 		return errors.New("message text is empty")
 	}
-	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images)})
+	return ss.threads.Ask(id, agent.Request{Text: text, Images: toAgentImages(images), Files: files, Now: now})
+}
+
+func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	if send {
+		return ss.threads.SendNow(id, waiting)
+	}
+	_, err = ss.threads.Take(id, waiting)
+	return err
+}
+
+type rootFileCloser struct {
+	f    *os.File
+	root *os.Root
+}
+
+func (r rootFileCloser) Read(p []byte) (int, error) { return r.f.Read(p) }
+func (r rootFileCloser) Close() error {
+	e1 := r.f.Close()
+	e2 := r.root.Close()
+	if e1 != nil {
+		return e1
+	}
+	return e2
+}
+
+func (h remoteHost) openProjectFile(relPath string) (remote.OpenedFile, error) {
+	if relPath == "" || len(relPath) > 512 ||
+		strings.ContainsRune(relPath, 0) ||
+		strings.ContainsRune(relPath, '\\') ||
+		strings.HasPrefix(relPath, "/") ||
+		strings.HasSuffix(relPath, "/") ||
+		filepath.IsAbs(relPath) ||
+		(len(relPath) >= 2 && relPath[1] == ':') {
+		return remote.OpenedFile{}, errors.New("invalid project file path")
+	}
+	for _, seg := range strings.Split(relPath, "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return remote.OpenedFile{}, errors.New("invalid project file path")
+		}
+	}
+	clean := path.Clean(relPath)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
+		return remote.OpenedFile{}, errors.New("invalid project file path")
+	}
+	if remote.IsRiskyPath(clean) {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.OpenedFile{}, err
+	}
+	root, err := os.OpenRoot(ss.project.Folder)
+	if err != nil {
+		return remote.OpenedFile{}, errors.New("could not access project folder")
+	}
+	f, err := root.Open(filepath.FromSlash(clean))
+	if err != nil {
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, os.ErrNotExist
+	}
+	return remote.OpenedFile{
+		Name:   path.Base(clean),
+		Size:   info.Size(),
+		Reader: rootFileCloser{f: f, root: root},
+	}, nil
+}
+
+func (h remoteHost) readProjectFile(relPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+	of, err := h.openProjectFile(relPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = of.Reader.Close() }()
+	if of.Size > maxBytes {
+		return nil, tooLargeErr
+	}
+	data, err := io.ReadAll(io.LimitReader(of.Reader, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, tooLargeErr
+	}
+	return data, nil
+}
+
+func (h remoteHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+	return h.readProjectFile(relPath, remote.MaxProjectImageBytes, remote.ErrProjectImageTooLarge)
+}
+
+func isPathWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func containsPathToken(haystack, needle string) bool {
+	if haystack == "" || needle == "" {
+		return false
+	}
+	off := 0
+	for {
+		idx := strings.Index(haystack[off:], needle)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(needle)
+		startOK := start == 0 || haystack[start-1] == '/' || !isPathWordByte(haystack[start-1])
+		endOK := end == len(haystack)
+		if !endOK {
+			ch := haystack[end]
+			endOK = !isPathWordByte(ch) && ch != '.' && ch != '/' && ch != '%'
+		}
+		if startOK && endOK {
+			return true
+		}
+		off = start + 1
+		if off >= len(haystack) {
+			return false
+		}
+	}
+}
+
+func encodePathSegments(p string) string {
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	return strings.Join(parts, "/")
+}
+
+func entryReferencesImagePath(e agent.Entry, needles []string) bool {
+	check := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, n := range needles {
+			if containsPathToken(s, n) {
+				return true
+			}
+		}
+		if strings.ContainsRune(s, '%') {
+			if decoded, err := url.PathUnescape(s); err == nil && decoded != s {
+				for _, n := range needles {
+					if containsPathToken(decoded, n) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if check(e.Text) {
+		return true
+	}
+	for _, f := range e.Files {
+		if check(f) {
+			return true
+		}
+	}
+	if e.Tool != nil {
+		if check(e.Tool.Title) || check(e.Tool.Words) || check(e.Tool.Output) || check(e.Tool.Command) {
+			return true
+		}
+		for _, tf := range e.Tool.Files {
+			if check(tf.Path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasDotSegment(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func (h remoteHost) openThreadReferencedFile(ctx context.Context, threadID, absPath string) (remote.OpenedFile, error) {
+	if absPath == "" || len(absPath) > 1024 ||
+		strings.ContainsRune(absPath, 0) ||
+		strings.ContainsRune(absPath, '\\') ||
+		!strings.HasPrefix(absPath, "/") ||
+		strings.HasSuffix(absPath, "/") {
+		return remote.OpenedFile{}, errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(absPath[1:], "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return remote.OpenedFile{}, errors.New("invalid file path")
+		}
+		if strings.HasPrefix(seg, ".") {
+			return remote.OpenedFile{}, remote.ErrForbiddenPath
+		}
+	}
+	clean := path.Clean(absPath)
+	if clean == "/" || !strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "/..") || remote.IsRiskyPath(clean) {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+
+	home, err := allowedHomeDir()
+	if err != nil {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	// Resolve symlinks on the target and confine strictly inside $HOME.
+	realPath, err := filepath.EvalSymlinks(filepath.FromSlash(clean))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return remote.OpenedFile{}, os.ErrNotExist
+		}
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	if !isWithinDir(home, realPath) {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	relHome, err := filepath.Rel(home, realPath)
+	if err != nil || relHome == "." || relHome == ".." || strings.HasPrefix(relHome, ".."+string(filepath.Separator)) {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	if hasDotSegment(relHome) || remote.IsRiskyPath(relHome) {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.OpenedFile{}, err
+	}
+	_, rawEntries, err := ss.threads.Read(ctx, threadID)
+	if err != nil {
+		return remote.OpenedFile{}, err
+	}
+
+	// Build exact candidate needles matching raw, realpath, file:// encoded, and ~/ forms.
+	slashHomeRel := filepath.ToSlash(relHome)
+	rawNeedles := []string{
+		clean,
+		encodePathSegments(clean),
+		filepath.ToSlash(realPath),
+		encodePathSegments(filepath.ToSlash(realPath)),
+		"~/" + slashHomeRel,
+		"~/" + encodePathSegments(slashHomeRel),
+	}
+	seen := make(map[string]bool, len(rawNeedles))
+	needles := make([]string, 0, len(rawNeedles))
+	for _, n := range rawNeedles {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			needles = append(needles, n)
+		}
+	}
+
+	referenced := false
+	for _, raw := range rawEntries {
+		var e agent.Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		if entryReferencesImagePath(e, needles) {
+			referenced = true
+			break
+		}
+	}
+	if !referenced {
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return remote.OpenedFile{}, errors.New("could not access home directory")
+	}
+	f, err := root.Open(relHome)
+	if err != nil {
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		_ = root.Close()
+		return remote.OpenedFile{}, os.ErrNotExist
+	}
+	return remote.OpenedFile{
+		Name:   path.Base(clean),
+		Size:   info.Size(),
+		Reader: rootFileCloser{f: f, root: root},
+	}, nil
+}
+
+func (h remoteHost) readThreadReferencedFile(ctx context.Context, threadID, absPath string, maxBytes int64, tooLargeErr error) ([]byte, error) {
+	of, err := h.openThreadReferencedFile(ctx, threadID, absPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = of.Reader.Close() }()
+	if of.Size > maxBytes {
+		return nil, tooLargeErr
+	}
+	data, err := io.ReadAll(io.LimitReader(of.Reader, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, tooLargeErr
+	}
+	return data, nil
+}
+
+func (h remoteHost) OpenFile(ctx context.Context, threadID, filePath string) (remote.OpenedFile, error) {
+	if threadID != "" {
+		return h.openThreadReferencedFile(ctx, threadID, filePath)
+	}
+	return h.openProjectFile(filePath)
+}
+
+func (h remoteHost) ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error) {
+	return h.readThreadReferencedFile(ctx, threadID, absPath, remote.MaxProjectImageBytes, remote.ErrProjectImageTooLarge)
+}
+
+func (h remoteHost) ReadDocument(ctx context.Context, threadID, filePath string, maxBytes int64) ([]byte, string, error) {
+	var (
+		data []byte
+		err  error
+	)
+	if threadID != "" {
+		data, err = h.readThreadReferencedFile(ctx, threadID, filePath, maxBytes, remote.ErrDocTooLarge)
+	} else {
+		data, err = h.readProjectFile(filePath, maxBytes, remote.ErrDocTooLarge)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return data, path.Base(filePath), nil
+}
+
+func (h remoteHost) SaveUpload(ctx context.Context, name string, data []byte) (remote.UploadResult, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.UploadResult{}, err
+	}
+	root, err := os.OpenRoot(ss.project.Folder)
+	if err != nil {
+		return remote.UploadResult{}, errors.New("could not access project folder")
+	}
+	defer func() { _ = root.Close() }()
+	// Ensure .weft and .weft/uploads exist strictly inside the project folder (symlink-safe).
+	if err := root.Mkdir(".weft", 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return remote.UploadResult{}, errors.New("could not create .weft folder")
+	}
+	if err := root.Mkdir(filepath.Join(".weft", "uploads"), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return remote.UploadResult{}, errors.New("could not create uploads folder")
+	}
+	finalName := name
+	relPath := filepath.Join(".weft", "uploads", finalName)
+	f, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		ext := filepath.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		finalName = fmt.Sprintf("%s-%d%s", base, time.Now().UnixMilli(), ext)
+		relPath = filepath.Join(".weft", "uploads", finalName)
+		f, err = root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err != nil {
+		return remote.UploadResult{}, errors.New("could not save uploaded file")
+	}
+	n, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = root.Remove(relPath)
+		return remote.UploadResult{}, errors.New("could not finish writing uploaded file")
+	}
+	return remote.UploadResult{
+		Path: ".weft/uploads/" + finalName,
+		Name: finalName,
+		Size: n,
+	}, nil
+}
+
+func (h remoteHost) ListFiles(ctx context.Context, query string) ([]remote.FileItem, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	listed := h.s.listed(ctx, ss, 3*time.Second)
+	matches := findFiles(listed, query)
+	if len(matches) > 50 {
+		matches = matches[:50]
+	}
+	out := make([]remote.FileItem, 0, len(matches))
+	for _, f := range matches {
+		out = append(out, remote.FileItem{
+			Path:  f,
+			Risky: remote.IsRiskyPath(f),
+		})
+	}
+	return out, nil
+}
+
+// allowedHomeDir returns the resolved user home directory; remote folder browsing and creation are strictly confined inside it.
+func allowedHomeDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", errors.New("home directory is unavailable")
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		return real, nil
+	}
+	return filepath.Clean(home), nil
+}
+
+func isWithinDir(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func (h remoteHost) resolveBrowseDir(ctx context.Context, requested string) (home string, target string, err error) {
+	home, err = allowedHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	dir := strings.TrimSpace(requested)
+	if dir == "" {
+		h.s.mu.Lock()
+		ss := h.s.session
+		h.s.mu.Unlock()
+		if ss != nil {
+			dir = filepath.Dir(ss.project.Folder)
+		} else if projects, perr := h.s.cfg.Store.Projects(ctx); perr == nil && len(projects) > 0 {
+			dir = filepath.Dir(projects[0].Folder)
+		} else {
+			dir = home
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(home, dir)
+	}
+	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
+	if err != nil {
+		return "", "", errors.New("folder not found")
+	}
+	if !isWithinDir(home, realDir) {
+		return "", "", errors.New("only folders inside your home directory can be opened remotely")
+	}
+	info, err := os.Stat(realDir)
+	if err != nil || !info.IsDir() {
+		return "", "", errors.New("that path is not a folder")
+	}
+	return home, realDir, nil
+}
+
+func (h remoteHost) ListFolders(ctx context.Context, dir string) (remote.FolderListResponse, error) {
+	home, current, err := h.resolveBrowseDir(ctx, dir)
+	if err != nil {
+		return remote.FolderListResponse{}, err
+	}
+	rawEntries, err := os.ReadDir(current)
+	if err != nil {
+		return remote.FolderListResponse{}, errors.New("could not read that folder")
+	}
+	entries := make([]remote.FolderEntry, 0, len(rawEntries))
+	for _, de := range rawEntries {
+		name := de.Name()
+		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "Library" {
+			continue
+		}
+		full := filepath.Join(current, name)
+		realFull, rerr := filepath.EvalSymlinks(full)
+		if rerr != nil || !isWithinDir(home, realFull) {
+			continue
+		}
+		info, serr := os.Stat(realFull)
+		if serr != nil || !info.IsDir() {
+			continue
+		}
+		entries = append(entries, remote.FolderEntry{Name: name, Path: realFull})
+		if len(entries) >= 120 {
+			break
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+	})
+	canGoUp := current != home
+	parent := ""
+	if canGoUp {
+		p := filepath.Dir(current)
+		if isWithinDir(home, p) {
+			parent = p
+		} else {
+			canGoUp = false
+		}
+	}
+	return remote.FolderListResponse{
+		Current: current,
+		Parent:  parent,
+		CanGoUp: canGoUp,
+		Entries: entries,
+	}, nil
+}
+
+func (h remoteHost) CreateProject(ctx context.Context, parent, name string) (remote.RemoteState, error) {
+	home, base, err := h.resolveBrowseDir(ctx, parent)
+	if err != nil {
+		return remote.RemoteState{}, err
+	}
+	relBase, err := filepath.Rel(home, base)
+	if err != nil {
+		return remote.RemoteState{}, errors.New("invalid parent folder")
+	}
+	// Use os.OpenRoot on home so symlinks cannot escape outside the user's home directory.
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return remote.RemoteState{}, errors.New("could not access home directory")
+	}
+	defer func() { _ = root.Close() }()
+	relTarget := filepath.Join(relBase, name)
+	if relBase == "." {
+		relTarget = name
+	}
+	if err := root.Mkdir(relTarget, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return remote.RemoteState{}, errors.New("a folder with that name already exists")
+		}
+		return remote.RemoteState{}, errors.New("could not create folder")
+	}
+	full := filepath.Join(base, name)
+	// Still pass sure=false so wide-folder checks remain desktop-only.
+	if _, err := h.s.openProjectFolder(ctx, full, false); err != nil {
+		return remote.RemoteState{}, err
+	}
+	h.s.remote.Notify("state", map[string]string{"reason": "project"})
+	return h.State(ctx)
 }
 
 func (h remoteHost) Diffs(ctx context.Context, threadID string) ([]remote.RawDiff, error) {
@@ -769,7 +1712,7 @@ func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var got seen
-	err = h.s.askWindow(sctx, ss, "", "remote", "picture", onPage{}, &got)
+	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got)
 	if err != nil {
 		if errors.Is(err, noWindow) {
 			return nil, remote.ErrNoWindow

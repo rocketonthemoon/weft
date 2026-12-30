@@ -10,6 +10,10 @@
   --orchil: #e59bcb; --weld: #e8c95f; --madder: #f68c74; --lichen: #9dcb8e; --type: #9ecbff; --red: var(--madder);
   --added: #35502f; --taken: #64352b; --bad: #40241d; --warn: #373014;
   --mono: "JetBrains Mono Variable", Menlo, Consolas, monospace;
+  --sans: Inter, system-ui, sans-serif;
+  --scrim: rgb(0 0 0 / 55%);
+  --diff-add-bg: color-mix(in srgb, var(--added) 55%, var(--bg));
+  --diff-del-bg: color-mix(in srgb, var(--taken) 55%, var(--bg));
   /* The menus of the code editor, which lie outside of it. */
   --vscode-menu-background: var(--over); --vscode-menu-foreground: var(--ink); --vscode-menu-selectionBackground: #434343; --vscode-menu-selectionForeground: var(--ink-hi); --vscode-menu-separatorBackground: var(--line-2); --vscode-widget-shadow: transparent;
   /* Three lines in 13 px, across or down. */

@@ -887,13 +887,11 @@ ${code}
     win.webContents.on("did-frame-navigate", gone);
   });
   try {
-    return await agentHands.markInRun(name, async () => {
-      let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-      if (result?.__csp) {
-        result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
-      }
-      return plain(result);
-    });
+    let result = await Promise.race([frame.executeJavaScript(runPrimary).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    if (result?.__csp) {
+      result = await Promise.race([frame.executeJavaScript(runFallback).catch((err) => ({ no: String(err?.message ?? err).slice(0, 2000) })), left, late]);
+    }
+    return plain(result);
   } finally {
     clearTimeout(runTimer);
     if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
@@ -1033,6 +1031,14 @@ ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
   if (!fromWeft(e) || !r || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
   let image = await win.webContents.capturePage(real(r));
+  if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
+  return image.isEmpty() ? null : image.toPNG().toString("base64");
+});
+
+// A picture of the entire weft desktop window (used by remote access).
+ipcMain.handle("capture-window", async (e) => {
+  if (!fromWeft(e) || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
+  let image = await win.webContents.capturePage();
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });

@@ -152,16 +152,16 @@
         </div>
         <p class="lead">Remote access is locked. Unlock from weft on this computer.</p>
         <p class="sub">All paired sessions and pending approvals are paused until unlocked on this computer.</p>
-        <button class="btn" type="button" onclick={onretry}>
+        <button class="btn" type="button" disabled={busy} onclick={onretry}>
           <i aria-hidden="true" class="codicon codicon-refresh"></i>
           <span>Check status</span>
         </button>
       </section>
     {:else if mode === "waiting"}
-      <section class="panel waiting-panel" aria-live="polite">
+      <section class="panel waiting-panel">
         <div class="waiting-head">
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
-          <h1>Waiting for approval</h1>
+          <h1 aria-live="polite">Waiting for approval</h1>
         </div>
         <p class="lead">Confirm on this computer in <strong>Remote in Settings</strong>.</p>
         <div class="meta-row">
@@ -172,6 +172,13 @@
           <div class="err-box" role="alert">
             <i aria-hidden="true" class="codicon codicon-error"></i>
             <span>{error}</span>
+            <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
+          </div>
+        {:else if !timeLeft}
+          <div class="note-box" role="status">
+            <i aria-hidden="true" class="codicon codicon-info"></i>
+            <span>Checking status… if this stalls, tap Retry or Cancel.</span>
+            <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
           </div>
         {/if}
         <div class="actions">
@@ -194,6 +201,7 @@
           <div class="err-box" role="alert">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
             <span>Cannot reach this computer right now. Check your network or Tailscale connection.</span>
+            <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
           </div>
         {:else if !pairingOpen}
           <div class="note-box">
@@ -492,6 +500,22 @@
     color: var(--madder);
     margin-top: 1px;
     flex: none;
+  }
+
+  .err-box > span,
+  .note-box > span {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .retry-inline {
+    flex: none;
+    min-height: 44px;
+    padding: 0 8px;
+    color: var(--ink-hi);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .note-box {

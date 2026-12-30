@@ -1,5 +1,8 @@
 // Typed HTTP + WebSocket client for weft remote.
 // All POSTs include X-Weft-Remote: 1; auth rides on HttpOnly cookie (with optional in-memory Bearer fallback).
+import type { Meter, Pool, Quota } from "../live/agentTypes.ts";
+
+export type { Meter, Pool, Quota };
 
 export type RemoteScope = "read" | "approve" | "prompt";
 export type ConnState = "live" | "reconnecting" | "offline";
@@ -104,6 +107,35 @@ export interface SubagentSummary {
   updated?: number | string;
 }
 
+export interface RemoteCommand {
+  name: string;
+  about: string;
+  hint?: string;
+}
+
+export interface RemoteOptionValue {
+  value: string;
+  name: string;
+  about?: string;
+}
+
+export interface RemoteOption {
+  id: string;
+  name: string;
+  category?: string;
+  value: string;
+  values: RemoteOptionValue[];
+  asks?: string;
+}
+
+export interface RemoteWaiting {
+  id: number;
+  text: string;
+  given?: boolean;
+  kept?: boolean;
+  from?: string;
+}
+
 export interface RemoteThreadSummary {
   id: string;
   agent?: string;
@@ -118,19 +150,80 @@ export interface RemoteThreadSummary {
   turns?: number;
   problem?: string;
   supportsImages?: boolean;
+  met?: boolean;
   parentId?: string;
   goal?: string;
   childCount?: number;
   childAsking?: number;
   childWorking?: number;
+  used?: number;
+  size?: number;
+  quota?: Quota;
+  commands?: RemoteCommand[];
+  access?: string;
+  options?: RemoteOption[];
+  stopping?: boolean;
+  queue?: RemoteWaiting[];
+}
+
+export interface ThreadUsageResponse {
+  told: boolean;
+  thread: RemoteThreadSummary;
+}
+
+export interface RemoteAgent {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+export interface RemoteFileItem {
+  path: string;
+  risky?: boolean;
+}
+
+export interface RemoteFolderEntry {
+  name: string;
+  path: string;
+}
+
+export interface RemoteFolderList {
+  current: string;
+  parent?: string;
+  canGoUp: boolean;
+  entries: RemoteFolderEntry[];
 }
 
 export interface RemoteStateResponse {
   project: RemoteProject | null;
   projects: RemoteProject[];
+  agents?: RemoteAgent[];
   threads: RemoteThreadSummary[];
   pendingGates: RemoteGate[];
   appRunning: boolean;
+}
+
+export interface RemoteDiffLine {
+  op: string;
+  text: string;
+}
+
+export interface RemoteDiffHunk {
+  oldLine?: number;
+  newLine?: number;
+  lines?: RemoteDiffLine[];
+  yours?: boolean;
+}
+
+export interface RemoteToolDiff {
+  path: string;
+  plus?: number;
+  minus?: number;
+  added?: number;
+  removed?: number;
+  hunks?: RemoteDiffHunk[];
+  redacted?: boolean;
+  truncated?: boolean;
 }
 
 export interface RemoteToolInfo {
@@ -148,7 +241,7 @@ export interface RemoteToolInfo {
   files?: { path: string; line?: number }[];
   question?: RemoteQuestion;
   choices?: RemoteChoice[];
-  diffs?: { path: string; plus?: number; minus?: number; added?: number; removed?: number }[];
+  diffs?: RemoteToolDiff[];
 }
 
 export interface RemoteEntry {
@@ -195,12 +288,16 @@ export interface RemoteWsEvent {
 export class ApiError extends Error {
   status: number;
   code: string;
+  size?: number;
+  downloadUrl?: string;
 
-  constructor(status: number, message: string, code = "") {
+  constructor(status: number, message: string, code = "", size?: number, downloadUrl?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.size = size;
+    this.downloadUrl = downloadUrl;
   }
 }
 
@@ -228,9 +325,15 @@ async function parseError(res: Response): Promise<ApiError> {
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
     try {
-      const body = (await res.json()) as { error?: string; message?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        message?: string;
+        code?: string;
+        size?: number;
+        downloadUrl?: string;
+      };
       const msg = body.error || body.message || res.statusText || `Request failed (${res.status})`;
-      return new ApiError(res.status, msg, body.code ?? "");
+      return new ApiError(res.status, msg, body.code ?? "", body.size, body.downloadUrl);
     } catch {
       // fall through
     }
@@ -378,8 +481,26 @@ export const stopThread = (id: string) =>
     timeoutMs: 15000,
   });
 
+export const refreshThreadUsage = (id: string) =>
+  request<ThreadUsageResponse>("POST", "/remote/api/thread/usage", {
+    body: { id },
+    timeoutMs: 35000,
+  });
+
+export const setThreadOption = (id: string, option: string, value: string) =>
+  request<RemoteThreadSummary>("POST", "/remote/api/thread/option", {
+    body: { id, option, value },
+    timeoutMs: 15000,
+  });
+
+export const setThreadAccess = (id: string, access: "ask" | "risky") =>
+  request<RemoteThreadSummary>("POST", "/remote/api/thread/access", {
+    body: { id, access },
+    timeoutMs: 15000,
+  });
+
 export const createThread = (
-  payload: { agentId?: string; text: string; images?: RemoteImageInput[] },
+  payload: { agentId?: string; text: string; images?: RemoteImageInput[]; files?: string[] },
   idempotencyKey?: string,
 ) =>
   request<{ id?: string; thread?: RemoteThreadSummary }>("POST", "/remote/api/thread/new", {
@@ -393,11 +514,52 @@ export const sendThreadMessage = (
   text: string,
   images?: RemoteImageInput[],
   idempotencyKey?: string,
+  files?: string[],
+  now = false,
 ) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/send", {
-    body: images?.length ? { id, text, images } : { id, text },
+    body: {
+      id,
+      text,
+      ...(images?.length ? { images } : {}),
+      ...(files?.length ? { files } : {}),
+      ...(now ? { now: true } : {}),
+    },
     timeoutMs: images?.length ? 60000 : 15000,
     headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+
+export const queueThreadAction = (id: string, waiting: number, send: boolean) =>
+  request<{ ok?: boolean }>("POST", "/remote/api/thread/queue", {
+    body: { id, waiting, send },
+    timeoutMs: 15000,
+  });
+
+export const listFiles = (query = "", signal?: AbortSignal) =>
+  request<{ files: RemoteFileItem[] }>(
+    "GET",
+    query.trim() ? `/remote/api/files?q=${encodeURIComponent(query.trim())}` : "/remote/api/files",
+    { signal, timeoutMs: 10000 },
+  );
+
+export const uploadExternalFile = (name: string, data: string, signal?: AbortSignal) =>
+  request<{ path: string; name: string; size: number }>("POST", "/remote/api/file/upload", {
+    body: { name, data },
+    signal,
+    timeoutMs: 60000,
+  });
+
+export const listFolders = (dir = "", signal?: AbortSignal) =>
+  request<RemoteFolderList>(
+    "GET",
+    dir.trim() ? `/remote/api/folders?dir=${encodeURIComponent(dir.trim())}` : "/remote/api/folders",
+    { signal, timeoutMs: 10000 },
+  );
+
+export const createProject = (parent: string, name: string) =>
+  request<RemoteStateResponse>("POST", "/remote/api/project/create", {
+    body: { parent, name },
+    timeoutMs: 15000,
   });
 
 export const getDiffs = (threadId: string, signal?: AbortSignal) =>
@@ -406,6 +568,98 @@ export const getDiffs = (threadId: string, signal?: AbortSignal) =>
     `/remote/api/diffs?threadId=${encodeURIComponent(threadId)}`,
     { signal, timeoutMs: 15000 },
   );
+
+export function getThreadImageUrl(threadId: string, entryId: number, idx: number): string {
+  return `/remote/api/thread/image?threadId=${encodeURIComponent(threadId)}&entryId=${encodeURIComponent(String(entryId))}&idx=${encodeURIComponent(String(idx))}`;
+}
+
+export function getProjectImageUrl(relPath: string): string {
+  return `/remote/api/file/raw?path=${encodeURIComponent(relPath)}`;
+}
+
+export function getThreadReferencedImageUrl(threadId: string, absPath: string): string {
+  return `/remote/api/file/raw?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(absPath)}`;
+}
+
+export interface RemoteDocJsonResponse {
+  name: string;
+  size: number;
+  text: string;
+  redacted: boolean;
+}
+
+export function getDocUrl(
+  filePath: string,
+  opts: { threadId?: string; download?: boolean; format?: "json" } = {},
+): string {
+  const params = new URLSearchParams();
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  params.set("path", filePath);
+  if (opts.download) params.set("download", "1");
+  if (opts.format) params.set("format", opts.format);
+  return `/remote/api/file/doc?${params.toString()}`;
+}
+
+export const fetchDocMarkdown = (filePath: string, threadId?: string, signal?: AbortSignal) =>
+  request<RemoteDocJsonResponse>("GET", getDocUrl(filePath, { threadId, format: "json" }), {
+    signal,
+    timeoutMs: 20000,
+  });
+
+export async function probeFileTooLarge(
+  url: string,
+): Promise<{ size?: number; downloadUrl?: string } | null> {
+  const ac = new AbortController();
+  const headers: Record<string, string> = { Range: "bytes=0-0" };
+  if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
+  const timer = window.setTimeout(() => ac.abort(), 6000);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: ac.signal,
+      cache: "no-store",
+    });
+    if (res.status === 413) {
+      const body = (await res.json().catch(() => ({}))) as {
+        size?: number;
+        downloadUrl?: string;
+      };
+      return { size: body.size, downloadUrl: body.downloadUrl };
+    }
+    ac.abort();
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function fetchThreadImageBlob(
+  threadId: string,
+  entryId: number,
+  idx: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
+  const merged = mergeSignal(signal, 20000);
+  try {
+    const res = await fetch(getThreadImageUrl(threadId, entryId, idx), {
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: merged.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw await parseError(res);
+    return await res.blob();
+  } finally {
+    merged.cleanup();
+  }
+}
 
 export async function getScreenshot(signal?: AbortSignal): Promise<Blob> {
   const headers: Record<string, string> = {};

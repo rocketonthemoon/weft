@@ -12,6 +12,7 @@
   let {
     threadId,
     threadTitle,
+    initialFile = "",
     allowScreenshots,
     conn = "live",
     onback,
@@ -21,6 +22,7 @@
   }: {
     threadId: string;
     threadTitle: string;
+    initialFile?: string;
     allowScreenshots: boolean;
     conn?: ConnState;
     onback: () => void;
@@ -35,6 +37,7 @@
   let diffError = $state("");
   let expanded = $state<Record<string, boolean>>({});
   let wrapLines = $state(false);
+  let showAllFiles = $state(false);
 
   let shotUrl = $state("");
   let shotLoading = $state(false);
@@ -46,6 +49,25 @@
   let diffsAbort: AbortController | null = null;
   let shotAbort: AbortController | null = null;
 
+  function matchTargetFile(list: RemoteDiffFile[], target: string): RemoteDiffFile | null {
+    if (!target) return null;
+    const norm = target.replace(/\\/g, "/");
+    return (
+      list.find((f) => f.path.replace(/\\/g, "/") === norm) ??
+      list.find((f) => {
+        const fp = f.path.replace(/\\/g, "/");
+        return fp.endsWith("/" + norm) || norm.endsWith("/" + fp);
+      }) ??
+      null
+    );
+  }
+
+  function fileBaseName(p: string): string {
+    const clean = p.replace(/\\/g, "/");
+    const i = clean.lastIndexOf("/");
+    return i >= 0 ? clean.slice(i + 1) : clean;
+  }
+
   async function loadDiffs() {
     diffsAbort?.abort();
     const ctrl = new AbortController();
@@ -56,7 +78,14 @@
       const res = await getDiffs(threadId, ctrl.signal);
       if (disposed || ctrl.signal.aborted) return;
       files = res?.files ?? [];
-      if (files.length === 1) expanded = { [files[0].path]: true };
+      const matched = matchTargetFile(files, initialFile);
+      if (matched) {
+        expanded = { [matched.path]: true };
+      } else if (files.length === 1) {
+        expanded = { [files[0].path]: true };
+      } else {
+        expanded = {};
+      }
     } catch (err) {
       if (disposed || ctrl.signal.aborted) return;
       if (err instanceof ApiError && err.status === 423) {
@@ -76,6 +105,8 @@
 
   $effect(() => {
     void threadId;
+    void initialFile;
+    showAllFiles = !initialFile;
     loadDiffs();
   });
 
@@ -157,8 +188,12 @@
     });
   }
 
-  const totalAdded = $derived(files.reduce((sum, f) => sum + (f.added || 0), 0));
-  const totalRemoved = $derived(files.reduce((sum, f) => sum + (f.removed || 0), 0));
+  const matchedFile = $derived(matchTargetFile(files, initialFile));
+  const visibleFiles = $derived(
+    initialFile && !showAllFiles && matchedFile ? [matchedFile] : files,
+  );
+  const totalAdded = $derived(visibleFiles.reduce((sum, f) => sum + (f.added || 0), 0));
+  const totalRemoved = $derived(visibleFiles.reduce((sum, f) => sum + (f.removed || 0), 0));
 </script>
 
 <div class="diff-view">
@@ -167,7 +202,7 @@
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
     </button>
     <div class="title-wrap">
-      <h1>Diffs &amp; screenshot</h1>
+      <h1>{initialFile && !showAllFiles && matchedFile ? fileBaseName(matchedFile.path) : "Diffs & screenshot"}</h1>
       <p class="subtitle" title={threadTitle || "Thread"}>{threadTitle || "Thread"}</p>
     </div>
     {#if tab === "changes"}
@@ -235,23 +270,34 @@
       {:else}
         <div class="summary-bar">
           <div class="sum-left">
-            <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
+            <span>{visibleFiles.length} {visibleFiles.length === 1 ? "file" : "files"}</span>
             <span class="counts mono">
               {#if totalAdded}<span class="add">+{totalAdded}</span>{/if}
               {#if totalRemoved}<span class="del">−{totalRemoved}</span>{/if}
             </span>
           </div>
-          <button
-            class="wrap-btn"
-            type="button"
-            aria-pressed={wrapLines}
-            onclick={() => (wrapLines = !wrapLines)}
-          >
-            {wrapLines ? "Wrap: on" : "Wrap: off"}
-          </button>
+          <div class="sum-right">
+            {#if initialFile && !showAllFiles && matchedFile && files.length > 1}
+              <button
+                class="wrap-btn"
+                type="button"
+                onclick={() => (showAllFiles = true)}
+              >
+                All {files.length} files
+              </button>
+            {/if}
+            <button
+              class="wrap-btn"
+              type="button"
+              aria-pressed={wrapLines}
+              onclick={() => (wrapLines = !wrapLines)}
+            >
+              {wrapLines ? "Wrap: on" : "Wrap: off"}
+            </button>
+          </div>
         </div>
         <ul class="file-list">
-          {#each files as file (file.path)}
+          {#each visibleFiles as file (file.path)}
             {@const isOpen = !!expanded[file.path]}
             <li class="file-item">
               <button
@@ -407,6 +453,9 @@
     line-height: 19px;
     font-weight: 600;
     color: var(--ink-hi);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .subtitle {
@@ -462,6 +511,7 @@
 
   .summary-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -477,6 +527,12 @@
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+
+  .sum-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .wrap-btn {
@@ -616,7 +672,7 @@
   }
 
   .pline.add {
-    background: color-mix(in srgb, var(--added) 55%, var(--bg));
+    background: var(--diff-add-bg);
     color: var(--ink-hi);
   }
 
@@ -625,7 +681,7 @@
   }
 
   .pline.del {
-    background: color-mix(in srgb, var(--taken) 55%, var(--bg));
+    background: var(--diff-del-bg);
     color: var(--ink-hi);
   }
 

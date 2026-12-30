@@ -4,6 +4,7 @@
     ApiError,
     clearSessionToken,
     connectRemoteSocket,
+    createProject,
     createThread,
     formatAge,
     getHealth,
@@ -11,6 +12,7 @@
     getPairStatus,
     getState,
     getThread,
+    listFolders,
     lockRemote,
     logoutRemote,
     newIdempotencyKey,
@@ -23,6 +25,7 @@
     type DeviceInfo,
     type PendingAttachment,
     type RemoteEntry,
+    type RemoteFolderList,
     type RemoteGate,
     type RemoteProject,
     type RemoteSocketHandle,
@@ -36,6 +39,7 @@
   import PairView from "./PairView.svelte";
   import StatusDot from "./StatusDot.svelte";
   import ThreadView from "./ThreadView.svelte";
+  import UsageButton from "./UsageButton.svelte";
 
   const PENDING_KEY = "weft_remote_pending";
 
@@ -44,6 +48,7 @@
   interface ThreadDraftState {
     draft: string;
     attachments: PendingAttachment[];
+    files: string[];
     idempotencyKey: string;
   }
 
@@ -80,11 +85,21 @@
   let threadDrafts = $state<Record<string, ThreadDraftState>>({});
 
   let showProjects = $state(false);
+  let showDrawer = $state(false);
+  let drawerSearch = $state("");
+  let diffTargetFile = $state("");
   let pendingSwitch = $state<RemoteProject | null>(null);
+  let showFolderBrowse = $state(false);
+  let folderState = $state<RemoteFolderList | null>(null);
+  let folderLoading = $state(false);
+  let folderError = $state("");
+  let newFolderName = $state("");
+  let creatingFolder = $state(false);
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
   let newThreadText = $state("");
+  let newThreadAgentId = $state("");
   let newThreadKey = $state(newIdempotencyKey());
   let newThreadBusy = $state(false);
   let newThreadError = $state("");
@@ -95,11 +110,26 @@
   let entriesRefreshTimer: number | null = null;
   let authProbeInFlight = false;
 
+  const agents = $derived(remoteState.agents ?? []);
   const activeThread = $derived(
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
   );
+  const homeUsageThread = $derived(
+    remoteState.threads.find((t) => (t.quota?.pools?.length ?? 0) > 0) ??
+      remoteState.threads.find((t) => (t.size ?? 0) > 0) ??
+      remoteState.threads[0] ??
+      null,
+  );
+
+  function mergeThreadSummary(next: RemoteThreadSummary) {
+    const idx = remoteState.threads.findIndex((t) => t.id === next.id);
+    if (idx < 0) return;
+    const list = [...remoteState.threads];
+    list[idx] = { ...list[idx], ...next };
+    remoteState = { ...remoteState, threads: list };
+  }
   const currentDraftState = $derived<ThreadDraftState>(
-    threadDrafts[activeThreadId] ?? { draft: "", attachments: [], idempotencyKey: "" },
+    threadDrafts[activeThreadId] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" },
   );
   const currentHasRunning = $derived(
     remoteState.threads.some((t) => t.status === "working" || t.status === "asking"),
@@ -108,6 +138,95 @@
   const firstPendingGate = $derived(remoteState.pendingGates[0] ?? null);
   const canPrompt = $derived(me?.scope === "prompt");
   const canSwitchProject = $derived(me?.scope === "approve" || me?.scope === "prompt");
+  const drawerProjects = $derived.by(() => {
+    const top = remoteState.projects.slice(0, 4);
+    const cur = remoteState.project;
+    if (!cur || top.some((p) => p.folder === cur.folder)) return top;
+    const match = remoteState.projects.find((p) => p.folder === cur.folder) ?? cur;
+    return [match, ...top.slice(0, 3)];
+  });
+  const drawerThreads = $derived.by(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    if (!q) return remoteState.threads;
+    return remoteState.threads.filter(
+      (t) =>
+        (t.title || "").toLowerCase().includes(q) ||
+        (t.focus || "").toLowerCase().includes(q) ||
+        (t.agent || "").toLowerCase().includes(q),
+    );
+  });
+
+  function openNewThreadSheet() {
+    showDrawer = false;
+    newThreadError = "";
+    if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
+      newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+    }
+    showNewThread = true;
+  }
+
+  function setupDrawer(node: HTMLElement) {
+    const before = document.activeElement as HTMLElement | null;
+    const panel = node.querySelector<HTMLElement>(".drawer") ?? node;
+    const getFocusable = () =>
+      Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+
+    queueMicrotask(() => {
+      getFocusable()[0]?.focus();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        showDrawer = false;
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = getFocusable();
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    node.addEventListener("keydown", onKeyDown);
+    return {
+      destroy() {
+        node.removeEventListener("keydown", onKeyDown);
+        if (
+          !showProjects &&
+          !showNewThread &&
+          !showLockConfirm &&
+          !showLogoutConfirm &&
+          before?.isConnected
+        ) {
+          before.focus();
+        }
+      },
+    };
+  }
+
+  function handleGlobalKey(e: KeyboardEvent) {
+    if (showDrawer && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      showDrawer = false;
+    }
+  }
 
   function ensureDraftKey(tid: string): string {
     const existing = threadDrafts[tid];
@@ -118,6 +237,7 @@
       [tid]: {
         draft: existing?.draft ?? "",
         attachments: existing?.attachments ?? [],
+        files: existing?.files ?? [],
         idempotencyKey: key,
       },
     };
@@ -125,17 +245,22 @@
   }
 
   function updateThreadDraft(tid: string, draft: string) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, draft } };
   }
 
   function updateThreadAttachments(tid: string, attachments: PendingAttachment[]) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: newIdempotencyKey() };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, attachments } };
   }
 
+  function updateThreadFiles(tid: string, files: string[]) {
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: newIdempotencyKey() };
+    threadDrafts = { ...threadDrafts, [tid]: { ...existing, files } };
+  }
+
   function rotateThreadKey(tid: string) {
-    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], idempotencyKey: "" };
+    const existing = threadDrafts[tid] ?? { draft: "", attachments: [], files: [], idempotencyKey: "" };
     threadDrafts = { ...threadDrafts, [tid]: { ...existing, idempotencyKey: newIdempotencyKey() } };
   }
 
@@ -213,11 +338,19 @@
     threadError = "";
     homeError = "";
     showProjects = false;
+    showDrawer = false;
+    drawerSearch = "";
+    diffTargetFile = "";
     pendingSwitch = null;
+    showFolderBrowse = false;
+    folderState = null;
+    folderError = "";
+    newFolderName = "";
     showLockConfirm = false;
     showLogoutConfirm = false;
     showNewThread = false;
     newThreadText = "";
+    newThreadAgentId = "";
     newThreadError = "";
     newThreadKey = newIdempotencyKey();
     initialPairCode = "";
@@ -248,10 +381,20 @@
       }
       case "state": {
         const next = ev.data as Partial<RemoteStateResponse> | null;
-        if (next && typeof next === "object") {
+        const hasStateFields =
+          !!next &&
+          typeof next === "object" &&
+          ("project" in next ||
+            "projects" in next ||
+            "threads" in next ||
+            "pendingGates" in next ||
+            "appRunning" in next ||
+            "agents" in next);
+        if (hasStateFields && next) {
           remoteState = {
             project: next.project ?? remoteState.project,
             projects: Array.isArray(next.projects) ? next.projects : remoteState.projects,
+            agents: Array.isArray(next.agents) ? next.agents : remoteState.agents,
             threads: Array.isArray(next.threads) ? next.threads : remoteState.threads,
             pendingGates: Array.isArray(next.pendingGates) ? next.pendingGates : remoteState.pendingGates,
             appRunning: typeof next.appRunning === "boolean" ? next.appRunning : remoteState.appRunning,
@@ -284,6 +427,7 @@
         if (gateCount > 0 && !merged.pending) merged.pending = gateCount;
         if (idx >= 0) list[idx] = merged;
         else list.unshift(merged);
+        list.sort((a, b) => toMillis(b.updated) - toMillis(a.updated));
         remoteState = { ...remoteState, threads: list, pendingGates };
         return;
       }
@@ -307,12 +451,14 @@
           (screen === "thread" || screen === "diffs") &&
           (!tid || tid === activeThreadId)
         ) {
-          if (entriesRefreshTimer !== null) window.clearTimeout(entriesRefreshTimer);
-          const targetId = activeThreadId;
-          entriesRefreshTimer = window.setTimeout(() => {
-            entriesRefreshTimer = null;
-            if (activeThreadId === targetId) void loadThread(targetId, true);
-          }, 120);
+          // Fixed-window throttle so streaming text updates continuously instead of stalling.
+          if (entriesRefreshTimer === null) {
+            const targetId = activeThreadId;
+            entriesRefreshTimer = window.setTimeout(() => {
+              entriesRefreshTimer = null;
+              if (activeThreadId === targetId) void loadThread(targetId, true);
+            }, 120);
+          }
         }
         return;
       }
@@ -371,6 +517,7 @@
       remoteState = {
         project: next.project ?? null,
         projects: next.projects ?? [],
+        agents: next.agents ?? [],
         threads: next.threads ?? [],
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
@@ -615,6 +762,8 @@
   }
 
   async function openThread(id: string) {
+    showDrawer = false;
+    diffTargetFile = "";
     ensureDraftKey(id);
     activeThreadId = id;
     threadEntries = [];
@@ -664,6 +813,8 @@
     }
     if (currentHasRunning) {
       pendingSwitch = proj;
+      showDrawer = false;
+      showProjects = true;
       return;
     }
     void commitProjectSwitch(proj);
@@ -677,13 +828,18 @@
       remoteState = {
         project: next.project ?? proj,
         projects: next.projects ?? remoteState.projects,
+        agents: next.agents ?? remoteState.agents,
         threads: next.threads ?? [],
         pendingGates: next.pendingGates ?? [],
         appRunning: !!next.appRunning,
       };
       pendingSwitch = null;
       showProjects = false;
+      showDrawer = false;
+      drawerSearch = "";
       activeThreadId = "";
+      diffTargetFile = "";
+      screen = "home";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
@@ -699,6 +855,67 @@
     }
   }
 
+  async function openFolderBrowser(dir = "") {
+    showFolderBrowse = true;
+    folderLoading = true;
+    folderError = "";
+    try {
+      folderState = await listFolders(dir);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+        return;
+      }
+      folderError = err instanceof Error ? err.message : "Could not load folders.";
+    } finally {
+      folderLoading = false;
+    }
+  }
+
+  async function handleOpenBrowsedFolder(folderPath: string) {
+    if (!canSwitchProject || switchingProject) return;
+    const base = folderPath.split("/").filter(Boolean).pop() || folderPath;
+    showFolderBrowse = false;
+    requestProjectSwitch({ folder: folderPath, name: base });
+  }
+
+  async function handleCreateFolderProject(e: SubmitEvent) {
+    e.preventDefault();
+    const name = newFolderName.trim();
+    if (!canPrompt || !folderState?.current || !name || creatingFolder) return;
+    creatingFolder = true;
+    folderError = "";
+    try {
+      const next = await createProject(folderState.current, name);
+      remoteState = next;
+      newFolderName = "";
+      showFolderBrowse = false;
+      showProjects = false;
+      showDrawer = false;
+      drawerSearch = "";
+      pendingSwitch = null;
+      activeThreadId = "";
+      diffTargetFile = "";
+      screen = "home";
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) {
+        wipeSessionState("locked");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        wipeSessionState("pair", "Session ended. Pair again to reconnect.");
+        return;
+      }
+      folderError = err instanceof Error ? err.message : "Could not create project folder.";
+    } finally {
+      creatingFolder = false;
+    }
+  }
+
   async function handleCreateThread(e: SubmitEvent) {
     e.preventDefault();
     const text = newThreadText.trim();
@@ -706,7 +923,10 @@
     newThreadBusy = true;
     newThreadError = "";
     try {
-      const res = await createThread({ text }, newThreadKey);
+      const res = await createThread(
+        { text, ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}) },
+        newThreadKey,
+      );
       newThreadText = "";
       newThreadKey = newIdempotencyKey();
       showNewThread = false;
@@ -733,6 +953,8 @@
     remoteState.pendingGates.filter((g) => g.threadId === tid).length;
 </script>
 
+<svelte:window onkeydown={handleGlobalKey} />
+
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -755,9 +977,13 @@
   <DiffView
     threadId={activeThreadId}
     threadTitle={activeThread?.title ?? ""}
+    initialFile={diffTargetFile}
     allowScreenshots={!!me?.allowScreenshots}
     {conn}
-    onback={() => (screen = "thread")}
+    onback={() => {
+      diffTargetFile = "";
+      screen = "thread";
+    }}
     onlocked={() => wipeSessionState("locked")}
     onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
     onreconnect={() => socket?.reconnectNow()}
@@ -770,20 +996,45 @@
     parent={threadParent}
     children={threadChildren}
     scope={me?.scope ?? "read"}
+    projectFolder={remoteState.project?.folder ?? ""}
+    {agents}
     {conn}
+    drawerOpen={showDrawer}
     {threadError}
     draft={currentDraftState.draft}
     attachments={currentDraftState.attachments}
+    files={currentDraftState.files}
     idempotencyKey={currentDraftState.idempotencyKey}
     onDraftChange={(txt) => updateThreadDraft(activeThreadId, txt)}
     onAttachmentsChange={(list) => updateThreadAttachments(activeThreadId, list)}
+    onFilesChange={(list) => updateThreadFiles(activeThreadId, list)}
     onRotateIdempotencyKey={() => rotateThreadKey(activeThreadId)}
     onback={() => {
       threadError = "";
       screen = "home";
       void refreshState();
     }}
-    ondiffs={() => (screen = "diffs")}
+    ondiffs={(filePath) => {
+      diffTargetFile = filePath ?? "";
+      screen = "diffs";
+    }}
+    onopenDrawer={() => {
+      drawerSearch = "";
+      showDrawer = true;
+    }}
+    onopenProjects={() => {
+      pendingSwitch = null;
+      showProjects = true;
+    }}
+    onnewThreadWithAgent={(agentId) => {
+      newThreadAgentId = agentId;
+      newThreadError = "";
+      showNewThread = true;
+    }}
+    onlockRequest={() => {
+      showLockConfirm = true;
+    }}
+    onthreadUpdated={mergeThreadSummary}
     onrefresh={() => {
       void loadThread(activeThreadId, true);
       void refreshState();
@@ -795,8 +1046,20 @@
     onstopChild={handleStopChild}
   />
 {:else}
-  <div class="home-shell">
+  <div class="home-shell" inert={showDrawer ? true : undefined}>
     <header class="home-bar">
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Open menu"
+        title="Menu"
+        onclick={() => {
+          drawerSearch = "";
+          showDrawer = true;
+        }}
+      >
+        <i aria-hidden="true" class="codicon codicon-menu"></i>
+      </button>
       <button
         class="proj-btn"
         type="button"
@@ -817,6 +1080,17 @@
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
+
+      <UsageButton
+        thread={homeUsageThread}
+        {canPrompt}
+        onupdated={mergeThreadSummary}
+        onownUsageSent={() => {
+          if (homeUsageThread) void openThread(homeUsageThread.id);
+        }}
+        onlocked={() => wipeSessionState("locked")}
+        onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+      />
 
       <button
         class="icon-btn lock-btn"
@@ -869,10 +1143,7 @@
           <button
             class="btn btn-primary new-btn"
             type="button"
-            onclick={() => {
-              newThreadError = "";
-              showNewThread = true;
-            }}
+            onclick={openNewThreadSheet}
           >
             <i aria-hidden="true" class="codicon codicon-add"></i>
             <span>New thread</span>
@@ -937,15 +1208,241 @@
       </button>
     </footer>
   </div>
+{/if}
 
-  {#if showProjects}
+{#if showDrawer && (screen === "home" || screen === "thread")}
+  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
+    <button
+      class="drawer-backdrop"
+      type="button"
+      tabindex="-1"
+      aria-label="Close menu"
+      onclick={() => (showDrawer = false)}
+    ></button>
+    <aside class="drawer">
+      <div class="drawer-head">
+        <span class="drawer-brand">weft</span>
+        <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
+          <span class="dot" aria-hidden="true"></span>
+          <span>{connLabel}</span>
+        </span>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="Close menu"
+          onclick={() => (showDrawer = false)}
+        >
+          <i aria-hidden="true" class="codicon codicon-close"></i>
+        </button>
+      </div>
+
+      <div class="drawer-scroll">
+        <section class="drawer-sec" aria-label="Projects">
+          <div class="drawer-label">Projects</div>
+          <ul class="drawer-list">
+            {#each drawerProjects as proj (proj.folder)}
+              {@const current = remoteState.project?.folder === proj.folder}
+              <li>
+                <button
+                  class="drawer-item"
+                  class:current
+                  type="button"
+                  disabled={!canSwitchProject && !current}
+                  onclick={() => {
+                    showDrawer = false;
+                    requestProjectSwitch(proj);
+                  }}
+                >
+                  <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
+                  <span class="drawer-item-name">{proj.name}</span>
+                  {#if proj.asking}
+                    <StatusDot status="asking" label="Asking" />
+                  {:else if current}
+                    <i aria-hidden="true" class="codicon codicon-check drawer-mark"></i>
+                  {/if}
+                </button>
+              </li>
+            {/each}
+            {#if canSwitchProject}
+              <li>
+                <button
+                  class="drawer-item muted"
+                  type="button"
+                  onclick={() => {
+                    showDrawer = false;
+                    pendingSwitch = null;
+                    showProjects = true;
+                  }}
+                >
+                  <i aria-hidden="true" class="codicon codicon-new-folder"></i>
+                  <span class="drawer-item-name">{canPrompt ? "Open or create project…" : "All projects…"}</span>
+                </button>
+              </li>
+            {/if}
+          </ul>
+        </section>
+
+        <section class="drawer-sec" aria-label="Recent threads">
+          <div class="drawer-label">Recents</div>
+          {#if !drawerThreads.length}
+            <p class="drawer-empty">{drawerSearch.trim() ? "No matching threads." : "No threads yet."}</p>
+          {:else}
+            <ul class="drawer-list">
+              {#each drawerThreads as t (t.id)}
+                {@const isActive = screen === "thread" && t.id === activeThreadId}
+                {@const pending =
+                  pendingCountFor(t.id) > 0 ||
+                  (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) ||
+                  t.status === "asking"}
+                <li>
+                  <button
+                    class="drawer-item"
+                    class:current={isActive}
+                    type="button"
+                    onclick={() => void openThread(t.id)}
+                  >
+                    <span class="drawer-item-name">{t.title || "Untitled thread"}</span>
+                    {#if pending}
+                      <StatusDot status="asking" label="Pending approval" />
+                    {:else if t.status === "working" || t.status === "starting" || t.status === "checking" || t.status === "broken" || t.status === "signin"}
+                      <StatusDot status={t.status} />
+                    {:else}
+                      <span class="age mono">{formatAge(t.updated)}</span>
+                    {/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      </div>
+
+      <div class="drawer-foot">
+        <button
+          class="icon-btn lock-btn"
+          type="button"
+          aria-label="Lock remote access"
+          title="Lock"
+          onclick={() => {
+            showDrawer = false;
+            showLockConfirm = true;
+          }}
+        >
+          <i aria-hidden="true" class="codicon codicon-lock"></i>
+        </button>
+        <input
+          class="text-input drawer-search"
+          type="search"
+          placeholder="Search threads…"
+          aria-label="Search threads"
+          bind:value={drawerSearch}
+        />
+        {#if canPrompt}
+          <button
+            class="btn btn-primary drawer-new"
+            type="button"
+            aria-label="New thread"
+            title="New thread"
+            onclick={openNewThreadSheet}
+          >
+            <i aria-hidden="true" class="codicon codicon-add"></i>
+          </button>
+        {/if}
+      </div>
+    </aside>
+  </div>
+{/if}
+
+{#if showProjects && (screen === "home" || screen === "thread")}
     <MobileSheet
-      label="Switch project"
+      label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
         showProjects = false;
+        showFolderBrowse = false;
         pendingSwitch = null;
       }}
     >
+      {#if showFolderBrowse}
+        <div class="folder-browser">
+          <div class="folder-bar">
+            <button
+              class="btn"
+              type="button"
+              onclick={() => (folderState?.canGoUp && folderState.parent ? openFolderBrowser(folderState.parent) : (showFolderBrowse = false))}
+              disabled={folderLoading}
+            >
+              <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+              <span>{folderState?.canGoUp ? "Up" : "Recent"}</span>
+            </button>
+            <span class="folder-cur mono" title={folderState?.current ?? ""}><bdi>{folderState?.current ?? "…"}</bdi></span>
+          </div>
+          {#if folderError}
+            <p class="sheet-err" role="alert">{folderError}</p>
+          {/if}
+          {#if folderLoading && !folderState}
+            <p class="sheet-note">Loading folders…</p>
+          {:else if folderState && !folderState.entries.length}
+            <p class="sheet-note">No subfolders here.</p>
+          {:else if folderState}
+            <ul class="proj-list">
+              {#each folderState.entries as ent (ent.path)}
+                <li>
+                  <button
+                    class="proj-row"
+                    type="button"
+                    disabled={folderLoading}
+                    onclick={() => void openFolderBrowser(ent.path)}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-folder"></i>
+                    <div class="proj-row-text">
+                      <span class="proj-row-name" title={ent.name}>{ent.name}</span>
+                    </div>
+                    <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if folderState?.current}
+            <div class="sheet-actions">
+              <button class="btn" type="button" onclick={() => (showFolderBrowse = false)}>Back</button>
+              <button
+                class="btn btn-primary"
+                type="button"
+                disabled={switchingProject || folderLoading}
+                onclick={() => folderState && handleOpenBrowsedFolder(folderState.current)}
+              >
+                Open this folder
+              </button>
+            </div>
+          {/if}
+          {#if canPrompt && folderState?.current}
+            <form class="new-folder-form" onsubmit={handleCreateFolderProject}>
+              <label for="new-folder-name">New project folder here</label>
+              <div class="new-folder-row">
+                <input
+                  id="new-folder-name"
+                  class="text-input folder-input"
+                  type="text"
+                  placeholder="my-new-app"
+                  bind:value={newFolderName}
+                  disabled={creatingFolder}
+                />
+                <button
+                  class="btn btn-primary"
+                  type="submit"
+                  disabled={!newFolderName.trim() || creatingFolder}
+                >
+                  {creatingFolder ? "Creating…" : "Create"}
+                </button>
+              </div>
+              {#if folderError}
+                <p class="sheet-err" role="alert">{folderError}</p>
+              {/if}
+            </form>
+          {/if}
+        </div>
+      {:else}
       {#if !canSwitchProject}
         <p class="sheet-note">Read-only device — change this device's access in Remote in Settings to switch projects.</p>
       {/if}
@@ -983,7 +1480,7 @@
                 class="proj-row"
                 class:current
                 type="button"
-                disabled={!canSwitchProject && !current}
+                disabled={switchingProject || (!canSwitchProject && !current)}
                 onclick={() => requestProjectSwitch(proj)}
               >
                 <i aria-hidden="true" class="codicon codicon-{current ? 'folder-opened' : 'folder'}"></i>
@@ -1001,6 +1498,23 @@
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if canSwitchProject}
+        <div class="sheet-actions">
+          <button
+            class="btn"
+            type="button"
+            disabled={switchingProject}
+            onclick={() => {
+              newFolderName = "";
+              void openFolderBrowser();
+            }}
+          >
+            <i aria-hidden="true" class="codicon codicon-new-folder"></i>
+            <span>{canPrompt ? "Open or create folder…" : "Open folder…"}</span>
+          </button>
+        </div>
+      {/if}
       {/if}
     </MobileSheet>
   {/if}
@@ -1032,11 +1546,34 @@
   {#if showNewThread}
     <MobileSheet label="New thread" onclose={() => (showNewThread = false)}>
       <form class="new-form" onsubmit={handleCreateThread}>
+        {#if agents.length > 0}
+          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
+          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
+            {#each agents as ag (ag.id)}
+              {@const selected = newThreadAgentId === ag.id}
+              <button
+                class="new-agent-row"
+                class:selected
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={newThreadBusy}
+                onclick={() => (newThreadAgentId = ag.id)}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot"></i>
+                <span class="new-agent-name">
+                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
+                </span>
+                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
+              </button>
+            {/each}
+          </div>
+        {/if}
         <label for="new-thread-prompt">Prompt</label>
         <textarea
           id="new-thread-prompt"
           data-first
-          class="new-textarea"
+          class="text-input new-textarea"
           rows="4"
           placeholder="What should the agent do?"
           bind:value={newThreadText}
@@ -1059,7 +1596,6 @@
       </form>
     </MobileSheet>
   {/if}
-{/if}
 
 <style>
   .boot-screen {
@@ -1502,30 +2038,294 @@
     color: var(--ink-hi);
   }
 
-  .new-textarea {
-    width: 100%;
-    min-height: 104px;
-    padding: 10px 12px;
-    border: 1px solid var(--edge-2);
-    border-radius: 2px;
-    background: var(--field);
+  .new-agent-lbl {
+    font-size: 13px;
+    font-weight: 500;
     color: var(--ink-hi);
-    font-size: 16px;
-    line-height: 22px;
-    resize: vertical;
-    user-select: text;
-    -webkit-user-select: text;
   }
 
-  .new-textarea:focus-visible {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
+  .new-agent-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-2);
+    border-radius: 2px;
+    background: var(--field);
+    overflow: hidden;
+  }
+
+  .new-agent-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    text-align: left;
+    color: var(--ink);
+    font-size: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .new-agent-row:last-child {
+    border-bottom: 0;
+  }
+
+  .new-agent-row:hover:enabled,
+  .new-agent-row:active:enabled {
+    background: var(--hover);
+  }
+
+  .new-agent-row.selected {
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .new-agent-row:disabled {
+    color: var(--off);
+  }
+
+  .new-agent-row > i:first-child {
+    flex: none;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .new-agent-row.selected > i:first-child {
+    color: var(--ink-hi);
+  }
+
+  .new-agent-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .new-agent-default {
+    color: var(--ink-3);
+    font-weight: 400;
+    font-size: 12px;
+  }
+
+  .new-agent-check {
+    flex: none;
+    font-size: 14px;
+    color: var(--lichen);
+  }
+
+  .new-agent-check.off {
+    visibility: hidden;
+  }
+
+  .new-textarea {
+    min-height: 104px;
+    padding: 10px 12px;
+    line-height: 22px;
+    resize: vertical;
   }
 
   .sheet-err {
     margin: 0;
     color: var(--madder);
     font-size: 13px;
+  }
+
+  .folder-browser {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .folder-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .folder-cur {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .new-folder-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .new-folder-form label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-hi);
+  }
+
+  .new-folder-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .folder-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .drawer-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+  }
+
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    cursor: default;
+    touch-action: none;
+    overscroll-behavior: contain;
+  }
+
+  .drawer {
+    position: relative;
+    z-index: 1;
+    width: min(304px, 84vw);
+    height: 100dvh;
+    background: var(--panel);
+    border-right: 1px solid var(--line-2);
+    display: flex;
+    flex-direction: column;
+    padding-top: var(--safe-t);
+    padding-left: var(--safe-l);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 4px 4px 4px 16px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+
+  .drawer-brand {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink-hi);
+    margin-right: auto;
+  }
+
+  .drawer-scroll {
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 0 12px;
+  }
+
+  .drawer-sec {
+    padding-bottom: 12px;
+  }
+
+  .drawer-label {
+    padding: 8px 16px 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .drawer-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .drawer-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 16px;
+    text-align: left;
+    color: var(--ink);
+    font-size: 14px;
+  }
+
+  .drawer-item:hover:enabled,
+  .drawer-item:active:enabled {
+    background: var(--hover);
+  }
+
+  .drawer-item.current {
+    background: var(--raised);
+    color: var(--ink-hi);
+    font-weight: 600;
+  }
+
+  .drawer-item.muted {
+    color: var(--ink-3);
+  }
+
+  .drawer-item > i:first-child {
+    flex: none;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+
+  .drawer-item-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .drawer-mark {
+    flex: none;
+    font-size: 14px;
+    color: var(--lichen);
+  }
+
+  .drawer-empty {
+    margin: 0;
+    padding: 10px 16px;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  .drawer-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px max(10px, var(--safe-b)) 6px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    flex: none;
+  }
+
+  .drawer-search {
+    flex: 1;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  .drawer-new {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    flex: none;
   }
 </style>

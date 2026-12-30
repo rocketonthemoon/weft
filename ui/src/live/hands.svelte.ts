@@ -70,6 +70,7 @@ interface Weft {
   open(address: string, match?: PageMatch): Artboard;
   reloaded?(): void; // called after a hard reload initiated by an agent
   picture(name: string): Promise<string | null>;
+  captureWindow?(): Promise<string | null>;
   capturePage?(name: string, opts: { viewport?: { width: number; height: number }; fullPage?: boolean; selector?: string; rect?: { x: number; y: number; width: number; height: number }; scale?: number }): Promise<string | null>;
   captureDesign?(spec: string, scale?: number): Promise<{ png: string; label: string }>;
   show(a: Artboard): void; // unless the person is busy
@@ -112,6 +113,11 @@ export class Hands {
       };
       if (m.what === "open_pages") return { is: { names: this.#weft.canvas().artboards.map((a) => a.path) } };
       if (!this.#shell) throw new No("There are no pages here.");
+      if (m.what === "window_picture") {
+        const png = await this.#weft.captureWindow?.();
+        if (!png) throw new No("weft's window is hidden or minimized.");
+        return { is: { png } };
+      }
       if (m.what === "web") return { is: await this.#weft.web(m, () => this.#left.has(id)) };
       if (/^(show|canvas|design|design_list|export|unsaved)$/.test(m.what)) {
         return { is: await this.#weft.other(m, async (element) => {

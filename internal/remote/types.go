@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"strings"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -39,6 +41,17 @@ const (
 	MinMaxDiffLines     = 20
 	MaxMaxDiffLines     = 400
 
+	// MaxProjectImageBytes caps a single project image served inline over GET /remote/api/file/raw (10 MiB).
+	MaxProjectImageBytes = 10 << 20
+	// InlineFileMaxBytes caps inline preview sizes for images and PDFs (10 MiB).
+	InlineFileMaxBytes = 10 << 20
+	// DownloadFileMaxBytes caps streaming file downloads over remote access (100 MiB).
+	DownloadFileMaxBytes = 100 << 20
+	// MaxDocTextBytes caps a single Markdown document served inline over GET /remote/api/file/doc (2 MiB).
+	MaxDocTextBytes = 2 << 20
+	// MaxDocBinaryBytes caps a single inline binary document (20 MiB legacy cap).
+	MaxDocBinaryBytes = 20 << 20
+
 	// ScopeRead allows status, project list, thread reading, redacted diffs, and opt-in screenshots.
 	ScopeRead = "read"
 	// ScopeApprove adds switching/opening projects, answering one-shot gates/questions, and stopping threads.
@@ -54,6 +67,12 @@ var (
 	ErrForbiddenAction = errors.New("action is forbidden over remote access")
 	// ErrGateGone is returned when a gate/question is no longer waiting for an answer.
 	ErrGateGone = errors.New("gate is no longer waiting for an answer")
+	// ErrProjectImageTooLarge is returned when a requested project image exceeds MaxProjectImageBytes.
+	ErrProjectImageTooLarge = errors.New("image is larger than 10 MB")
+	// ErrDocTooLarge is returned when a requested document exceeds its size limit.
+	ErrDocTooLarge = errors.New("document is too large")
+	// ErrForbiddenPath is returned when a requested path is blocked for remote access.
+	ErrForbiddenPath = errors.New("file path is not allowed")
 )
 
 // ValidScope reports whether s is a valid remote device scope.
@@ -263,12 +282,21 @@ type ThreadSummary struct {
 	Pending        bool   `json:"pending,omitempty"`
 	PendingGates   int    `json:"pendingGates,omitempty"`
 	Turns          int    `json:"turns,omitempty"`
-	SupportsImages bool   `json:"supportsImages,omitempty"`
-	ParentID       string `json:"parentId,omitempty"`
+	SupportsImages bool            `json:"supportsImages,omitempty"`
+	Met            bool            `json:"met,omitempty"`
+	ParentID       string          `json:"parentId,omitempty"`
 	Goal           string `json:"goal,omitempty"`
-	ChildCount     int    `json:"childCount,omitempty"`
-	ChildAsking    int    `json:"childAsking,omitempty"`
-	ChildWorking   int    `json:"childWorking,omitempty"`
+	ChildCount     int          `json:"childCount,omitempty"`
+	ChildAsking    int          `json:"childAsking,omitempty"`
+	ChildWorking   int          `json:"childWorking,omitempty"`
+	Used           int64           `json:"used,omitempty"`
+	Size           int64           `json:"size,omitempty"`
+	Quota          *agent.Quota    `json:"quota,omitempty"`
+	Commands       []agent.Command `json:"commands,omitempty"`
+	Access         string          `json:"access,omitempty"`
+	Options        []agent.Option  `json:"options,omitempty"`
+	Stopping       bool            `json:"stopping,omitempty"`
+	Queue          []agent.Waiting `json:"queue,omitempty"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.
@@ -352,10 +380,45 @@ type DiffFileView struct {
 	Truncated bool   `json:"truncated"`
 }
 
+// AgentSummary is a safe read-only summary of a configured agent for the mobile New thread picker.
+type AgentSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	IsDefault bool   `json:"isDefault,omitempty"`
+}
+
+// UploadResult is returned by POST /remote/api/file/upload.
+type UploadResult struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+
+// FileItem is one project file entry returned by GET /remote/api/files.
+type FileItem struct {
+	Path  string `json:"path"`
+	Risky bool   `json:"risky,omitempty"`
+}
+
+// FolderEntry is one visible subdirectory returned by GET /remote/api/folders.
+type FolderEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// FolderListResponse is returned by GET /remote/api/folders (always confined inside the user's home directory).
+type FolderListResponse struct {
+	Current string        `json:"current"`
+	Parent  string        `json:"parent,omitempty"`
+	CanGoUp bool          `json:"canGoUp"`
+	Entries []FolderEntry `json:"entries"`
+}
+
 // RemoteState is returned by GET /remote/api/state.
 type RemoteState struct {
 	Project      *store.Project  `json:"project"`
 	Projects     []store.Project `json:"projects"`
+	Agents       []AgentSummary  `json:"agents"`
 	Threads      []ThreadSummary `json:"threads"`
 	PendingGates []GateView      `json:"pendingGates"`
 	AppRunning   bool            `json:"appRunning"`
@@ -368,6 +431,12 @@ type ThreadDetail struct {
 	Gates    []GateView        `json:"gates"`
 	Parent   *SubagentSummary  `json:"parent,omitempty"`
 	Children []SubagentSummary `json:"children,omitempty"`
+}
+
+// ThreadUsageResponse is returned by POST /remote/api/thread/usage.
+type ThreadUsageResponse struct {
+	Told   bool          `json:"told"`
+	Thread ThreadSummary `json:"thread"`
 }
 
 // WSMessage is pushed over /remote/ws.
@@ -402,16 +471,46 @@ type ImageAttachment struct {
 	Name string
 }
 
+// OpenedFile is a safely confined read-only file stream returned by Host.OpenFile.
+type OpenedFile struct {
+	Name   string
+	Size   int64
+	Reader io.ReadCloser
+}
+
+// TooLargeError reports that a file exceeded an inline or download limit, including its byte size.
+type TooLargeError struct {
+	Size int64
+	Max  int64
+}
+
+func (e *TooLargeError) Error() string {
+	return "file is too large"
+}
+
 // Host bridges package remote to the live desktop Server without creating an import cycle.
 type Host interface {
 	State(ctx context.Context) (RemoteState, error)
 	OpenProject(ctx context.Context, folder string) (RemoteState, error)
 	Thread(ctx context.Context, id string, redact bool) (ThreadDetail, error)
+	ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
-	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error)
-	SendThread(ctx context.Context, id, text string, images []ImageAttachment) error
+	RefreshQuota(ctx context.Context, id string, redact bool) (ThreadUsageResponse, error)
+	SetThreadOption(ctx context.Context, id, option, value string, redact bool) (ThreadSummary, error)
+	SetThreadAccess(ctx context.Context, id, access string, redact bool) (ThreadSummary, error)
+	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
+	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string, now bool) error
+	QueueAction(ctx context.Context, id string, waiting int, send bool) error
+	ListFiles(ctx context.Context, query string) ([]FileItem, error)
+	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
+	ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error)
+	ReadDocument(ctx context.Context, threadID, filePath string, maxBytes int64) ([]byte, string, error)
+	OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error)
+	SaveUpload(ctx context.Context, name string, data []byte) (UploadResult, error)
+	ListFolders(ctx context.Context, dir string) (FolderListResponse, error)
+	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)
 	Diffs(ctx context.Context, threadID string) ([]RawDiff, error)
 	Screenshot(ctx context.Context) ([]byte, error)
 }

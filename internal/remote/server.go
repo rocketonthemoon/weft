@@ -1,9 +1,11 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +13,14 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -249,6 +255,8 @@ func (m *Manager) Handler() http.Handler {
 			limit := int64(maxRemoteBody)
 			if r.Method == http.MethodPost && (r.URL.Path == "/remote/api/thread/send" || r.URL.Path == "/remote/api/thread/new") {
 				limit = int64(MaxImageRequestBody)
+			} else if r.Method == http.MethodPost && r.URL.Path == "/remote/api/file/upload" {
+				limit = 16 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
@@ -263,6 +271,9 @@ func (m *Manager) Handler() http.Handler {
 			case r.URL.Path == "/remote/api/screenshot":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
+			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw":
+				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
+				_ = rc.SetWriteDeadline(now.Add(120 * time.Second))
 			default:
 				_ = rc.SetReadDeadline(now.Add(30 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(30 * time.Second))
@@ -983,12 +994,23 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /remote/api/logout", m.handleLogout)
 	mux.HandleFunc("GET /remote/api/state", m.handleState)
 	mux.HandleFunc("POST /remote/api/project/open", m.handleProjectOpen)
+	mux.HandleFunc("POST /remote/api/project/create", m.handleProjectCreate)
+	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
+	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
+	mux.HandleFunc("POST /remote/api/thread/usage", m.handleThreadUsage)
+	mux.HandleFunc("POST /remote/api/thread/option", m.handleThreadOption)
+	mux.HandleFunc("POST /remote/api/thread/access", m.handleThreadAccess)
 	mux.HandleFunc("POST /remote/api/thread/new", m.handleThreadNew)
 	mux.HandleFunc("POST /remote/api/thread/send", m.handleThreadSend)
+	mux.HandleFunc("POST /remote/api/thread/queue", m.handleThreadQueue)
 	mux.HandleFunc("GET /remote/api/diffs", m.handleDiffs)
+	mux.HandleFunc("GET /remote/api/files", m.handleFiles)
+	mux.HandleFunc("GET /remote/api/file/raw", m.handleFileRaw)
+	mux.HandleFunc("GET /remote/api/file/doc", m.handleFileDoc)
+	mux.HandleFunc("POST /remote/api/file/upload", m.handleFileUpload)
 	mux.HandleFunc("GET /remote/api/screenshot", m.handleScreenshot)
 	mux.HandleFunc("GET /remote/ws", m.handleWS)
 }
@@ -1471,6 +1493,56 @@ func (m *Manager) handleThread(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+func sniffAllowedImageMIME(data []byte) string {
+	if len(data) < 12 {
+		return ""
+	}
+	if data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' && data[4] == 0x0d && data[5] == 0x0a && data[6] == 0x1a && data[7] == 0x0a {
+		return "image/png"
+	}
+	if data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	if string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return ""
+}
+
+func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	entryID, errE := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("entryId")))
+	idx, errI := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("idx")))
+	if threadID == "" || errE != nil || entryID < 0 || errI != nil || idx < 0 {
+		writeErr(w, http.StatusBadRequest, "Invalid thread image parameters.")
+		return
+	}
+	data, _, err := m.cfg.Host.ThreadImage(r.Context(), threadID, entryID, idx)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "Image not found.")
+			return
+		}
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	mime := sniffAllowedImageMIME(data)
+	if mime == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
 	if !ok {
@@ -1580,6 +1652,728 @@ func (m *Manager) handleThreadStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (m *Manager) handleThreadUsage(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := m.cfg.Host.RefreshQuota(ctx, strings.TrimSpace(in.ID), redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/usage", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/usage", in.ID, "ok", fmt.Sprintf("told=%t", res.Told))
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (m *Manager) handleThreadOption(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Option string `json:"option"`
+		Value  string `json:"value"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.Option) == "" || in.Value == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id, option, or value.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	sum, err := m.cfg.Host.SetThreadOption(r.Context(), strings.TrimSpace(in.ID), strings.TrimSpace(in.Option), in.Value, redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/option", in.ID, "error", err.Error())
+		if errors.Is(err, ErrForbiddenAction) {
+			writeErr(w, http.StatusForbidden, "This option cannot be changed over remote access.")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/option", in.ID, "ok", in.Option+"="+in.Value)
+	writeJSON(w, http.StatusOK, sum)
+}
+
+func (m *Manager) handleThreadAccess(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Access string `json:"access"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread id or access mode.")
+		return
+	}
+	access := strings.TrimSpace(in.Access)
+	if access == "full" {
+		m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "denied", "full")
+		writeErr(w, http.StatusForbidden, "Full access cannot be enabled over remote access.")
+		return
+	}
+	if access != "ask" && access != "risky" {
+		writeErr(w, http.StatusBadRequest, "Access must be ask or risky.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	sum, err := m.cfg.Host.SetThreadAccess(r.Context(), strings.TrimSpace(in.ID), access, redact)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "error", err.Error())
+		if errors.Is(err, ErrForbiddenAction) {
+			writeErr(w, http.StatusForbidden, "Full access cannot be enabled over remote access.")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/access", in.ID, "ok", access)
+	writeJSON(w, http.StatusOK, sum)
+}
+
+// MaxPromptFiles caps how many project file references can be attached per remote prompt.
+const MaxPromptFiles = 10
+
+func sanitizeRemoteFiles(in []string) ([]string, error) {
+	if len(in) > MaxPromptFiles {
+		return nil, fmt.Errorf("You can attach up to %d files per message.", MaxPromptFiles)
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		f := strings.TrimSpace(raw)
+		if f == "" {
+			continue
+		}
+		if strings.ContainsRune(f, 0) || strings.Contains(f, "\\") || strings.HasPrefix(f, "/") {
+			return nil, errors.New("Invalid file path.")
+		}
+		if len(f) > 512 {
+			return nil, errors.New("File path is too long.")
+		}
+		clean := path.Clean(f)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			return nil, errors.New("File path must stay inside the project.")
+		}
+		for _, seg := range strings.Split(clean, "/") {
+			if seg == ".." || seg == "" {
+				return nil, errors.New("File path must stay inside the project.")
+			}
+		}
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
+func (m *Manager) handleFolders(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeApprove, false, false)
+	if !ok {
+		return
+	}
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if len(dir) > 1024 {
+		writeErr(w, http.StatusBadRequest, "Folder path is too long.")
+		return
+	}
+	res, err := m.cfg.Host.ListFolders(r.Context(), dir)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if res.Entries == nil {
+		res.Entries = []FolderEntry{}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (m *Manager) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Parent string `json:"parent"`
+		Name   string `json:"name"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") ||
+		strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) || len([]rune(name)) > 120 {
+		writeErr(w, http.StatusBadRequest, "Choose a simple folder name without slashes or a leading dot.")
+		return
+	}
+	state, err := m.cfg.Host.CreateProject(r.Context(), strings.TrimSpace(in.Parent), name)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "project/create", name, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "project/create", name, "ok", "")
+	writeJSON(w, http.StatusOK, state)
+}
+
+// MaxExternalUploadBytes caps a single external file uploaded from a remote device (10 MiB decoded).
+const MaxExternalUploadBytes = 10 << 20
+
+var blockedUploadExts = map[string]bool{
+	".app": true, ".dmg": true, ".pkg": true, ".exe": true, ".bat": true,
+	".cmd": true, ".ps1": true, ".msi": true, ".scr": true, ".dll": true,
+	".so": true, ".dylib": true, ".com": true, ".pif": true, ".lnk": true,
+	".vbs": true, ".jar": true,
+}
+
+func sanitizeUploadFileName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if strings.ContainsRune(name, 0) || strings.ContainsAny(name, `/\`) {
+		return "", errors.New("Invalid file name.")
+	}
+	var b strings.Builder
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == ' ' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := strings.Trim(strings.Join(strings.Fields(b.String()), "-"), ".-")
+	if clean == "" {
+		return "", errors.New("Invalid file name.")
+	}
+	if len(clean) > 96 {
+		ext := path.Ext(clean)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		clean = clean[:96-len(ext)] + ext
+	}
+	ext := strings.ToLower(path.Ext(clean))
+	if blockedUploadExts[ext] {
+		return "", errors.New("That file type cannot be uploaded remotely.")
+	}
+	return clean, nil
+}
+
+func (m *Manager) handleFileUpload(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	startGen := m.deviceRevokeGen(dev.ID)
+	var in struct {
+		Name string `json:"name"`
+		Data string `json:"data"` // raw base64
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "File exceeds 10 MiB limit.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	name, err := sanitizeUploadFileName(in.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rawB64 := stripASCIIWhitespace(in.Data)
+	if rawB64 == "" {
+		writeErr(w, http.StatusBadRequest, "File data is empty.")
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid base64 file data.")
+		return
+	}
+	if len(data) == 0 || len(data) > MaxExternalUploadBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "File must be between 1 byte and 10 MiB.")
+		return
+	}
+	m.mu.Lock()
+	locked := m.locked
+	curGen := m.revokeGen[dev.ID]
+	m.mu.Unlock()
+	if locked {
+		writeErr(w, http.StatusLocked, "Remote access is locked.")
+		return
+	}
+	if curGen != startGen {
+		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
+		return
+	}
+	res, err := m.cfg.Host.SaveUpload(r.Context(), name, data)
+	if err != nil {
+		m.audit.Record(r.Context(), dev.Label, "file/upload", name, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "file/upload", res.Path, "ok", fmt.Sprintf("bytes=%d", res.Size))
+	writeJSON(w, http.StatusOK, res)
+}
+
+func validateProjectImageRelPath(raw string) (string, error) {
+	if raw == "" || len(raw) > 512 {
+		return "", errors.New("invalid file path")
+	}
+	if strings.ContainsRune(raw, 0) || strings.ContainsRune(raw, '\\') {
+		return "", errors.New("invalid file path")
+	}
+	if strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return "", errors.New("invalid file path")
+	}
+	if len(raw) >= 2 && raw[1] == ':' {
+		return "", errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return "", errors.New("invalid file path")
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
+		return "", errors.New("invalid file path")
+	}
+	if IsRiskyPath(clean) {
+		return "", ErrForbiddenPath
+	}
+	return clean, nil
+}
+
+func validateThreadReferencedImagePath(raw string) (string, error) {
+	if raw == "" || len(raw) > 1024 {
+		return "", errors.New("invalid file path")
+	}
+	if strings.ContainsRune(raw, 0) || strings.ContainsRune(raw, '\\') {
+		return "", errors.New("invalid file path")
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return "", errors.New("invalid file path")
+	}
+	for _, seg := range strings.Split(raw[1:], "/") {
+		if seg == "" || seg == ".." || seg == "." {
+			return "", errors.New("invalid file path")
+		}
+		if strings.HasPrefix(seg, ".") {
+			return "", ErrForbiddenPath
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "/" || !strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "/..") {
+		return "", errors.New("invalid file path")
+	}
+	if IsRiskyPath(clean) {
+		return "", ErrForbiddenPath
+	}
+	return clean, nil
+}
+
+func writeTooLarge(w http.ResponseWriter, msg string, size int64, downloadURL string) {
+	payload := map[string]any{
+		"error": msg,
+		"code":  "too_large",
+		"size":  size,
+	}
+	if downloadURL != "" {
+		payload["downloadUrl"] = downloadURL
+	}
+	writeJSON(w, http.StatusRequestEntityTooLarge, payload)
+}
+
+func buildDownloadURL(basePath, threadID, cleanPath string) string {
+	q := url.Values{}
+	if threadID != "" {
+		q.Set("threadId", threadID)
+	}
+	q.Set("path", cleanPath)
+	q.Set("download", "1")
+	return basePath + "?" + q.Encode()
+}
+
+func sniffPrefix(r io.Reader, n int) ([]byte, error) {
+	buf := make([]byte, n)
+	read, err := io.ReadFull(r, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:read], nil
+}
+
+func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	rawPath := r.URL.Query().Get("path")
+	download := r.URL.Query().Get("download") == "1"
+
+	var cleanPath string
+	var verr error
+	if threadID != "" {
+		cleanPath, verr = validateThreadReferencedImagePath(rawPath)
+	} else {
+		cleanPath, verr = validateProjectImageRelPath(rawPath)
+	}
+	if verr != nil {
+		if errors.Is(verr, ErrForbiddenPath) {
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid file path.")
+		return
+	}
+	of, err := m.cfg.Host.OpenFile(r.Context(), threadID, cleanPath)
+	if err != nil {
+		var tle *TooLargeError
+		switch {
+		case errors.Is(err, ErrForbiddenPath):
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.As(err, &tle):
+			writeTooLarge(w, "Image is larger than 100 MB.", tle.Size, "")
+		case errors.Is(err, ErrProjectImageTooLarge):
+			writeTooLarge(w, "Image is larger than 10 MB.", 0, buildDownloadURL("/remote/api/file/raw", threadID, cleanPath))
+		case errors.Is(err, os.ErrNotExist):
+			writeErr(w, http.StatusNotFound, "Image not found.")
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	defer func() { _ = of.Reader.Close() }()
+
+	if of.Size > DownloadFileMaxBytes {
+		writeTooLarge(w, "Image is larger than 100 MB.", of.Size, "")
+		return
+	}
+	dlURL := buildDownloadURL("/remote/api/file/raw", threadID, cleanPath)
+	if !download && of.Size > InlineFileMaxBytes {
+		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, dlURL)
+		return
+	}
+
+	head, err := sniffPrefix(of.Reader, 16)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Could not read image.")
+		return
+	}
+	mime := sniffAllowedImageMIME(head)
+	if mime == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	if of.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+	}
+	if download {
+		dispName := safeContentDispositionName(of.Name, strings.TrimPrefix(path.Ext(cleanPath), "."))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(head)
+	if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+		_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+	}
+}
+
+func allowedDocKind(filePath string) string {
+	switch strings.ToLower(path.Ext(filePath)) {
+	case ".md", ".markdown":
+		return "md"
+	case ".pdf":
+		return "pdf"
+	case ".docx":
+		return "docx"
+	default:
+		return ""
+	}
+}
+
+func safeContentDispositionName(name, fallbackExt string) string {
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	var b strings.Builder
+	for _, r := range base {
+		if r < 0x20 || r > 0x7e || r == '"' || r == ';' || r == '/' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+		if b.Len() >= 120 {
+			break
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		if fallbackExt != "" {
+			return "file." + fallbackExt
+		}
+		return "file.bin"
+	}
+	return out
+}
+
+func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
+	rawPath := r.URL.Query().Get("path")
+	download := r.URL.Query().Get("download") == "1"
+	wantJSON := r.URL.Query().Get("format") == "json"
+
+	var cleanPath string
+	var verr error
+	if threadID != "" {
+		cleanPath, verr = validateThreadReferencedImagePath(rawPath)
+	} else {
+		cleanPath, verr = validateProjectImageRelPath(rawPath)
+	}
+	if verr != nil {
+		if errors.Is(verr, ErrForbiddenPath) {
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "Invalid document path.")
+		return
+	}
+	kind := allowedDocKind(cleanPath)
+	// Inline preview keeps a strict allowlist; ?download=1 allows any non-risky file as an attachment.
+	if !download && kind == "" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported document format.")
+		return
+	}
+	of, err := m.cfg.Host.OpenFile(r.Context(), threadID, cleanPath)
+	if err != nil {
+		var tle *TooLargeError
+		switch {
+		case errors.Is(err, ErrForbiddenPath):
+			writeErr(w, http.StatusForbidden, "This file cannot be previewed remotely.")
+		case errors.As(err, &tle):
+			writeTooLarge(w, "File is larger than 100 MB.", tle.Size, "")
+		case errors.Is(err, ErrDocTooLarge), errors.Is(err, ErrProjectImageTooLarge):
+			writeTooLarge(w, "File is too large to preview inline.", 0, buildDownloadURL("/remote/api/file/doc", threadID, cleanPath))
+		case errors.Is(err, os.ErrNotExist):
+			writeErr(w, http.StatusNotFound, "File not found.")
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	defer func() { _ = of.Reader.Close() }()
+
+	if of.Size > DownloadFileMaxBytes {
+		writeTooLarge(w, "File is larger than 100 MB.", of.Size, "")
+		return
+	}
+	dlURL := buildDownloadURL("/remote/api/file/doc", threadID, cleanPath)
+	dispName := safeContentDispositionName(of.Name, kind)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+
+	// Generic attachment streaming path for ?download=1.
+	if download && kind != "md" {
+		head, herr := sniffPrefix(of.Reader, 512)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read file.")
+			return
+		}
+		ct := "application/octet-stream"
+		switch kind {
+		case "pdf":
+			if len(head) >= 5 && string(head[:5]) == "%PDF-" {
+				ct = "application/pdf"
+			} else {
+				writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
+				return
+			}
+		case "docx":
+			if len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 0x03 && head[3] == 0x04 {
+				ct = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+			} else {
+				writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+				return
+			}
+		default:
+			if imgMime := sniffAllowedImageMIME(head); imgMime != "" {
+				ct = imgMime
+			}
+		}
+		w.Header().Set("Content-Type", ct)
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(head)
+		if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
+		return
+	}
+
+	switch kind {
+	case "md":
+		if of.Size > MaxDocTextBytes {
+			if !download {
+				writeTooLarge(w, "This file is too large to preview inline — download it to open on your device.", of.Size, dlURL)
+				return
+			}
+			// Stream large Markdown files directly as attachment without buffering into RAM.
+			head, herr := sniffPrefix(of.Reader, 512)
+			if herr != nil {
+				writeErr(w, http.StatusBadRequest, "Could not read file.")
+				return
+			}
+			if bytes.IndexByte(head, 0) >= 0 {
+				writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if of.Size > 0 {
+				w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(head)
+			if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+				_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+			}
+			return
+		}
+		data, rerr := io.ReadAll(io.LimitReader(of.Reader, MaxDocTextBytes+1))
+		if rerr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read document.")
+			return
+		}
+		if int64(len(data)) > MaxDocTextBytes {
+			writeTooLarge(w, "This file is too large to preview inline — download it to open on your device.", int64(len(data)), dlURL)
+			return
+		}
+		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			writeErr(w, http.StatusUnsupportedMediaType, "Document is not valid UTF-8 Markdown.")
+			return
+		}
+		m.mu.Lock()
+		redact := m.prefs.RedactSecrets
+		m.mu.Unlock()
+		text, wasRedacted := RedactText(string(data), redact)
+		if wantJSON && !download {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"name":     path.Base(cleanPath),
+				"size":     len(data),
+				"text":     text,
+				"redacted": wasRedacted,
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if download {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(text))
+	case "pdf":
+		if of.Size > InlineFileMaxBytes {
+			writeTooLarge(w, "This PDF is larger than 10 MB — download it to open on your device.", of.Size, dlURL)
+			return
+		}
+		head, herr := sniffPrefix(of.Reader, 5)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read PDF.")
+			return
+		}
+		if len(head) < 5 || string(head[:5]) != "%PDF-" {
+			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid PDF document.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, dispName))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(head)
+		if rem := InlineFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
+	case "docx":
+		head, herr := sniffPrefix(of.Reader, 4)
+		if herr != nil {
+			writeErr(w, http.StatusBadRequest, "Could not read document.")
+			return
+		}
+		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
+			writeErr(w, http.StatusUnsupportedMediaType, "File is not a valid Word document.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		if of.Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(head)
+		if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
+			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
+		}
+	}
+}
+
+func (m *Manager) handleFiles(w http.ResponseWriter, r *http.Request) {
+	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) > 200 {
+		q = q[:200]
+	}
+	files, err := m.cfg.Host.ListFiles(r.Context(), q)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if files == nil {
+		files = []FileItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+}
+
 func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
 	if !ok {
@@ -1590,7 +2384,10 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		AgentID     string             `json:"agentId"`
 		Text        string             `json:"text"`
 		Images      []RemoteImageInput `json:"images"`
+		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
+		Now         bool               `json:"now"`
+		Interrupt   bool               `json:"interrupt"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -1605,8 +2402,13 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+	files, err := sanitizeRemoteFiles(in.Files)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
 		return
 	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -1647,7 +2449,7 @@ func (m *Manager) handleThreadNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
-	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images)
+	th, err := m.cfg.Host.NewThread(r.Context(), in.AgentID, in.Text, imgs.Images, files)
 	if err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/new", in.AgentID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
@@ -1673,7 +2475,10 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		ID          string             `json:"id"`
 		Text        string             `json:"text"`
 		Images      []RemoteImageInput `json:"images"`
+		Files       []string           `json:"files"`
 		ClientMsgID string             `json:"clientMsgId"`
+		Now         bool               `json:"now"`
+		Interrupt   bool               `json:"interrupt"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		var large *http.MaxBytesError
@@ -1692,8 +2497,13 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "Message text exceeds 256 KiB limit.")
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
-		writeErr(w, http.StatusBadRequest, "Provide a message or at least one image.")
+	files, err := sanitizeRemoteFiles(in.Files)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 && len(files) == 0 {
+		writeErr(w, http.StatusBadRequest, "Provide a message, photo, or file.")
 		return
 	}
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -1733,7 +2543,7 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Device was revoked.")
 		return
 	}
-	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images); err != nil {
+	if err := m.cfg.Host.SendThread(r.Context(), in.ID, in.Text, imgs.Images, files, in.Now || in.Interrupt); err != nil {
 		m.audit.Record(r.Context(), dev.Label, "thread/send", in.ID, "error", err.Error())
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -1746,6 +2556,33 @@ func (m *Manager) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]bool{"ok": true}
 	m.storeIdempotency(dev.ID, idemKey, resp)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopePrompt, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID      string `json:"id"`
+		Waiting int    `json:"waiting"`
+		Send    bool   `json:"send"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting <= 0 {
+		writeErr(w, http.StatusBadRequest, "Missing thread id or waiting id.")
+		return
+	}
+	if err := m.cfg.Host.QueueAction(r.Context(), strings.TrimSpace(in.ID), in.Waiting, in.Send); err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	action := "remove"
+	if in.Send {
+		action = "send"
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "ok", fmt.Sprintf("waiting=%d action=%s", in.Waiting, action))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (m *Manager) handleDiffs(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -73,6 +75,16 @@ func (f *fakeHost) Thread(_ context.Context, id string, redact bool) (ThreadDeta
 	return cp, nil
 }
 
+func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
+	if threadID == "t1" && entryID == 1 && idx == 0 {
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, "image/png", nil
+	}
+	if threadID == "t1" && entryID == 2 && idx == 0 {
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), "image/svg+xml", nil
+	}
+	return nil, "", os.ErrNotExist
+}
+
 func (f *fakeHost) PendingGate(_ context.Context, projectID int64, threadID string, entryID int, _ bool) (GateView, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -97,20 +109,214 @@ func (f *fakeHost) StopThread(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment) (ThreadSummary, error) {
+func (f *fakeHost) RefreshQuota(_ context.Context, id string, _ bool) (ThreadUsageResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.newThreads = append(f.newThreads, agentID+":"+text)
+	pct := 42.0
+	return ThreadUsageResponse{
+		Told: true,
+		Thread: ThreadSummary{
+			ID:     id,
+			Status: "idle",
+			Used:   32000,
+			Size:   200000,
+			Quota: &agent.Quota{Pools: []agent.Pool{{
+				ID:     "plan",
+				Label:  "Plan",
+				Meters: []agent.Meter{{ID: "5h", Label: "5-hour window", Percent: &pct, Status: "ok"}},
+			}}},
+		},
+	}, nil
+}
+
+func (f *fakeHost) SetThreadOption(_ context.Context, id, option, value string, _ bool) (ThreadSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return ThreadSummary{
+		ID:     id,
+		Status: "idle",
+		Options: []agent.Option{{
+			ID:       option,
+			Name:     "Model",
+			Category: "model",
+			Value:    value,
+			Values:   []agent.OptionValue{{Value: value, Name: value}},
+		}},
+	}, nil
+}
+
+func (f *fakeHost) SetThreadAccess(_ context.Context, id, access string, _ bool) (ThreadSummary, error) {
+	if access == agent.Full {
+		return ThreadSummary{}, ErrForbiddenAction
+	}
+	return ThreadSummary{ID: id, Status: "idle", Access: access}, nil
+}
+
+func (f *fakeHost) NewThread(_ context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.newThreads = append(f.newThreads, agentID+":"+text+strings.Join(files, ","))
 	f.sentImages = append(f.sentImages, images...)
 	return ThreadSummary{ID: "t-new", Agent: agentID, Title: text, Status: "starting"}, nil
 }
 
-func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment) error {
+func (f *fakeHost) SendThread(_ context.Context, id, text string, images []ImageAttachment, files []string, now bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sentPrompts = append(f.sentPrompts, id+":"+text)
+	flag := ""
+	if now {
+		flag = "[now]"
+	}
+	f.sentPrompts = append(f.sentPrompts, id+":"+text+strings.Join(files, ",")+flag)
 	f.sentImages = append(f.sentImages, images...)
 	return nil
+}
+
+func (f *fakeHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	action := "take"
+	if send {
+		action = "send"
+	}
+	f.sentPrompts = append(f.sentPrompts, fmt.Sprintf("queue:%s:%d:%s", id, waiting, action))
+	return nil
+}
+
+func (f *fakeHost) ListFiles(_ context.Context, query string) ([]FileItem, error) {
+	all := []FileItem{{Path: "src/app.ts"}, {Path: "README.md"}, {Path: ".env.local", Risky: true}}
+	if query == "" {
+		return all, nil
+	}
+	var out []FileItem
+	for _, it := range all {
+		if strings.Contains(strings.ToLower(it.Path), strings.ToLower(query)) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeHost) ReadProjectImage(_ context.Context, relPath string) ([]byte, error) {
+	switch relPath {
+	case "shots/landing.png":
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, nil
+	case "shots/icon.svg":
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"), nil
+	case "shots/huge.png":
+		return nil, ErrProjectImageTooLarge
+	default:
+		return nil, os.ErrNotExist
+	}
+}
+
+func (f *fakeHost) ReadThreadReferencedImage(_ context.Context, threadID, absPath string) ([]byte, error) {
+	if threadID != "t1" {
+		return nil, os.ErrNotExist
+	}
+	switch absPath {
+	case "/Users/alice/Desktop/Screenshot 2026-12-30 at 15.10.22.png":
+		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, nil
+	case "/Users/alice/Desktop/icon.svg":
+		return []byte("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), nil
+	case "/Users/alice/Desktop/unreferenced.png", "/etc/outside.png":
+		return nil, ErrForbiddenPath
+	default:
+		return nil, os.ErrNotExist
+	}
+}
+
+func (f *fakeHost) ReadDocument(_ context.Context, threadID, filePath string, _ int64) ([]byte, string, error) {
+	if threadID != "" {
+		if threadID == "t1" && filePath == "/Users/alice/Desktop/notes.md" {
+			return []byte("# Notes\n\nAPI key: sk-ant-abcdefghijklmnop1234\n"), "notes.md", nil
+		}
+		return nil, "", ErrForbiddenPath
+	}
+	switch filePath {
+	case "docs/guide.md":
+		return []byte("# Guide\n\ntoken=ghp_123456789012345678901234\n"), "guide.md", nil
+	case "docs/report.pdf":
+		return []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"), "report.pdf", nil
+	case "docs/fake.pdf":
+		return []byte("<html>not a pdf</html>"), "fake.pdf", nil
+	case "docs/spec.docx":
+		return []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}, "spec.docx", nil
+	default:
+		return nil, "", os.ErrNotExist
+	}
+}
+
+func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error) {
+	// Synthetic large/generic fixtures so >10 MiB and >100 MiB tests run instantly in memory.
+	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+	pdfHdr := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")
+	docxHdr := []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}
+	if threadID == "" {
+		switch filePath {
+		case "shots/big.png":
+			return OpenedFile{Name: "big.png", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pngHdr))}, nil
+		case "shots/huge.png":
+			return OpenedFile{Name: "huge.png", Size: DownloadFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pngHdr))}, nil
+		case "docs/big.pdf":
+			return OpenedFile{Name: "big.pdf", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(pdfHdr))}, nil
+		case "docs/big.docx":
+			return OpenedFile{Name: "big.docx", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(docxHdr))}, nil
+		case "exports/archive.zip":
+			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")) )}, nil
+		case "exports/data.csv":
+			return OpenedFile{Name: "data.csv", Size: 8, Reader: io.NopCloser(bytes.NewReader([]byte("a,b\n1,2\n")))}, nil
+		}
+		switch strings.ToLower(filepath.Ext(filePath)) {
+		case ".png", ".jpg", ".jpeg", ".webp", ".svg":
+			b, err := f.ReadProjectImage(ctx, filePath)
+			if err != nil {
+				return OpenedFile{}, err
+			}
+			return OpenedFile{Name: filepath.Base(filePath), Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+		default:
+			b, name, err := f.ReadDocument(ctx, "", filePath, DownloadFileMaxBytes)
+			if err != nil {
+				return OpenedFile{}, err
+			}
+			return OpenedFile{Name: name, Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+		}
+	}
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".svg":
+		b, err := f.ReadThreadReferencedImage(ctx, threadID, filePath)
+		if err != nil {
+			return OpenedFile{}, err
+		}
+		return OpenedFile{Name: filepath.Base(filePath), Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+	default:
+		b, name, err := f.ReadDocument(ctx, threadID, filePath, DownloadFileMaxBytes)
+		if err != nil {
+			return OpenedFile{}, err
+		}
+		return OpenedFile{Name: name, Size: int64(len(b)), Reader: io.NopCloser(bytes.NewReader(b))}, nil
+	}
+}
+
+func (f *fakeHost) SaveUpload(_ context.Context, name string, data []byte) (UploadResult, error) {
+	return UploadResult{Path: ".weft/uploads/" + name, Name: name, Size: len(data)}, nil
+}
+
+func (f *fakeHost) ListFolders(_ context.Context, _ string) (FolderListResponse, error) {
+	return FolderListResponse{
+		Current: "/Users/dev/projects",
+		Parent:  "/Users/dev",
+		CanGoUp: true,
+		Entries: []FolderEntry{{Name: "demo", Path: "/Users/dev/projects/demo"}},
+	}, nil
+}
+
+func (f *fakeHost) CreateProject(_ context.Context, parent, name string) (RemoteState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := parent + "/" + name
+	f.state.Project = &store.Project{ID: 99, Folder: p, Name: name}
+	return f.state, nil
 }
 
 func (f *fakeHost) Diffs(_ context.Context, _ string) ([]RawDiff, error) {
@@ -1045,6 +1251,54 @@ func TestImageValidationStrippingAndRouteBodyLimit(t *testing.T) {
 	}
 }
 
+func TestFilesAgentsAndFoldersAPI(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopePrompt, "phone")
+	hdr := map[string]string{"X-Weft-Remote": "1"}
+
+	if rr := doReq(h, http.MethodGet, "/remote/api/files?q=app", tok, nil, nil); rr.Code != http.StatusOK {
+		t.Fatalf("/remote/api/files = %d (%s)", rr.Code, rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), "src/app.ts") {
+		t.Fatalf("expected src/app.ts in files response: %s", rr.Body.String())
+	}
+	// Traversal / absolute / backslash / >10 files must be rejected cleanly.
+	for _, bad := range [][]string{{"../etc/passwd"}, {"/etc/passwd"}, {"src\\a.ts"}, {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "", "files": bad}, hdr)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bad files %v, got %d (%s)", bad, rr.Code, rr.Body.String())
+		}
+	}
+	// Files-only prompt works when path is valid.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", tok, map[string]any{"id": "t1", "text": "", "files": []string{"src/app.ts"}}, hdr); rr.Code != http.StatusOK {
+		t.Fatalf("files-only send = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// Folder browse works for approve+ scope.
+	if rr := doReq(h, http.MethodGet, "/remote/api/folders", tok, nil, nil); rr.Code != http.StatusOK {
+		t.Fatalf("/remote/api/folders = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// Project create rejects hidden/traversal/slash names.
+	for _, badName := range []string{"", ".hidden", "../escape", "a/b", "a\\b"} {
+		rr := doReq(h, http.MethodPost, "/remote/api/project/create", tok, map[string]string{"parent": "/Users/dev/projects", "name": badName}, hdr)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bad folder name %q, got %d (%s)", badName, rr.Code, rr.Body.String())
+		}
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/project/create", tok, map[string]string{"parent": "/Users/dev/projects", "name": "new-app"}, hdr); rr.Code != http.StatusOK {
+		t.Fatalf("project create = %d (%s)", rr.Code, rr.Body.String())
+	}
+	// External file upload rejects traversal/blocked executables and accepts safe files.
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "payload.exe", "data": "AA=="}, hdr); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for blocked exe upload, got %d", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "../evil.txt", "data": "AA=="}, hdr); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for traversal upload, got %d", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/file/upload", tok, map[string]string{"name": "notes.md", "data": "aGVsbG8="}, hdr); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), ".weft/uploads/notes.md") {
+		t.Fatalf("safe upload = %d (%s)", rr.Code, rr.Body.String())
+	}
+}
+
 func TestSubagentStripAndNoRemoteSpawn(t *testing.T) {
 	mgr, _, host, _, _ := newTestEnv(t)
 	h := mgr.Handler()
@@ -1268,5 +1522,373 @@ func TestTailscaleFunnelRefusalPortConflictAndSiblings(t *testing.T) {
 		if strings.TrimSpace(string(out)) != `{"ok":true}` {
 			t.Fatalf("stderr leaked into stdout: %q", string(out))
 		}
+	}
+}
+
+func TestThreadUsageRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Missing CSRF header -> 403.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": "t1"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF header, got %d", rr.Code)
+	}
+	// Missing thread id -> 400.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": ""}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty id, got %d", rr.Code)
+	}
+	// Read scope succeeds with CSRF header and returns real quota/context fields.
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/usage", readTok, map[string]string{"id": "t1"}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var out ThreadUsageResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode usage response: %v", err)
+	}
+	if !out.Told || out.Thread.ID != "t1" || out.Thread.Size != 200000 || out.Thread.Quota == nil || len(out.Thread.Quota.Pools) != 1 {
+		t.Fatalf("unexpected usage payload: %+v", out)
+	}
+}
+
+func TestThreadOptionAndAccessRoutes(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	approveTok, _ := pairAndApprove(t, mgr, ScopeApprove, "approver")
+	promptTok, _ := pairAndApprove(t, mgr, ScopePrompt, "prompter")
+
+	// Read scope cannot mutate option or access.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/option", readTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/option = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", readTok, map[string]string{"id": "t1", "access": "ask"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/access = %d, want 403", rr.Code)
+	}
+
+	// CSRF required.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/option", approveTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/option = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": "ask"}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/access = %d, want 403", rr.Code)
+	}
+
+	// full access is hard-denied even for ScopePrompt.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", promptTok, map[string]string{"id": "t1", "access": "full"}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("prompt /thread/access full = %d, want 403", rr.Code)
+	}
+
+	// Invalid access -> 400.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": "yolo"}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid /thread/access = %d, want 400", rr.Code)
+	}
+
+	// Valid ask/risky and option succeed for ScopeApprove and return updated ThreadSummary.
+	for _, acc := range []string{"ask", "risky"} {
+		rr := doReq(h, http.MethodPost, "/remote/api/thread/access", approveTok, map[string]string{"id": "t1", "access": acc}, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("approve /thread/access %s = %d: %s", acc, rr.Code, rr.Body.String())
+		}
+		var sum ThreadSummary
+		if err := json.Unmarshal(rr.Body.Bytes(), &sum); err != nil || sum.Access != acc {
+			t.Fatalf("unexpected access summary: %+v err=%v", sum, err)
+		}
+	}
+	rr := doReq(h, http.MethodPost, "/remote/api/thread/option", approveTok, map[string]string{"id": "t1", "option": "model", "value": "sonnet-4"}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("approve /thread/option = %d: %s", rr.Code, rr.Body.String())
+	}
+	var sum ThreadSummary
+	if err := json.Unmarshal(rr.Body.Bytes(), &sum); err != nil || len(sum.Options) != 1 || sum.Options[0].Value != "sonnet-4" {
+		t.Fatalf("unexpected option summary: %+v err=%v", sum, err)
+	}
+}
+
+func TestThreadInterruptAndQueueRoutes(t *testing.T) {
+	mgr, _, fake, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	approveTok, _ := pairAndApprove(t, mgr, ScopeApprove, "approver")
+	promptTok, _ := pairAndApprove(t, mgr, ScopePrompt, "prompter")
+
+	// Queue requires ScopePrompt and CSRF header.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", readTok, map[string]any{"id": "t1", "waiting": 1, "send": true}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("read /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", approveTok, map[string]any{"id": "t1", "waiting": 1, "send": false}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("approve /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 1, "send": true}, map[string]string{CSRFHeader: ""}); rr.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF /thread/queue = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 0, "send": true}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid waiting id /thread/queue = %d, want 400", rr.Code)
+	}
+
+	// Send with now: true forwards interrupt flag.
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", promptTok, map[string]any{"id": "t1", "text": "stop that", "now": true}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("send now=true = %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 7, "send": true}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("queue send = %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 8, "send": false}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("queue remove = %d: %s", rr.Code, rr.Body.String())
+	}
+
+	fake.mu.Lock()
+	got := strings.Join(fake.sentPrompts, "|")
+	fake.mu.Unlock()
+	for _, want := range []string{"t1:stop that[now]", "queue:t1:7:send", "queue:t1:8:take"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in sentPrompts %q", want, got)
+		}
+	}
+}
+
+func TestThreadImageRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=0", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /thread/image = %d, want 401", rr.Code)
+	}
+	// Invalid index -> 400.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=-1", readTok, nil, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("negative idx = %d, want 400", rr.Code)
+	}
+	// Out of range -> 404.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=9", readTok, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("missing idx = %d, want 404", rr.Code)
+	}
+	// SVG payload rejected -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=2&idx=0", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg /thread/image = %d, want 415", rr.Code)
+	}
+	// Valid PNG -> 200 with strict headers.
+	rr := doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&entryId=1&idx=0", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
+	}
+}
+
+func TestFileRawRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/landing.png", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /file/raw = %d, want 401", rr.Code)
+	}
+	// Traversal, absolute, and backslash paths -> 400.
+	for _, bad := range []string{"", "../secret.png", "shots/../../etc/passwd", "/etc/passwd", "shots\\landing.png", "./shots/landing.png", "shots/"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusBadRequest {
+			t.Fatalf("bad path %q = %d, want 400", bad, rr.Code)
+		}
+	}
+	// Risky path -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=.env.local", readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("risky path = %d, want 403", rr.Code)
+	}
+	// Missing file -> 404.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/missing.png", readTok, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("missing path = %d, want 404", rr.Code)
+	}
+	// Oversized -> 413.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/huge.png", readTok, nil, nil); rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized = %d, want 413", rr.Code)
+	}
+	// SVG payload rejected -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/icon.svg", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg /file/raw = %d, want 415", rr.Code)
+	}
+	// Valid PNG -> 200 with strict headers.
+	rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/landing.png", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
+	}
+}
+
+func TestFileRawThreadReferencedRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Thread-referenced PNG in $HOME (with spaces) -> 200 with strict headers.
+	ref := "/Users/alice/Desktop/Screenshot 2026-12-30 at 15.10.22.png"
+	rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(ref), readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("referenced png = %d: %s", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff header")
+	}
+	if rr.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing private, no-store header")
+	}
+	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing sandbox CSP header")
+	}
+	// Unreferenced PNG in $HOME -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/unreferenced.png"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("unreferenced png = %d, want 403", rr.Code)
+	}
+	// Path outside $HOME -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/etc/outside.png"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("outside home = %d, want 403", rr.Code)
+	}
+	// Dotdir / risky paths -> 403.
+	for _, blocked := range []string{"/Users/alice/.ssh/key.png", "/Users/alice/.aws/creds.png", "/Users/alice/Desktop/.env.local"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(blocked), readTok, nil, nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("blocked path %q = %d, want 403", blocked, rr.Code)
+		}
+	}
+	// Relative / traversal / backslash paths -> 400.
+	for _, bad := range []string{"shots/landing.png", "/Users/alice/../etc/passwd", "/Users/alice\\Desktop\\a.png"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusBadRequest {
+			t.Fatalf("bad abs path %q = %d, want 400", bad, rr.Code)
+		}
+	}
+	// SVG -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/icon.svg"), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("svg = %d, want 415", rr.Code)
+	}
+}
+
+func TestFileDocRoute(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	readTok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+
+	// Unauthenticated -> 401.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/guide.md", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth /file/doc = %d, want 401", rr.Code)
+	}
+	// Valid .md JSON -> 200 redacted.
+	rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/guide.md&format=json", readTok, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("md json = %d: %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "ghp_") {
+		t.Fatalf("expected secret redacted, got %s", rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"redacted":true`) {
+		t.Fatalf("expected redacted:true, got %s", rr.Body.String())
+	}
+	// Valid thread-referenced .md in $HOME -> 200 redacted.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/notes.md")+"&format=json", readTok, nil, nil)
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "sk-ant-") {
+		t.Fatalf("thread md = %d %s", rr.Code, rr.Body.String())
+	}
+	// Unreferenced $HOME .md -> 403.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/Desktop/secret.md"), readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("unreferenced md = %d, want 403", rr.Code)
+	}
+	// Valid .pdf -> 200 inline application/pdf with strict headers.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/report.pdf", readTok, nil, nil)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("valid pdf = %d ct=%q", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "inline;") {
+		t.Fatalf("pdf disposition = %q, want inline", rr.Header().Get("Content-Disposition"))
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" || rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatal("missing security headers on pdf")
+	}
+	// Fake .pdf with wrong magic bytes -> 415.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/fake.pdf", readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("fake pdf = %d, want 415", rr.Code)
+	}
+	// Valid .docx -> 200 ALWAYS attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/spec.docx", readTok, nil, nil)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+		t.Fatalf("valid docx = %d ct=%q", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("docx disposition = %q, want attachment", rr.Header().Get("Content-Disposition"))
+	}
+	// Disallowed extensions (.html, .svg) without download=1 -> 415.
+	for _, bad := range []string{"docs/page.html", "docs/icon.svg", "docs/run.js"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(bad), readTok, nil, nil); rr.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("disallowed doc %q = %d, want 415", bad, rr.Code)
+		}
+	}
+	// Image >10 MiB inline -> 413 JSON with too_large + downloadUrl; ?download=1 -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/big.png", readTok, nil, nil)
+	if rr.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rr.Body.String(), `"code":"too_large"`) || !strings.Contains(rr.Body.String(), `"downloadUrl"`) {
+		t.Fatalf("big png inline = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/big.png&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") || rr.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("big png download = %d cd=%q ct=%q", rr.Code, rr.Header().Get("Content-Disposition"), rr.Header().Get("Content-Type"))
+	}
+	// PDF >10 MiB inline -> 413 JSON; ?download=1 -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.pdf", readTok, nil, nil)
+	if rr.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rr.Body.String(), `"code":"too_large"`) {
+		t.Fatalf("big pdf inline = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.pdf&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") || rr.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("big pdf download = %d cd=%q ct=%q", rr.Code, rr.Header().Get("Content-Disposition"), rr.Header().Get("Content-Type"))
+	}
+	// DOCX >10 MiB -> 200 attachment.
+	rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path=docs/big.docx&download=1", readTok, nil, nil)
+	if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("big docx download = %d cd=%q", rr.Code, rr.Header().Get("Content-Disposition"))
+	}
+	// File >100 MiB -> 413 even with download=1.
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/raw?path=shots/huge.png&download=1", readTok, nil, nil); rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("huge png download = %d, want 413", rr.Code)
+	}
+	// Generic non-risky files (.zip, .csv) with download=1 -> 200 attachment application/octet-stream + nosniff + sandbox.
+	for _, gen := range []string{"exports/archive.zip", "exports/data.csv"} {
+		rr = doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(gen)+"&download=1", readTok, nil, nil)
+		if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment;") {
+			t.Fatalf("generic download %q = %d ct=%q cd=%q", gen, rr.Code, rr.Header().Get("Content-Type"), rr.Header().Get("Content-Disposition"))
+		}
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" || rr.Header().Get("Content-Security-Policy") != "sandbox" {
+			t.Fatalf("missing security headers on %q", gen)
+		}
+	}
+	// Risky / dotdir files still blocked with 403 even with download=1.
+	for _, blocked := range []string{".env", "certs/server.pem"} {
+		if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?path="+url.QueryEscape(blocked)+"&download=1", readTok, nil, nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("risky download %q = %d, want 403", blocked, rr.Code)
+		}
+	}
+	if rr := doReq(h, http.MethodGet, "/remote/api/file/doc?threadId=t1&path="+url.QueryEscape("/Users/alice/.ssh/id_rsa")+"&download=1", readTok, nil, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("ssh key download = %d, want 403", rr.Code)
 	}
 }

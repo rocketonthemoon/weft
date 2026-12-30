@@ -530,7 +530,7 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
   assert.match(interactive, /button “Send”/);
   assert.doesNotMatch(interactive, /nothing yet/);
 
-  // Inject controls for <select multiple>, add on email input, inner-pane scroll, and ID-rotation diff
+  // Inject controls for <select multiple>, add on email input, inner-pane scroll, compact read, and ID-rotation/state-change diffs
   await page("Book").locator("body").evaluate((body) => {
     const box = document.createElement("div");
     box.id = "pr2-extra";
@@ -538,9 +538,21 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
       <label>Extras <select id="extras" multiple><option>Alpha</option><option>Beta</option><option>Gamma</option></select></label>
       <label>Email <input id="mail" type="email" value="a@b"></label>
       <div id="pane" style="height:80px;overflow:auto"><button id="pane-top">inner top</button><div style="height:400px"></div><p>inner bottom</p></div>
-      <div id="rot-wrap"><button id="rot-btn">Same label</button><span id="rot-status">v1</span></div>`;
+      <div id="rot-wrap"><button id="rot-btn">Same label</button><span id="rot-status">v1</span></div>
+      <div id="compact-sample"><div><div><ul role="list"><li role="listitem"><p>${"Long prose sentence for compact mode truncation. ".repeat(6)}</p><p>·</p><p>Repeated line</p><p>Repeated line</p><img alt="banner" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="><div role="alert">Inline error</div></li></ul></div></div></div>
+      <button id="state-btn">Toggle me</button>`;
     body.appendChild(box);
   });
+
+  // page_read mode:"compact" is shorter than "full" while keeping headings, controls, and errors
+  const fullRead = await ask('tool page_read {"page":"/book.html","mode":"full"}');
+  const compactRead = await ask('tool page_read {"page":"/book.html","mode":"compact"}');
+  assert.ok(compactRead.length < fullRead.length, `expected compact (${compactRead.length}) < full (${fullRead.length})`);
+  assert.match(compactRead, /heading 1 “Book a trip”/);
+  assert.match(compactRead, /button “Send”/);
+  assert.match(compactRead, /Inline error/);
+  assert.doesNotMatch(compactRead, /\] listitem/);
+  assert.doesNotMatch(compactRead, /\] image/);
 
   const { of } = await names("/book.html");
   // <select multiple> keeps previous selections
@@ -575,6 +587,14 @@ test("PR-2 page tools: pagination, modes, multi-select, inner scroll, ID rotatio
   assert.match(rotDiff, /v2/);
   assert.match(rotDiff, /refreshed IDs/);
   assert.doesNotMatch(rotDiff, /Not there any more:[\s\S]*Same label/);
+
+  // Same-[id] element changing state appears only under New or changed, not Not there any more
+  await page("Book").locator("#state-btn").evaluate((b) => {
+    b.onclick = () => { b.disabled = true; };
+  });
+  const stateDiff = await steps("/book.html", { do: "click", element: of("“Toggle me”") });
+  assert.match(stateDiff, /New or changed on the page:[\s\S]*Toggle me.*can't be used now/);
+  assert.doesNotMatch(stateDiff, /Not there any more:[\s\S]*Toggle me/);
 
   // page_run safe serializer (BigInt, DOM node, circular)
   const serialized = await ask('tool page_run {"page":"/book.html","code":"const o = { n: 123n, el: document.querySelector(\\"#out\\") }; o.self = o; return o;"}');
@@ -686,13 +706,14 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   const futureLog = await ask('tool page_log {"page":"/book.html","since":"2099-01-01T00:00:00.000Z"}');
   assert.match(futureLog, /logged nothing/);
 
-  // page_run syntax errors, runtime throws, and console.error do NOT leak into page_log
+  // page_run syntax errors and runtime throws do NOT leak into page_log, while console.error IS captured
   assert.match(await ask('tool page_run {"page":"/book.html","code":"this is invalid syntax ((("}'), /SyntaxError|Unexpected/);
   assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"pr4-run-throw\\")"}'), /pr4-run-throw/);
   await ask('tool page_run {"page":"/book.html","code":"console.error(\\"pr4-run-console-err\\"); return 1"}');
+  await until(async () => /pr4-run-console-err/.test(await ask('tool page_log {"page":"/book.html"}')), "pr4-run-console-err recorded");
   const afterRunLog = await ask('tool page_log {"page":"/book.html"}');
   assert.doesNotMatch(afterRunLog, /pr4-run-throw/);
-  assert.doesNotMatch(afterRunLog, /pr4-run-console-err/);
+  assert.match(afterRunLog, /error: pr4-run-console-err/);
 
   // Reload persistence: logs survive a frame reload (persistent origin+path+search slot key)
   await ask('tool page_open {"page":"/book.html"}');
