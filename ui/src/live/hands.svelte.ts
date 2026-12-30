@@ -230,17 +230,18 @@ export class Hands {
   }
 
   #lockKey(m: Errand): string {
+    const c = this.#weft.canvas();
     if (m.what === "open") {
       const raw = (m.in.page ?? "/").trim() || "/";
       const u = this.#address(raw);
-      const c = this.#weft.canvas();
       const match: PageMatch = m.in.match ?? (u.search ? "exact" : "path");
-      const key = pageKey(u.href, c.routes, match);
-      const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === key)?.id);
-      return there ? there.name : `open:${key}`;
+      return `slot:${pageKey(u.href, c.routes, match)}`;
     }
     try {
-      return this.#find(m, false);
+      const name = this.#find(m, false);
+      const frame = c.frames.find((f) => f.name === name);
+      const board = frame ? c.artboards.find((a) => a.id === frame.artboard) : undefined;
+      return board ? `slot:${board.path}` : name;
     } catch {
       return m.in.page ? `page:${m.in.page}` : `thread:${m.thread}`;
     }
@@ -334,6 +335,8 @@ export class Hands {
 
   async #act(name: string, m: { kind: "click" | "text" | "keys" | "hover" | "rightClick" | "drag" | "wheel"; x?: number; y?: number; count?: number; text?: string; element?: Target; add?: boolean; from?: { x: number; y: number }; to?: { x: number; y: number }; deltaX?: number; deltaY?: number }) {
     const run = async () => {
+      if (!this.#frame(name)) throw new No("The page is not on the canvas any more.");
+      if (this.pages[name]?.taken) throw new Taken(name);
       // Keys go where the focus is, so the page borrows it. Whoever writes somewhere else gets it back with their next key.
       const el = document.activeElement as HTMLElement | null;
       const outside = (el as HTMLIFrameElement | null)?.name !== name;
@@ -408,6 +411,9 @@ export class Hands {
       if (use.taken) throw new Taken(name);
       const { deltaX, deltaY } = parseWheel(hasDir ? s.text : "down");
       return this.#act(name, { kind: "wheel", x, y, deltaX, deltaY });
+    }
+    if (s.do !== "click" && s.do !== "double" && s.do !== "hover" && s.do !== "rightClick" && s.do !== "type" && s.do !== "add") {
+      throw new No(`Unknown step action “${s.do}”.`);
     }
     const isValueStep = s.do === "type" || s.do === "add";
     const tgt = targetOf(s, !isValueStep);
@@ -524,11 +530,17 @@ export class Hands {
         let rect: { x: number; y: number; width: number; height: number } | undefined;
         if (rawEl) {
           if (/^css:/i.test(rawEl)) selector = rawEl.slice(4).trim();
-          else if (/[.#[: >+~=]/.test(rawEl)) selector = rawEl;
-          else {
+          else if (!/^f\d+:/i.test(rawEl) && /[.#[: >+~=]/.test(rawEl)) selector = rawEl;
+          else if (viewport) {
+            const selRes = (await this.#shell!.ask(name, "selectorOf", rawEl).catch(() => null)) as { selector?: string; no?: string } | null;
+            if (selRes?.selector) selector = selRes.selector;
+            else throw new No(selRes?.no ?? "Pass a CSS selector for element when capturing at a custom viewport.");
+          } else {
             const b = (await this.#shell!.ask(name, "rect", rawEl).catch(() => null)) as { x?: number; y?: number; width?: number; height?: number; no?: string } | null;
             if (b && !b.no && typeof b.width === "number" && typeof b.height === "number" && b.width > 0 && b.height > 0) {
               rect = { x: b.x ?? 0, y: b.y ?? 0, width: b.width, height: b.height };
+            } else if (/^f\d+:/i.test(rawEl)) {
+              throw new No(b?.no ?? `Could not find element ${rawEl}.`);
             } else {
               selector = rawEl;
             }
@@ -691,12 +703,33 @@ export class Hands {
     const rawPath = (raw.startsWith("http://") || raw.startsWith("https://")
       ? raw.replace(/^https?:\/\/[^/?#]*/i, "")
       : raw.startsWith("/") ? raw : `/${raw}`).split(/[?#]/)[0];
-    const normalizedTraversal = /(^|\/)(\.\.|%2e%2e)(\/|$)/i.test(rawPath);
+    let decodedPath = rawPath;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const next = decodeURIComponent(decodedPath);
+        if (next === decodedPath) break;
+        decodedPath = next;
+      } catch {
+        break;
+      }
+    }
+    const normalizedTraversal = /(^|\/)\.\.(\/|$)/.test(decodedPath.replace(/\\/g, "/"));
     const traversalNote = normalizedTraversal ? ` Note: path "${raw}" was normalized to "${requested}".` : "";
     const match: PageMatch = m.in.match ?? (u.search ? "exact" : "path");
     const c = this.#weft.canvas();
     const key = pageKey(u.href, c.routes, match);
-    const there = c.frames.find((f) => f.artboard === c.artboards.find((a) => a.path === key)?.id);
+    const exactBoard = c.artboards.find((a) => a.path === key);
+    let preBoard = exactBoard;
+    if (!preBoard && match === "exact" && key.includes("?")) {
+      const variants = c.artboards.filter((a) => a.path.includes("?"));
+      if (variants.length >= MAX_QUERY_VARIANTS) {
+        const base = pagePath(u.href, c.routes);
+        preBoard = c.artboards.find((a) => a.path === base)
+          ?? c.artboards.find((a) => a.path.startsWith(`${base}?`))
+          ?? variants[0];
+      }
+    }
+    const there = preBoard ? c.frames.find((f) => f.artboard === preBoard.id) : undefined;
     const tookThere = there ? !this.pages[there.name] : false;
     if (there) this.#take(there.name, m);
     let a: Artboard;

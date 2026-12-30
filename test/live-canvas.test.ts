@@ -137,3 +137,18 @@ test("removeArtboard, keep, and canvasOf round-trip query-keyed artboards cleanl
   removeArtboard(c, v1.id);
   assert.equal(c.more.filter((p) => p.path === "/?v=1").length, 1);
 });
+
+test("moved does not corrupt frame.path on automatic redirect", () => {
+  const origin = "http://localhost:3000";
+  const c = emptyCanvas(origin);
+  const home = addPage(c, `${origin}/`);
+  const about = addPage(c, `${origin}/about`);
+  const homeFrame = c.frames.find((f) => f.artboard === home.id)!;
+
+  assert.equal(moved(c, homeFrame.name, `${origin}/about`, "About", false), undefined);
+  assert.equal(homeFrame.path, "/");
+
+  const switched = moved(c, homeFrame.name, `${origin}/about`, "About", true);
+  assert.equal(switched?.id, about.id);
+  assert.equal(homeFrame.path, "/about");
+});

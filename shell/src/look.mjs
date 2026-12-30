@@ -65,6 +65,23 @@ export function look(area) {
     extra.push(`svg ${[svg.getAttribute("viewBox") && `viewBox="${svg.getAttribute("viewBox").slice(0, 30)}"`, ps.fill && `fill ${ps.fill.slice(0, 30)}`, ps.stroke && ps.stroke !== "none" && `stroke ${ps.stroke.slice(0, 30)}`].filter(Boolean).join(" ")}`);
   }
   try {
+    const splitSel = (selector) => {
+      const out = [""];
+      let deep = 0;
+      let quote = "";
+      let esc = false;
+      for (const c of String(selector ?? "")) {
+        if (esc) { out[out.length - 1] += c; esc = false; continue; }
+        if (c === "\\") { out[out.length - 1] += c; esc = true; continue; }
+        if (quote) { out[out.length - 1] += c; if (c === quote) quote = ""; continue; }
+        if (c === '"' || c === "'") { out[out.length - 1] += c; quote = c; continue; }
+        if (c === "(" || c === "[") deep++;
+        else if (c === ")" || c === "]") deep = Math.max(0, deep - 1);
+        if (c === "," && !deep) out.push("");
+        else out[out.length - 1] += c;
+      }
+      return out.map((s) => s.trim()).filter(Boolean);
+    };
     const weight = (sel) => (sel.match(/#[\w-]+/g)?.length ?? 0) * 1e6 + (sel.match(/\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:)[\w-]+/g)?.length ?? 0) * 1e3 + (sel.match(/(?:^|[\s>+~(])[a-z][\w-]*/gi)?.length ?? 0);
     const hits = [];
     let seen = 0;
@@ -72,8 +89,9 @@ export function look(area) {
       for (const r of list) {
         if (++seen > 4000) return;
         if (r instanceof CSSStyleRule) {
+          if (!r.selectorText) continue;
           let w = -1;
-          for (const sel of r.selectorText.split(",")) try { if (best.matches(sel.trim())) w = Math.max(w, weight(sel)); } catch { /* ::before and the like */ }
+          for (const sel of splitSel(r.selectorText)) try { if (best.matches(sel)) w = Math.max(w, weight(sel)); } catch { /* ::before and the like */ }
           if (w >= 0) hits.push({ r, w, order: hits.length });
         } else if (r.cssRules && (!(r instanceof CSSMediaRule) || matchMedia(r.conditionText).matches)) read(r.cssRules);
       }
@@ -85,7 +103,7 @@ export function look(area) {
       let top;
       for (const h of hits) if (h.r.style.getPropertyValue(prop) && (!top || h.w >= top.w)) top = h;
       if (!top) continue;
-      winners.set(top.r.selectorText.slice(0, 60), 1);
+      winners.set(String(top.r.selectorText ?? "").slice(0, 60), 1);
       for (const [, name] of top.r.style.getPropertyValue(prop).matchAll(/var\((--[\w-]+)/g)) tokens.set(name, getComputedStyle(best).getPropertyValue(name).trim().slice(0, 24));
     }
     if (winners.size) extra.push(`rule ${[...winners.keys()].slice(0, 3).join(" | ")}`);

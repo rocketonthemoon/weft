@@ -143,7 +143,7 @@ class Page {
     this.#blocked = false;
     let late;
     const loaded = this.contents.loadURL(address).catch((e) => {
-      this.signal.throwIfAborted();
+      if (this.signal.aborted) return;
       if (e.code !== "ERR_ABORTED") throw new Trouble(`${name} does not load. Does the app still run?`); // aborted: it went on to another page by itself
     });
     await Promise.race([loaded, new Promise((ok) => { late = setTimeout(ok, 30_000); })]);

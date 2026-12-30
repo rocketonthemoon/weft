@@ -44,7 +44,7 @@ export function parseExplicitBlock(lang: string, raw: string): { title: string; 
       return null;
     }
   }
-  const fm = trimmed.match(/^(?:---\r?\n)?([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  const fm = trimmed.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
   if (fm && fm[1].trim().split(/\r?\n/).every((l) => !l.trim() || /^[a-zA-Z_][a-zA-Z0-9_-]*:\s*/.test(l))) {
     const meta = fm[1];
     const body = fm[2].trim();
@@ -113,7 +113,7 @@ export function extractArtifacts(entries: Entry[]): Artifact[] {
           body: e.text.trim(),
           path: refPath,
           entryId: e.id,
-          requestFeedback: FEEDBACK_RE.test(e.text) || (kind === "plan" && !superseded),
+          requestFeedback: FEEDBACK_RE.test(e.text),
           superseded,
         });
       }
@@ -121,14 +121,17 @@ export function extractArtifacts(entries: Entry[]): Artifact[] {
     }
 
     if (e.tool?.files?.length) {
-      const md = e.tool.files.find((f) => /(?:^|\/)(?:artifacts?|brain|plans?)\/.*\.md$/i.test(f.path));
+      const md = e.tool.files.find((f) => /(?:^|\/)(?:artifacts?|brain|plans?)\/.*\.md$/i.test(f.path.replaceAll("\\", "/")));
       if (md && !out.some((a) => a.path === md.path)) {
-        const base = md.path.split(/[\\/]/).at(-1)!.replace(/\.md$/i, "");
+        const norm = md.path.replaceAll("\\", "/");
+        const name = norm.split("/").at(-1)!;
+        const base = name.replace(/\.md$/i, "");
+        const urlPath = encodeURI(norm.startsWith("/") ? norm : `/${norm}`).replace(/\(/g, "%28").replace(/\)/g, "%29");
         out.push({
           id: `t${e.id}`,
           title: base,
           kind: classify(base, ""),
-          body: `Referenced artifact: [${md.path.split(/[\\/]/).at(-1)}](file://${md.path.startsWith("/") ? "" : "/"}${md.path})`,
+          body: `Referenced artifact: [${name}](file://${urlPath})`,
           path: md.path,
           entryId: e.id,
           requestFeedback: false,

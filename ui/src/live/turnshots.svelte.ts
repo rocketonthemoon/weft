@@ -15,9 +15,22 @@ const load = async (data: string) => {
   return image;
 };
 
+const pairImages = new WeakMap<Pair, Promise<[HTMLImageElement, HTMLImageElement]>>();
+const loadPair = (pair: Pair) => {
+  let cached = pairImages.get(pair);
+  if (!cached) {
+    cached = Promise.all([load(pair.before), load(pair.after)]).catch((err) => {
+      pairImages.delete(pair);
+      throw err;
+    });
+    pairImages.set(pair, cached);
+  }
+  return cached;
+};
+
 /** Draws a pair into a canvas as one of the modes. Returns how many pixels changed. */
 export async function paint(canvas: HTMLCanvasElement, pair: Pair, mode: Mode, split = 50) {
-  const [a, b] = await Promise.all([load(pair.before), load(pair.after)]);
+  const [a, b] = await loadPair(pair);
   const [width, height] = [Math.max(a.naturalWidth, b.naturalWidth), Math.max(a.naturalHeight, b.naturalHeight)];
   [canvas.width, canvas.height] = [width, height];
   const pen = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -50,6 +63,8 @@ export async function paint(canvas: HTMLCanvasElement, pair: Pair, mode: Mode, s
   return null;
 }
 
+export interface PendingShot { thread: string; projectId: number; frame: string; path: string; seq: number; before: string }
+
 export class TurnShots {
   /** The pair that can be looked at. */
   pair = $state.raw<Pair | null>(null);
@@ -57,33 +72,60 @@ export class TurnShots {
   split = $state(50);
   /** Whether the overlay is on the page. */
   on = $state(false);
-  /** How many pixels the last diff found, once it was drawn. */
+  /** How many pixels the last diff found in diff mode, once it was drawn. */
   changed = $state<number | null>(null);
-  #begun: { thread: string; frame: string; path: string; before: string } | null = null;
+  /** Cached diff pixel count for the current pair, kept independent of the active mode. */
+  diffChanged = $state<number | null>(null);
+  #pending = new Map<string, PendingShot>();
 
-  begin(thread: string, frame: string, path: string, before: string | null) {
-    this.#begun = before && before.length <= MOST ? { thread, frame, path, before } : null;
+  begin(thread: string, projectId: number, frame: string, path: string, seq: number, before: string | null) {
+    if (!before || before.length > MOST) {
+      this.#pending.delete(thread);
+      return;
+    }
+    this.#pending.set(thread, { thread, projectId, frame, path, seq, before });
   }
 
-  finish(thread: string, after: string | null) {
-    const b = this.#begun;
-    if (!b || b.thread !== thread) return;
-    this.#begun = null;
+  pending(thread: string): PendingShot | null {
+    return this.#pending.get(thread) ?? null;
+  }
+
+  discard(thread: string, seq?: number) {
+    if (seq === undefined) {
+      this.#pending.delete(thread);
+      return;
+    }
+    const cur = this.#pending.get(thread);
+    if (cur && cur.seq === seq) this.#pending.delete(thread);
+  }
+
+  finish(thread: string, projectId: number, seq: number, after: string | null) {
+    const b = this.#pending.get(thread);
+    if (!b || b.projectId !== projectId || b.seq !== seq) return;
+    this.#pending.delete(thread);
     if (!after || after.length > MOST) return;
-    this.pair = { ...b, after };
+    this.pair = { thread: b.thread, frame: b.frame, path: b.path, before: b.before, after };
     this.changed = null;
+    this.diffChanged = null;
     this.mode = "split";
   }
 
+  clearPair() {
+    [this.pair, this.on, this.changed, this.diffChanged] = [null, false, null, null];
+  }
+
   clear() {
-    [this.#begun, this.pair, this.on, this.changed] = [null, null, false, null];
+    this.#pending.clear();
+    this.clearPair();
   }
 
   /** The changed pixels in red over the page, as a picture to send, and how many there are. */
   async diffPicture(): Promise<{ data: string; changed: number; width: number; height: number; box: { x: number; y: number; width: number; height: number } | null } | null> {
-    if (!this.pair) return null;
+    const p = this.pair;
+    if (!p) return null;
     const canvas = document.createElement("canvas");
-    const d = await paint(canvas, this.pair, "diff");
+    const d = await paint(canvas, p, "diff");
+    if (d && this.pair === p) this.diffChanged = d.changed;
     return d ? { data: canvas.toDataURL("image/png").split(",")[1], changed: d.changed, width: canvas.width, height: canvas.height, box: d.box } : null;
   }
 }

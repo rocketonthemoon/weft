@@ -124,6 +124,20 @@ function isTableSep(line: string): boolean {
   return parts.length > 0 && parts.every((c) => cellSep.test(c));
 }
 
+function matchFenceOpen(line: string): { fence: string; lang: string } | null {
+  const m = line.match(/^\s*(`{3,}|~{3,})\s*([\w-]*)/);
+  return m ? { fence: m[1], lang: m[2] } : null;
+}
+
+function isFenceClose(line: string, fence: string): boolean {
+  const t = line.trimStart();
+  if (!t.startsWith(fence)) return false;
+  const ch = fence[0];
+  let n = 0;
+  while (n < t.length && t[n] === ch) n++;
+  return n >= fence.length && !t.slice(n).trim();
+}
+
 /** Reads a text that grows: what was read and can't change any more is kept, with the same objects, so nothing is drawn again. */
 export function growing() {
   let done = ""; // up to an empty line outside of code, with something after it that begins a new part
@@ -131,15 +145,32 @@ export function growing() {
   return (s: string): Block[] => {
     if (!s.startsWith(done)) [done, kept] = ["", []];
     const rest = s.slice(done.length);
-    let [at, cut, fence] = [0, 0, ""];
+    let [at, cut, fence, inCarousel, innerFence] = [0, 0, "", false, ""];
     for (;;) {
       const end = rest.indexOf("\n", at);
       if (end < 0) break;
       const line = rest.slice(at, end);
-      const f = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-      if (fence) { if (line.trimStart().startsWith(fence)) { fence = ""; cut = end + 1; } }
-      else if (f) fence = f;
-      else if (!line.trim() && /^[^\s\-*+\d>]/.test(rest.slice(end + 1, end + 2))) cut = end + 1; // a list or quote goes on over empty lines
+      if (fence) {
+        if (inCarousel && innerFence) {
+          if (isFenceClose(line, innerFence)) innerFence = "";
+        } else if (isFenceClose(line, fence)) {
+          fence = "";
+          inCarousel = false;
+          cut = end + 1;
+        } else if (inCarousel) {
+          const inner = matchFenceOpen(line);
+          if (inner) innerFence = inner.fence;
+        }
+      } else {
+        const open = matchFenceOpen(line);
+        if (open) {
+          fence = open.fence;
+          inCarousel = open.lang.toLowerCase() === "carousel";
+          innerFence = "";
+        } else if (!line.trim() && /^[^\s\-*+\d>]/.test(rest.slice(end + 1, end + 2))) {
+          cut = end + 1; // a list or quote goes on over empty lines
+        }
+      }
       at = end + 1;
     }
     if (cut) {
@@ -156,18 +187,20 @@ export function parseCarousel(text: string): Block[][] {
   let cur: string[] = [];
   let inner = "";
   for (const line of text.split("\n")) {
-    const f = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
     if (inner) {
-      if (line.trimStart().startsWith(inner)) inner = "";
+      if (isFenceClose(line, inner)) inner = "";
       cur.push(line);
-    } else if (f) {
-      inner = f;
-      cur.push(line);
-    } else if (/^\s*<!--\s*slide\s*-->\s*$/i.test(line)) {
-      slides.push(cur.join("\n").trim());
-      cur = [];
     } else {
-      cur.push(line);
+      const open = matchFenceOpen(line);
+      if (open) {
+        inner = open.fence;
+        cur.push(line);
+      } else if (/^\s*<!--\s*slide\s*-->\s*$/i.test(line)) {
+        slides.push(cur.join("\n").trim());
+        cur = [];
+      } else {
+        cur.push(line);
+      }
     }
   }
   slides.push(cur.join("\n").trim());
@@ -238,14 +271,15 @@ export function parseMermaid(source: string): MermaidDiagram | null {
         rawMsgs.push({ from: mm[1], to: mm[3], label: mm[4].trim(), dashed: mm[2].startsWith("--") });
       }
     }
-    if (!pMap.size) return null;
+    if (!pMap.size || pMap.size > 60 || rawMsgs.length > 100) return null;
     const colW = 148;
     const padX = 24;
     const participants = [...pMap.entries()].map(([id, label], idx) => ({ id, label: clipLabel(label, 28), x: padX + 56 + idx * colW }));
-    const msgGap = 40;
+    const msgGap = 44;
     const topY = 58;
     const messages = rawMsgs.map((m, idx) => ({ ...m, label: clipLabel(m.label, 48), y: topY + 26 + idx * msgGap }));
-    const width = Math.max(240, padX * 2 + Math.max(1, participants.length) * colW);
+    const hasSelf = messages.some((m) => m.from === m.to);
+    const width = Math.max(240, padX * 2 + Math.max(1, participants.length) * colW + (hasSelf ? 120 : 0));
     const height = Math.max(120, topY + 34 + messages.length * msgGap);
     return { kind: "sequence", participants, messages, width, height };
   }
@@ -316,7 +350,7 @@ export function parseMermaid(source: string): MermaidDiagram | null {
       if (p) upsert(p);
     }
   }
-  if (!nodeMap.size) return null;
+  if (!nodeMap.size || nodeMap.size > 60) return null;
 
   // Assign topological levels with cycle guard.
   const ids = [...nodeMap.keys()];
@@ -330,6 +364,7 @@ export function parseMermaid(source: string): MermaidDiagram | null {
   const level = new Map<string, number>();
   const queue = ids.filter((id) => (inDeg.get(id) ?? 0) === 0);
   if (!queue.length) queue.push(ids[0]);
+  const queued = new Set(queue);
   for (const id of queue) level.set(id, 0);
   const visited = new Set<string>();
   while (queue.length) {
@@ -338,7 +373,10 @@ export function parseMermaid(source: string): MermaidDiagram | null {
     const l = level.get(cur) ?? 0;
     for (const next of outMap.get(cur) ?? []) {
       if (!visited.has(next) && (level.get(next) ?? -1) < l + 1) level.set(next, l + 1);
-      if (!visited.has(next) && !queue.includes(next)) queue.push(next);
+      if (!visited.has(next) && !queued.has(next)) {
+        queued.add(next);
+        queue.push(next);
+      }
     }
   }
   for (const id of ids) if (!level.has(id)) level.set(id, 0);
@@ -369,7 +407,8 @@ export function parseMermaid(source: string): MermaidDiagram | null {
 
   const totalMain = layerMetrics.reduce((s, l) => s + l.main, 0) + Math.max(0, layerMetrics.length - 1) * gapMain;
   const totalCross = Math.max(...layerMetrics.map((l) => l.cross));
-  const width = (horizontal ? totalMain : totalCross) + pad * 2;
+  const hasSelf = edges.some((e) => e.from === e.to);
+  const width = (horizontal ? totalMain : totalCross) + pad * 2 + (hasSelf ? 56 : 0);
   const height = (horizontal ? totalCross : totalMain) + pad * 2;
 
   const nodes: MermaidNode[] = [];
@@ -401,17 +440,33 @@ export function markdown(s: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w-]*)/);
+    const open = matchFenceOpen(line);
     const li = line.match(item);
     const hm = line.match(/^(#{1,6})\s+(.*)$/);
     const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
-    if (fence) {
+    if (open) {
       flush();
       const code: string[] = [];
-      while (++i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i]);
-      const lang = fence[2];
+      const inCarousel = open.lang.toLowerCase() === "carousel";
+      let innerFence = "";
+      while (++i < lines.length) {
+        const cur = lines[i];
+        if (inCarousel && innerFence) {
+          if (isFenceClose(cur, innerFence)) innerFence = "";
+          code.push(cur);
+        } else if (isFenceClose(cur, open.fence)) {
+          break;
+        } else {
+          if (inCarousel) {
+            const inner = matchFenceOpen(cur);
+            if (inner) innerFence = inner.fence;
+          }
+          code.push(cur);
+        }
+      }
+      const lang = open.lang;
       const body = code.join("\n");
-      if (lang.toLowerCase() === "carousel") {
+      if (inCarousel) {
         out.push({ kind: "carousel", slides: parseCarousel(body) });
       } else {
         out.push({ kind: "code", lang, text: body });

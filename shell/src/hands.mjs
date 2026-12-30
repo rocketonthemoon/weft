@@ -304,27 +304,66 @@ export function hands({ win, app, tell, ask }) {
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
   const sessions = new Set();
+  const focusEmulatedSessions = new Set();
+  let mainFocusEmulated = false;
   control.on("message", (_, method, p) => {
     if (method === "Target.attachedToTarget") sessions.add(p.sessionId);
-    else if (method === "Target.detachedFromTarget") sessions.delete(p.sessionId);
+    else if (method === "Target.detachedFromTarget") {
+      sessions.delete(p.sessionId);
+      focusEmulatedSessions.delete(p.sessionId);
+    }
   });
-  control.on("detach", () => sessions.clear());
+  control.on("detach", () => {
+    sessions.clear();
+    focusEmulatedSessions.clear();
+    mainFocusEmulated = false;
+  });
   const within = (ms, p) => {
     let late;
     return Promise.race([p, new Promise((_, no) => { late = setTimeout(no, ms, new Error("That page does not answer.")); })]).finally(() => clearTimeout(late));
   };
-  const send = (session, method, params) => within(5000, control.sendCommand(method, params, session));
+  const send = (session, method, params, timeoutMs = 5000) => within(timeoutMs, control.sendCommand(method, params, session));
+  const disableFocusEmulation = async (sessionId) => {
+    if (sessionId) {
+      if (!focusEmulatedSessions.has(sessionId)) return;
+      focusEmulatedSessions.delete(sessionId);
+      if (control.isAttached()) await send(sessionId, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
+      return;
+    }
+    if (!mainFocusEmulated) return;
+    mainFocusEmulated = false;
+    if (control.isAttached()) await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
+  };
   async function sessionOf(name) {
     if (!control.isAttached()) {
       control.attach("1.3");
-      await control.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
       await control.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     }
-    for (let i = 0; i < 20; i++) {
-      for (const s of sessions) {
-        // A page inside the app's page can take the same name, so its place counts too.
-        const r = await send(s, "Runtime.evaluate", { expression: "window.parent === window.top && window !== window.top ? [window.name, location.origin].join('\\n') : ''", returnByValue: true }).catch(() => null);
-        if (r?.result?.value === `${name}\n${app()}`) return s;
+    const want = `${name}\n${app()}`;
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const list = [...sessions];
+      if (list.length) {
+        const probeMs = Math.min(500, Math.max(100, deadline - Date.now()));
+        const match = await new Promise((resolve) => {
+          let left = list.length;
+          let done = false;
+          for (const s of list) {
+            // A page inside the app's page can take the same name, so its place counts too.
+            send(s, "Runtime.evaluate", { expression: "window.parent === window.top && window !== window.top ? [window.name, location.origin].join('\\n') : ''", returnByValue: true }, probeMs)
+              .then((r) => {
+                if (!done && r?.result?.value === want) {
+                  done = true;
+                  resolve(s);
+                }
+              })
+              .catch(() => null)
+              .finally(() => {
+                if (--left === 0 && !done) resolve(null);
+              });
+          }
+        });
+        if (match) return match;
       }
       await sleep(100);
     }
@@ -351,6 +390,7 @@ export function hands({ win, app, tell, ask }) {
   let own = 0; // keys of the agent that are on their way
   let queue = [];
   let returning = false;
+  let returnTimer;
   let replaying = false;
   let typed = 0;
   let wanted = "";
@@ -447,6 +487,18 @@ export function hands({ win, app, tell, ask }) {
   function giveBack() {
     if (returning || !borrowed) return;
     returning = true;
+    clearTimeout(returnTimer);
+    returnTimer = setTimeout(() => {
+      if (!returning) return;
+      returning = false;
+      const pending = queue;
+      queue = [];
+      if (!acting) borrowed = "";
+      (async () => {
+        for (const k of pending) await strike(k);
+      })();
+    }, 2000);
+    returnTimer.unref?.();
     tell({ kind: "back", name: borrowed });
   }
 
@@ -454,20 +506,54 @@ export function hands({ win, app, tell, ask }) {
     if (typeof frame?.executeJavaScript !== "function") return true;
     try {
       const dirty = await within(500, frame.executeJavaScript(`(() => {
-        for (const el of document.querySelectorAll("input, textarea")) {
-          if (el.type === "checkbox" || el.type === "radio") {
-            if (el.checked !== el.defaultChecked) return true;
-          } else if (el.value !== el.defaultValue) {
-            return true;
+        const DIRTY_KEY = Symbol.for("weft.dirtyEditables");
+        const LISTEN_KEY = Symbol.for("weft.dirtyListening");
+        const dirtySet = (globalThis[DIRTY_KEY] ||= new WeakSet());
+        const listenSet = (globalThis[LISTEN_KEY] ||= new WeakSet());
+        const attach = (root) => {
+          if (!root || listenSet.has(root)) return;
+          listenSet.add(root);
+          root.addEventListener("input", (e) => {
+            const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+            for (const node of path) {
+              if (node && node.nodeType === 1 && node.isContentEditable) dirtySet.add(node);
+            }
+          }, { capture: true, passive: true });
+        };
+        const seenRoots = new Set();
+        const checkRoot = (root, doc) => {
+          if (!root || seenRoots.has(root)) return false;
+          seenRoots.add(root);
+          attach(root);
+          const active = root.activeElement ?? doc?.activeElement;
+          if (active?.isContentEditable || (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+          for (const el of root.querySelectorAll("input, textarea")) {
+            if (el.type === "checkbox" || el.type === "radio") {
+              if (el.checked !== el.defaultChecked) return true;
+            } else if (el.value !== el.defaultValue) {
+              return true;
+            }
           }
-        }
-        for (const el of document.querySelectorAll("select")) {
-          for (const o of el.options) {
-            if (o.selected !== o.defaultSelected) return true;
+          for (const el of root.querySelectorAll("select")) {
+            for (const o of el.options) {
+              if (o.selected !== o.defaultSelected) return true;
+            }
           }
-        }
-        const active = document.activeElement;
-        if (active?.isContentEditable || (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+          for (const el of root.querySelectorAll("[contenteditable]")) {
+            if (el.isContentEditable && dirtySet.has(el)) return true;
+          }
+          for (const el of root.querySelectorAll("*")) {
+            if (el.shadowRoot && checkRoot(el.shadowRoot, doc)) return true;
+            if (el.localName === "iframe") {
+              try {
+                const sub = el.contentDocument;
+                if (sub && checkRoot(sub, sub)) return true;
+              } catch { /* cross-origin iframe */ }
+            }
+          }
+          return false;
+        };
+        if (checkRoot(document, document)) return true;
         return Boolean(navigator.userActivation?.hasBeenActive);
       })()`));
       return Boolean(dirty);
@@ -499,6 +585,7 @@ export function hands({ win, app, tell, ask }) {
     /** weft's page has put the focus back: what the person typed meanwhile goes there. to: the page it is in, or "" for weft's own. */
     async returned(to = "") {
       if (!returning) return;
+      clearTimeout(returnTimer);
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
       for (let i = 0; i < 50 && place() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
@@ -515,6 +602,8 @@ export function hands({ win, app, tell, ask }) {
       if (m.kind === "keys" && !keys) return { no: "weft does not know these keys. Write them like Enter, ArrowDown or Control+a." };
       acting = name;
       wanted = "";
+      let usedFocusSession = null;
+      let failed = false;
       try {
         const s = await sessionOf(name);
         // The focus may still be on its way back to the person from the step before.
@@ -528,11 +617,16 @@ export function hands({ win, app, tell, ask }) {
           // The helper in the page does it at one moment, so that no key of the person can come between.
           const r = await ask(name, "write", [m.element, m.add === true, String(m.text ?? "")]);
           await sleep(60);
+          if (!r || r.no) failed = true;
           return r ?? { no: "That page does not answer." };
         }
         if (m.kind === "keys") {
           // BlockingFocusWithoutUserActivation blocks script window.focus() without activation,
-          // so focus the iframe element from the top frame with userGesture=true and enable focus emulation on the frame session.
+          // so focus the iframe element from the top frame with userGesture=true and enable focus emulation on the main target and frame session.
+          if (!mainFocusEmulated && control.isAttached()) {
+            mainFocusEmulated = true;
+            await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => { mainFocusEmulated = false; });
+          }
           const focusFrame = async () => {
             const elFrame = wc.mainFrame;
             if (elFrame && !elFrame.detached && typeof elFrame.executeJavaScript === "function") {
@@ -541,7 +635,9 @@ export function hands({ win, app, tell, ask }) {
                 true,
               )).catch(() => false);
             }
-            await send(s, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+            usedFocusSession = s;
+            focusEmulatedSessions.add(s);
+            await send(s, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => { focusEmulatedSessions.delete(s); });
             await send(s, "Runtime.evaluate", {
               expression: "window.focus()",
               userGesture: true,
@@ -552,7 +648,7 @@ export function hands({ win, app, tell, ask }) {
           for (let i = 0; i < 25; i++) {
             const there = hasFocus();
             const r = await ask(name, "aim", []);
-            if (!r) return { no: "That page does not answer." };
+            if (!r) { failed = true; return { no: "That page does not answer." }; }
             if (there) break; // the page had the focus already, so the field has it now
             if (i === 0 || i === 4 || i === 10) await focusFrame();
             await sleep(20);
@@ -562,7 +658,7 @@ export function hands({ win, app, tell, ask }) {
             await sleep(40);
             await ask(name, "aim", []).catch(() => null);
           }
-          if (!hasFocus()) return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." };
+          if (!hasFocus()) { failed = true; return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." }; }
         }
         const until = Date.now() + 3000;
         if (m.kind === "click") {
@@ -622,10 +718,14 @@ export function hands({ win, app, tell, ask }) {
         await sleep(150); // what the click opens comes a little later
         return wanted ? { wanted, inside: originOf(wanted) === app() } : {};
       } catch (e) {
+        failed = true;
         return { no: e?.message === "That page does not answer." ? e.message : "The page went away in the middle." };
       } finally {
+        if (usedFocusSession) await disableFocusEmulation(usedFocusSession);
+        if (mainFocusEmulated) await disableFocusEmulation(undefined);
         acting = "";
         if (queue.length) giveBack();
+        else if (borrowed && (failed || place() !== name)) borrowed = "";
       }
     },
     log(name, opts = {}) {
@@ -681,7 +781,13 @@ export function hands({ win, app, tell, ask }) {
     },
     /** No agent uses a page any more. */
     rest() {
-      if (!acting && control.isAttached()) control.detach();
+      if (!acting && control.isAttached()) {
+        const clean = [...focusEmulatedSessions].map((sid) => disableFocusEmulation(sid));
+        clean.push(disableFocusEmulation(undefined));
+        Promise.allSettled(clean).finally(() => {
+          if (!acting && control.isAttached()) control.detach();
+        });
+      }
     },
   };
 }

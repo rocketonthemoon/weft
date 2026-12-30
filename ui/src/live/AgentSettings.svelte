@@ -141,8 +141,9 @@
     {#each agents.list as a (a.id)}
       {@const up = newer(a)}
       {@const authThread = agents.threads.find((t) => t.agent === a.id && (t.signInUrl || t.status === "signin" || t.signing))}
+      {@const authUrl = safeWebUrl(authThread?.signInUrl)}
       <div class="mine" class:new={a.id === added}>
-        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}{#if authThread?.signInUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Sign-in detected</small>{:else if authThread}<small class="auth-badge" title="Sign-in prompt was detected automatically">Needs sign-in</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added. {project ? "When you write to it, weft handles sign-in prompts or opens the terminal." : "Open a project to start a thread with it."}</span>{/if}</div>
+        <div class="names"><strong>{a.name}</strong>{#if a.version}<small>{a.version}</small>{/if}{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Sign-in detected</small>{:else if authThread}<small class="auth-badge" title="Sign-in prompt was detected automatically">Needs sign-in</small>{/if}<code title={line(a)}>{line(a)}</code>{#if said[a.id]}<span class="ok">{said[a.id]}</span>{:else if a.id === added}<span class="ok" role="status">Added. {project ? "When you write to it, weft handles sign-in prompts or opens the terminal." : "Open a project to start a thread with it."}</span>{/if}</div>
         <div class="does">
           {#if a.id === added && project}<button class="start" onclick={() => onstart(a.id)}>Start a thread</button>{/if}
           {#if agents.list.length > 1}<label><input type="radio" name="first" disabled={!!busy} checked={a.id === agents.first} onchange={(e) => { const el = e.currentTarget; act("first", () => agents.setFirst(a.id), a.id).then((ok) => { if (!ok) el.checked = a.id === agents.first; }); }} /> For new threads</label>{/if}

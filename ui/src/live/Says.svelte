@@ -1,7 +1,7 @@
 <script lang="ts">
   // What an agent wrote, with rich Markdown typography, alerts, Mermaid diagrams, carousels, syntax-highlighted code blocks, copy buttons, and clickable file chips.
   import { getContext, onDestroy } from "svelte";
-  import { checkBlock, fileLink, growing, highlightCode, parseMermaid, runBlock, type AlertKind, type Block, type Inline, type MermaidDiagram } from "./markdown.ts";
+  import { checkBlock, fileLink, growing, highlightCode, parseMermaid, runBlock, type AlertKind, type Block, type Inline, type MermaidDiagram, type MermaidNode } from "./markdown.ts";
   import { parseExplicitBlock } from "./artifacts.ts";
   import { fileIcon } from "./icons.ts";
   import type { Process } from "./api.ts";
@@ -35,10 +35,16 @@
     } catch { /* clipboard denied */ }
   }
 
-  function stepSlide(key: string, delta: number, count: number) {
+  function stepSlide(key: string, delta: number, count: number, fromBtn?: HTMLButtonElement) {
     if (count <= 1) return;
     const cur = Math.min(count - 1, Math.max(0, slideAt[key] ?? 0));
-    slideAt[key] = Math.min(count - 1, Math.max(0, cur + delta));
+    const next = Math.min(count - 1, Math.max(0, cur + delta));
+    slideAt[key] = next;
+    if (fromBtn && ((delta < 0 && next === 0) || (delta > 0 && next === count - 1))) {
+      const nav = fromBtn.closest(".car-nav");
+      const fallback = nav?.querySelector<HTMLButtonElement>(delta < 0 ? '[aria-label="Next slide"]' : '[aria-label="Previous slide"]');
+      fallback?.focus();
+    }
   }
 
   function carouselKey(e: KeyboardEvent, key: string, count: number) {
@@ -46,10 +52,20 @@
     else if (e.key === "ArrowRight") { e.preventDefault(); stepSlide(key, 1, count); }
   }
 
-  function edgeGeom(diagram: Extract<MermaidDiagram, { kind: "flowchart" }>, fromId: string, toId: string) {
-    const a = diagram.nodes.find((n) => n.id === fromId);
-    const b = diagram.nodes.find((n) => n.id === toId);
+  function edgeGeom(diagram: Extract<MermaidDiagram, { kind: "flowchart" }>, nodes: Map<string, MermaidNode>, fromId: string, toId: string) {
+    const a = nodes.get(fromId);
+    const b = nodes.get(toId);
     if (!a || !b) return null;
+    if (fromId === toId) {
+      const rx = a.x + a.w;
+      const ry = a.y + a.h / 2;
+      const loop = 28;
+      return {
+        d: `M ${rx} ${ry - 8} C ${rx + loop} ${ry - 32}, ${rx + loop} ${ry + 32}, ${rx + 2} ${ry + 8}`,
+        mx: rx + loop + 8,
+        my: ry,
+      };
+    }
     const ax = a.x + a.w / 2;
     const ay = a.y + a.h / 2;
     const bx = b.x + b.w / 2;
@@ -68,7 +84,7 @@
       y1 = ay + (dy >= 0 ? a.h / 2 : -a.h / 2);
       y2 = by + (dy >= 0 ? -b.h / 2 - 2 : b.h / 2 + 2);
     }
-    return { x1, y1, x2, y2, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
+    return { d: `M ${x1} ${y1} L ${x2} ${y2}`, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
   }
 </script>
 
@@ -93,6 +109,7 @@
 
 {#snippet mermaidSvg(diagram: MermaidDiagram, markerId: string)}
   {#if diagram.kind === "flowchart"}
+    {@const nodeIndex = new Map(diagram.nodes.map((n) => [n.id, n]))}
     <svg class="mm-svg" viewBox="0 0 {diagram.width} {diagram.height}" width={diagram.width} height={diagram.height} role="img" aria-label="Mermaid flowchart diagram">
       <defs>
         <marker id={markerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -100,9 +117,9 @@
         </marker>
       </defs>
       {#each diagram.edges as edge, ei (ei)}
-        {@const g = edgeGeom(diagram, edge.from, edge.to)}
+        {@const g = edgeGeom(diagram, nodeIndex, edge.from, edge.to)}
         {#if g}
-          <line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} class="mm-edge {edge.style}" marker-end="url(#{markerId})" />
+          <path d={g.d} class="mm-edge {edge.style}" marker-end="url(#{markerId})" />
           {#if edge.label}
             {@const lw = Math.max(24, edge.label.length * 7.2 + 12)}
             <rect x={g.mx - lw / 2} y={g.my - 9} width={lw} height="18" rx="2" class="mm-elabel-bg" />
@@ -126,6 +143,7 @@
       {/each}
     </svg>
   {:else}
+    {@const pIndex = new Map(diagram.participants.map((p) => [p.id, p]))}
     <svg class="mm-svg" viewBox="0 0 {diagram.width} {diagram.height}" width={diagram.width} height={diagram.height} role="img" aria-label="Mermaid sequence diagram">
       <defs>
         <marker id={markerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -138,15 +156,22 @@
         <text x={p.x} y="34" text-anchor="middle" class="mm-label">{p.label}</text>
       {/each}
       {#each diagram.messages as m, mi (mi)}
-        {@const a = diagram.participants.find((p) => p.id === m.from)}
-        {@const b = diagram.participants.find((p) => p.id === m.to)}
+        {@const a = pIndex.get(m.from)}
+        {@const b = pIndex.get(m.to)}
         {#if a && b}
-          {@const dir = b.x >= a.x ? 1 : -1}
-          {@const x2 = b.x === a.x ? a.x + 28 : b.x - dir * 2}
-          <line x1={a.x} y1={m.y} x2={x2} y2={m.y} class="mm-edge {m.dashed ? 'dashed' : 'solid'}" marker-end="url(#{markerId})" />
+          {@const isSelf = a.id === b.id}
+          {#if isSelf}
+            <path d="M {a.x} {m.y - 6} C {a.x + 36} {m.y - 6}, {a.x + 36} {m.y + 14}, {a.x + 2} {m.y + 14}" class="mm-edge {m.dashed ? 'dashed' : 'solid'}" marker-end="url(#{markerId})" />
+          {:else}
+            {@const dir = b.x >= a.x ? 1 : -1}
+            <line x1={a.x} y1={m.y} x2={b.x - dir * 2} y2={m.y} class="mm-edge {m.dashed ? 'dashed' : 'solid'}" marker-end="url(#{markerId})" />
+          {/if}
           {#if m.label}
-            {@const mx = (a.x + b.x) / 2}
-            <text x={mx} y={m.y - 6} text-anchor="middle" class="mm-elabel">{m.label}</text>
+            {@const lw = Math.max(24, m.label.length * 6.8 + 12)}
+            {@const mx = isSelf ? a.x + 34 + lw / 2 : (a.x + b.x) / 2}
+            {@const ly = isSelf ? m.y + 4 : m.y - 12}
+            <rect x={mx - lw / 2} y={ly - 9} width={lw} height="17" rx="2" class="mm-elabel-bg" />
+            <text x={mx} y={ly + 3} text-anchor="middle" class="mm-elabel">{m.label}</text>
           {/if}
         {/if}
       {/each}
@@ -175,7 +200,7 @@
         <div class="car-body">{@render blockList(b.slides[cur], `${key}-s${cur}`, true)}</div>
         {#if b.slides.length > 1}
           <div class="car-nav" role="toolbar" tabindex="-1" aria-label="Slide controls" onkeydown={(e) => carouselKey(e, key, b.slides.length)}>
-            <button class="car-btn" aria-label="Previous slide" disabled={cur === 0} onclick={() => stepSlide(key, -1, b.slides.length)}>
+            <button class="car-btn" aria-label="Previous slide" disabled={cur === 0} onclick={(e) => stepSlide(key, -1, b.slides.length, e.currentTarget)}>
               <i aria-hidden="true" class="codicon codicon-chevron-left"></i><span>Prev</span>
             </button>
             <div class="car-dots" role="group" aria-label="Slide selector">
@@ -184,7 +209,7 @@
               {/each}
             </div>
             <span class="car-count">{cur + 1} / {b.slides.length}</span>
-            <button class="car-btn" aria-label="Next slide" disabled={cur === b.slides.length - 1} onclick={() => stepSlide(key, 1, b.slides.length)}>
+            <button class="car-btn" aria-label="Next slide" disabled={cur === b.slides.length - 1} onclick={(e) => stepSlide(key, 1, b.slides.length, e.currentTarget)}>
               <span>Next</span><i aria-hidden="true" class="codicon codicon-chevron-right"></i>
             </button>
           </div>

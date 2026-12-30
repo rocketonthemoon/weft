@@ -231,3 +231,38 @@ test("streaming alerts, carousels, and mermaid match full markdown parse", () =>
   }
   assert.deepEqual(read(doc), markdown(doc));
 });
+
+test("3-backtick carousel with nested code fences stays whole in markdown() and growing()", () => {
+  const doc = [
+    "```carousel",
+    "# Slide One",
+    "```js",
+    "const x = 1;",
+    "```",
+    "<!-- slide -->",
+    "# Slide Two",
+    "```",
+    "",
+    "After carousel",
+  ].join("\n");
+  const full = markdown(doc);
+  assert.deepEqual(full.map((b) => b.kind), ["carousel", "text"]);
+  if (full[0].kind === "carousel") {
+    assert.equal(full[0].slides.length, 2);
+    assert.equal(full[0].slides[0][1].kind, "code");
+    assert.equal(full[0].slides[1][0].kind, "heading");
+  }
+  const read = growing();
+  for (let at = 1; at <= doc.length; at++) {
+    assert.deepEqual(read(doc.slice(0, at)), markdown(doc.slice(0, at)), `mismatch at ${at}`);
+  }
+});
+
+test("mermaid caps oversized diagrams above 60 nodes", () => {
+  const chain = ["flowchart LR", ...Array.from({ length: 61 }, (_, i) => `N${i} --> N${i + 1}`)].join("\n");
+  assert.equal(parseMermaid(chain), null);
+  const seq = ["sequenceDiagram", ...Array.from({ length: 61 }, (_, i) => `participant P${i}`)].join("\n");
+  assert.equal(parseMermaid(seq), null);
+  const self = parseMermaid("flowchart TD\n  A --> A");
+  assert.ok(self && self.kind === "flowchart" && self.edges[0].from === "A" && self.edges[0].to === "A");
+});
