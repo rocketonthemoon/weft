@@ -94,8 +94,11 @@
   let folderLoading = $state(false);
   let folderError = $state("");
   let createFolderError = $state("");
+  let folderLastDir = $state("");
   let newFolderName = $state("");
   let creatingFolder = $state(false);
+  let switchError = $state("");
+  let folderAbort: AbortController | null = null;
   let updateReady = $state(false);
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
@@ -462,10 +465,14 @@
     drawerSearch = "";
     diffTargetFile = "";
     pendingSwitch = null;
+    folderAbort?.abort();
+    folderAbort = null;
     showFolderBrowse = false;
     folderState = null;
     folderError = "";
     createFolderError = "";
+    folderLastDir = "";
+    switchError = "";
     newFolderName = "";
     showLockConfirm = false;
     showLogoutConfirm = false;
@@ -1011,9 +1018,16 @@
     void commitProjectSwitch(proj);
   }
 
+  function cancelFolderBrowse() {
+    folderAbort?.abort();
+    folderAbort = null;
+    folderLoading = false;
+  }
+
   async function commitProjectSwitch(proj: RemoteProject) {
     switchingProject = true;
     homeError = "";
+    switchError = "";
     try {
       const next = await openProject(proj.folder);
       loadThreadSeq++;
@@ -1028,6 +1042,8 @@
         appRunning: !!next.appRunning,
       };
       pendingSwitch = null;
+      cancelFolderBrowse();
+      showFolderBrowse = false;
       showProjects = false;
       showDrawer = false;
       drawerSearch = "";
@@ -1046,21 +1062,31 @@
       if (err instanceof ApiError && err.status === 409) {
         void refreshState();
       }
-      homeError = err instanceof Error ? err.message : "Could not open project.";
+      const msg = err instanceof Error ? err.message : "Could not open project.";
+      homeError = msg;
+      switchError = msg;
     } finally {
       switchingProject = false;
     }
   }
 
   async function openFolderBrowser(dir = "") {
+    folderAbort?.abort();
+    const ac = new AbortController();
+    folderAbort = ac;
     if (!showFolderBrowse) pushNav("folder-browse");
     showFolderBrowse = true;
     folderLoading = true;
     folderError = "";
     createFolderError = "";
+    switchError = "";
+    folderLastDir = dir;
     try {
-      folderState = await listFolders(dir);
+      const next = await listFolders(dir, ac.signal);
+      if (folderAbort !== ac) return;
+      folderState = next;
     } catch (err) {
+      if (ac.signal.aborted || folderAbort !== ac) return;
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
         return;
@@ -1071,7 +1097,10 @@
       }
       folderError = err instanceof Error ? err.message : "Could not load folders.";
     } finally {
-      folderLoading = false;
+      if (folderAbort === ac) {
+        folderAbort = null;
+        folderLoading = false;
+      }
     }
   }
 
@@ -1608,25 +1637,30 @@
     <MobileSheet
       label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
+        cancelFolderBrowse();
         showProjects = false;
         showFolderBrowse = false;
         pendingSwitch = null;
         homeError = "";
         folderError = "";
         createFolderError = "";
+        switchError = "";
       }}
     >
-      {#if homeError}
-        <p class="sheet-err" role="alert">{homeError}</p>
-      {/if}
       {#if showFolderBrowse}
         <div class="folder-browser">
           <div class="folder-bar">
             <button
               class="btn"
               type="button"
-              onclick={() => (folderState?.canGoUp && folderState.parent ? openFolderBrowser(folderState.parent) : (showFolderBrowse = false))}
-              disabled={folderLoading}
+              onclick={() => {
+                if (folderState?.canGoUp && folderState.parent) {
+                  void openFolderBrowser(folderState.parent);
+                } else {
+                  cancelFolderBrowse();
+                  showFolderBrowse = false;
+                }
+              }}
             >
               <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
               <span>{folderState?.canGoUp ? "Up" : "Recent"}</span>
@@ -1635,6 +1669,12 @@
           </div>
           {#if folderError}
             <p class="sheet-err" role="alert">{folderError}</p>
+            {#if !folderLoading}
+              <div class="sheet-actions">
+                <button class="btn" type="button" onclick={() => void openFolderBrowser(".")}>Home folder</button>
+                <button class="btn btn-primary" type="button" onclick={() => void openFolderBrowser(folderLastDir)}>Retry</button>
+              </div>
+            {/if}
           {/if}
           {#if folderLoading && !folderState}
             <p class="sheet-note">Loading folders…</p>
@@ -1662,7 +1702,16 @@
           {/if}
           {#if folderState?.current}
             <div class="sheet-actions">
-              <button class="btn" type="button" onclick={() => (showFolderBrowse = false)}>Back</button>
+              <button
+                class="btn"
+                type="button"
+                onclick={() => {
+                  cancelFolderBrowse();
+                  showFolderBrowse = false;
+                }}
+              >
+                Back
+              </button>
               <button
                 class="btn btn-primary"
                 type="button"
@@ -1702,6 +1751,9 @@
       {:else}
       {#if !canSwitchProject}
         <p class="sheet-note">Read-only device — change this device's access in Remote in Settings to switch projects.</p>
+      {/if}
+      {#if switchError}
+        <p class="sheet-err" role="alert">{switchError}</p>
       {/if}
 
       {#if pendingSwitch}

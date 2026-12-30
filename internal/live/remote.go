@@ -1572,6 +1572,86 @@ func isWithinDir(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+const (
+	maxFolderEntries     = 120
+	folderReadTimeout    = 4 * time.Second
+	folderSymlinkTimeout = 1500 * time.Millisecond
+)
+
+var (
+	errFolderTimeout    = errors.New("this folder took too long to read (your computer may be asking for folder permission or waiting on cloud storage)")
+	errFolderPermission = errors.New("permission denied reading that folder (check folder permissions on your computer)")
+)
+
+type folderBrowseOps struct {
+	readTimeout    time.Duration
+	symlinkTimeout time.Duration
+	readDir        func(string) ([]os.DirEntry, error)
+	evalSymlinks   func(string) (string, error)
+	stat           func(string) (os.FileInfo, error)
+}
+
+func defaultFolderBrowseOps() folderBrowseOps {
+	return folderBrowseOps{
+		readTimeout:    folderReadTimeout,
+		symlinkTimeout: folderSymlinkTimeout,
+		readDir:        os.ReadDir,
+		evalSymlinks:   filepath.EvalSymlinks,
+		stat:           os.Stat,
+	}
+}
+
+func runWithTimeout[T any](ctx context.Context, timeout time.Duration, fn func() (T, error)) (T, bool, error) {
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, false, err
+	}
+	type result struct {
+		val T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := fn()
+		ch <- result{val: v, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res.val, false, res.err
+	case <-ctx.Done():
+		var zero T
+		return zero, false, ctx.Err()
+	case <-timer.C:
+		var zero T
+		return zero, true, errFolderTimeout
+	}
+}
+
+func formatFolderReadErr(err error, fallback string) error {
+	if errors.Is(err, errFolderTimeout) {
+		return errFolderTimeout
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return errFolderPermission
+	}
+	return errors.New(fallback)
+}
+
+func (h remoteHost) defaultBrowseDir(ctx context.Context, home string) string {
+	h.s.mu.Lock()
+	ss := h.s.session
+	h.s.mu.Unlock()
+	if ss != nil {
+		return filepath.Dir(ss.project.Folder)
+	}
+	if projects, perr := h.s.cfg.Store.Projects(ctx); perr == nil && len(projects) > 0 {
+		return filepath.Dir(projects[0].Folder)
+	}
+	return home
+}
+
 func (h remoteHost) resolveBrowseDir(ctx context.Context, requested string) (home string, target string, err error) {
 	home, err = allowedHomeDir()
 	if err != nil {
@@ -1579,66 +1659,155 @@ func (h remoteHost) resolveBrowseDir(ctx context.Context, requested string) (hom
 	}
 	dir := strings.TrimSpace(requested)
 	if dir == "" {
-		h.s.mu.Lock()
-		ss := h.s.session
-		h.s.mu.Unlock()
-		if ss != nil {
-			dir = filepath.Dir(ss.project.Folder)
-		} else if projects, perr := h.s.cfg.Store.Projects(ctx); perr == nil && len(projects) > 0 {
-			dir = filepath.Dir(projects[0].Folder)
-		} else {
-			dir = home
-		}
+		dir = h.defaultBrowseDir(ctx, home)
 	}
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(home, dir)
 	}
-	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
+	ops := defaultFolderBrowseOps()
+	realDir, err := resolveBrowseTarget(ctx, home, dir, ops)
 	if err != nil {
-		return "", "", errors.New("folder not found")
-	}
-	if !isWithinDir(home, realDir) {
-		return "", "", errors.New("only folders inside your home directory can be opened remotely")
-	}
-	info, err := os.Stat(realDir)
-	if err != nil || !info.IsDir() {
-		return "", "", errors.New("that path is not a folder")
+		return "", "", err
 	}
 	return home, realDir, nil
 }
 
-func (h remoteHost) ListFolders(ctx context.Context, dir string) (remote.FolderListResponse, error) {
-	home, current, err := h.resolveBrowseDir(ctx, dir)
+func resolveBrowseTarget(ctx context.Context, home, dir string, ops folderBrowseOps) (string, error) {
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(home, dir)
+	}
+	clean := filepath.Clean(dir)
+	realDir, timedOut, err := runWithTimeout(ctx, ops.readTimeout, func() (string, error) {
+		resolved, rerr := ops.evalSymlinks(clean)
+		if rerr != nil {
+			return "", rerr
+		}
+		if !isWithinDir(home, resolved) {
+			return "", errors.New("only folders inside your home directory can be opened remotely")
+		}
+		info, serr := ops.stat(resolved)
+		if serr != nil {
+			return "", serr
+		}
+		if !info.IsDir() {
+			return "", errors.New("that path is not a folder")
+		}
+		return resolved, nil
+	})
+	if timedOut {
+		return "", errFolderTimeout
+	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", err
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return "", errFolderPermission
+		}
+		if err.Error() == "only folders inside your home directory can be opened remotely" ||
+			err.Error() == "that path is not a folder" {
+			return "", err
+		}
+		return "", errors.New("folder not found")
+	}
+	return realDir, nil
+}
+
+func listSingleFolder(ctx context.Context, home, dir string, ops folderBrowseOps) (remote.FolderListResponse, error) {
+	current, err := resolveBrowseTarget(ctx, home, dir, ops)
 	if err != nil {
 		return remote.FolderListResponse{}, err
 	}
-	rawEntries, err := os.ReadDir(current)
-	if err != nil {
-		return remote.FolderListResponse{}, errors.New("could not read that folder")
+	rawEntries, timedOut, err := runWithTimeout(ctx, ops.readTimeout, func() ([]os.DirEntry, error) {
+		return ops.readDir(current)
+	})
+	if timedOut {
+		return remote.FolderListResponse{}, errFolderTimeout
 	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return remote.FolderListResponse{}, err
+		}
+		return remote.FolderListResponse{}, formatFolderReadErr(err, "could not read that folder")
+	}
+
 	entries := make([]remote.FolderEntry, 0, len(rawEntries))
+	var pending []string
 	for _, de := range rawEntries {
 		name := de.Name()
 		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "Library" {
 			continue
 		}
-		full := filepath.Join(current, name)
-		realFull, rerr := filepath.EvalSymlinks(full)
-		if rerr != nil || !isWithinDir(home, realFull) {
+		typ := de.Type()
+		// Fast path: non-symlink directories from readdir need no extra stat/EvalSymlinks
+		// (crucial on macOS so listing ~ never touches TCC-protected or cloud subfolders).
+		if typ.IsDir() && typ&os.ModeSymlink == 0 {
+			entries = append(entries, remote.FolderEntry{Name: name, Path: filepath.Join(current, name)})
 			continue
 		}
-		info, serr := os.Stat(realFull)
-		if serr != nil || !info.IsDir() {
+		// Skip regular files (ModeType == 0), FIFOs, sockets, and devices without touching the filesystem.
+		// Go's os.ReadDir already resolves DT_UNKNOWN entries via lstat.
+		if typ&os.ModeSymlink == 0 {
 			continue
 		}
-		entries = append(entries, remote.FolderEntry{Name: name, Path: realFull})
-		if len(entries) >= 120 {
-			break
+		pending = append(pending, name)
+	}
+
+	// Pass 2: resolve symlinks and unknown-type entries under a bounded budget so a single
+	// hung symlink or cloud placeholder never stalls the real folders already collected.
+	if len(pending) > 0 && ops.symlinkTimeout > 0 {
+		sctx, scancel := context.WithTimeout(ctx, ops.symlinkTimeout)
+		defer scancel()
+		type symRes struct {
+			entry remote.FolderEntry
+			ok    bool
+		}
+		ch := make(chan symRes, len(pending))
+		go func() {
+			defer close(ch)
+			for _, name := range pending {
+				if sctx.Err() != nil {
+					return
+				}
+				full := filepath.Join(current, name)
+				realFull, rerr := ops.evalSymlinks(full)
+				if rerr != nil || !isWithinDir(home, realFull) {
+					continue
+				}
+				info, serr := ops.stat(realFull)
+				if serr != nil || !info.IsDir() {
+					continue
+				}
+				select {
+				case ch <- symRes{entry: remote.FolderEntry{Name: name, Path: realFull}, ok: true}:
+				case <-sctx.Done():
+					return
+				}
+			}
+		}()
+	loop:
+		for {
+			select {
+			case res, ok := <-ch:
+				if !ok {
+					break loop
+				}
+				if res.ok {
+					entries = append(entries, res.entry)
+				}
+			case <-sctx.Done():
+				break loop
+			}
 		}
 	}
+
 	sort.Slice(entries, func(i, j int) bool {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
+	if len(entries) > maxFolderEntries {
+		entries = entries[:maxFolderEntries]
+	}
+
 	canGoUp := current != home
 	parent := ""
 	if canGoUp {
@@ -1655,6 +1824,39 @@ func (h remoteHost) ListFolders(ctx context.Context, dir string) (remote.FolderL
 		CanGoUp: canGoUp,
 		Entries: entries,
 	}, nil
+}
+
+func listFoldersWithFallback(ctx context.Context, home, defaultDir, requested string, ops folderBrowseOps) (remote.FolderListResponse, error) {
+	dir := strings.TrimSpace(requested)
+	if dir != "" {
+		return listSingleFolder(ctx, home, dir, ops)
+	}
+	first := strings.TrimSpace(defaultDir)
+	if first == "" {
+		first = home
+	}
+	res, err := listSingleFolder(ctx, home, first, ops)
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return res, err
+	}
+	if filepath.Clean(first) == filepath.Clean(home) {
+		return remote.FolderListResponse{}, err
+	}
+	// If the default parent folder of the current project is missing, outside $HOME,
+	// blocked by permissions, or times out, fall back to $HOME so browsing still works.
+	return listSingleFolder(ctx, home, home, ops)
+}
+
+func (h remoteHost) ListFolders(ctx context.Context, dir string) (remote.FolderListResponse, error) {
+	home, err := allowedHomeDir()
+	if err != nil {
+		return remote.FolderListResponse{}, err
+	}
+	defaultDir := ""
+	if strings.TrimSpace(dir) == "" {
+		defaultDir = h.defaultBrowseDir(ctx, home)
+	}
+	return listFoldersWithFallback(ctx, home, defaultDir, dir, defaultFolderBrowseOps())
 }
 
 func (h remoteHost) CreateProject(ctx context.Context, parent, name string) (remote.RemoteState, error) {
