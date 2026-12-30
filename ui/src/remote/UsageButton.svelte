@@ -14,6 +14,7 @@
 
   let {
     thread,
+    agentName = "",
     openRequest = 0,
     canPrompt = false,
     onupdated,
@@ -22,6 +23,7 @@
     onunauthorized,
   }: {
     thread: RemoteThreadSummary | null;
+    agentName?: string;
     openRequest?: number;
     canPrompt?: boolean;
     onupdated?: (next: RemoteThreadSummary) => void;
@@ -41,7 +43,7 @@
   const pools = $derived(
     (quota?.pools ?? []).filter((p) => (p.meters?.length ?? 0) > 0 || p.description || p.state),
   );
-  const agentLabel = $derived(thread?.agent || "This agent");
+  const agentLabel = $derived(agentName || thread?.agent || "This agent");
   const hasOwnUsageCmd = $derived(
     (thread?.commands ?? []).some(
       (c) => c.name.trim().replace(/^\/+/, "").toLowerCase() === "usage",
@@ -244,7 +246,7 @@
 </button>
 
 {#if open}
-  <MobileSheet label="Usage" subtitle={thread?.agent || ""} onclose={() => (open = false)}>
+  <MobileSheet label="Usage" subtitle={agentName || thread?.agent || ""} onclose={() => (open = false)}>
     {#snippet headerActions()}
       <button
         class="icon-btn"

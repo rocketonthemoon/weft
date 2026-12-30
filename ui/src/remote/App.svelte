@@ -145,6 +145,11 @@
     const match = remoteState.projects.find((p) => p.folder === cur.folder) ?? cur;
     return [match, ...top.slice(0, 3)];
   });
+  function agentLabel(id?: string): string {
+    if (!id) return "";
+    return agents.find((a) => a.id === id || a.name === id)?.name || id;
+  }
+
   const drawerThreads = $derived.by(() => {
     const q = drawerSearch.trim().toLowerCase();
     if (!q) return remoteState.threads;
@@ -152,7 +157,8 @@
       (t) =>
         (t.title || "").toLowerCase().includes(q) ||
         (t.focus || "").toLowerCase().includes(q) ||
-        (t.agent || "").toLowerCase().includes(q),
+        (t.agent || "").toLowerCase().includes(q) ||
+        agentLabel(t.agent).toLowerCase().includes(q),
     );
   });
 
@@ -1083,6 +1089,7 @@
 
       <UsageButton
         thread={homeUsageThread}
+        agentName={agentLabel(homeUsageThread?.agent)}
         {canPrompt}
         onupdated={mergeThreadSummary}
         onownUsageSent={() => {
