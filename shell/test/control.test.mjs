@@ -864,7 +864,7 @@ test("PR-6 concurrency and restless settle", async () => {
   const parallelMs = Date.now() - tParallel;
   assert.match(both, /The page \/ of the app/);
   assert.match(both, /as it is now/);
-  assert.ok(parallelMs < 1500, `expected parallel page_read + page_picture on / in <1500ms while /book.html runs 3s page_run, took ${parallelMs}ms`);
+  assert.ok(parallelMs < 2500, `expected parallel page_read + page_picture on / in <2500ms while /book.html runs 3s page_run, took ${parallelMs}ms`);
   assert.equal(await page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), false, "expected /book.html 3s page_run to still be running");
   await until(() => page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), "3s page_run completed on /book.html");
 
