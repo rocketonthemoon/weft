@@ -71,6 +71,7 @@ let win;
 let agentHands;
 let webTabs;
 let appOrigin = "";
+let captureAbort = new AbortController();
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
 async function runCore(port = 0) {
@@ -271,7 +272,7 @@ async function start() {
   // Windows shuts down or the person logs off. There is no time for questions.
   win.on("query-session-end", hurry);
   win.on("session-end", () => { hurry(); core?.stop(shutdownWait); });
-  win.on("closed", () => { unstill(); win = undefined; });
+  win.on("closed", () => { unstill(); captureAbort.abort(); win = undefined; });
   await coreReady;
   if (!core || !win || win.isDestroyed()) return;
   log.writeAsync("weft", `the core runs after ${Math.round(performance.now())} ms`);
@@ -350,7 +351,7 @@ function followFrames() {
     tell({ kind: "moved", name: k.name, address, title, used: k.used });
     if (path !== k.path) k.used = false;
     k.path = path;
-    if (title) k.title = title;
+    k.title = title;
   };
   ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
   ipcMain.on("frame", (e, m) => {
@@ -388,7 +389,7 @@ function followFrames() {
     }
   });
   wc.on("did-navigate-in-page", (_, url, isMain, processId, routingId) => {
-    if (isMain || wc.isDestroyed()) return;
+    if (isMain || wc.isDestroyed() || !wc.mainFrame || wc.mainFrame.detached) return;
     const frame = wc.mainFrame.frames.find((x) => x.processId === processId && x.routingId === routingId);
     if (!frame) return;
     arrived(frame, url, "");
@@ -465,7 +466,12 @@ function plain(v) {
     return null;
   }
 }
-const pageNamed = (name) => (/^weft-\d+$/.test(name) ? win?.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin) : undefined);
+const pageNamed = (name) => {
+  if (!/^weft-\d+$/.test(name) || !win || win.isDestroyed() || win.webContents.isDestroyed()) return undefined;
+  const main = win.webContents.mainFrame;
+  if (!main || main.detached) return undefined;
+  return main.frames.find((f) => f.name === name && f.origin === appOrigin);
+};
 const frameNamed = (e, name) => (fromWeft(e) ? pageNamed(name) : undefined);
 
 ipcMain.handle("ask-page", (e, name, what, args) => askPage(frameNamed(e, name), what, args));
@@ -498,12 +504,23 @@ function askPage(frame, what, args) {
 
 // Bounded in-memory baseline PNG ring for page_picture diffing (zero-dependency BGRA bitmap diff).
 const MAX_BASELINES = 20;
+const MAX_BASELINE_BYTES = 64 * 1024 * 1024;
+const MAX_DIFF_PIXELS = 6_000_000;
 const baselines = new Map();
+let baselinesBytes = 0;
 function saveBaseline(slot, pngBuf) {
   const key = String(slot || "default").slice(0, 200);
-  if (baselines.has(key)) baselines.delete(key);
+  if (baselines.has(key)) {
+    baselinesBytes -= baselines.get(key).length;
+    baselines.delete(key);
+  }
   baselines.set(key, pngBuf);
-  while (baselines.size > MAX_BASELINES) baselines.delete(baselines.keys().next().value);
+  baselinesBytes += pngBuf.length;
+  while (baselines.size > MAX_BASELINES || (baselines.size > 1 && baselinesBytes > MAX_BASELINE_BYTES)) {
+    const oldestKey = baselines.keys().next().value;
+    baselinesBytes -= baselines.get(oldestKey).length;
+    baselines.delete(oldestKey);
+  }
   return key;
 }
 function diffBitmaps(beforeBuf, afterBuf) {
@@ -517,16 +534,27 @@ function diffBitmaps(beforeBuf, afterBuf) {
   if (sizeMismatch && origA.width > 0 && origA.height > 0 && origB.width > 0 && origB.height > 0) {
     const rw = origB.width / origA.width;
     const rh = origB.height / origA.height;
-    if (Math.abs(rw - rh) < 0.01 && rw > 0) {
+    const isNear = (v, target) => Math.abs(v - target) / target < 0.05;
+    const scaleLike = rw > 1.2 || rw < 1 / 1.2 || isNear(rw, 2) || isNear(rw, 0.5) || isNear(rw, 3) || isNear(rw, 1 / 3);
+    if (Math.abs(rw - rh) < 0.01 && rw > 0 && scaleLike) {
       scaleMismatch = true;
       if (rw > 1) imgB = imgB.resize({ width: origA.width, height: origA.height, quality: "best" });
       else imgA = imgA.resize({ width: origB.width, height: origB.height, quality: "best" });
     }
   }
-  const szA = imgA.getSize();
-  const szB = imgB.getSize();
-  const W = Math.max(szA.width, szB.width);
-  const H = Math.max(szA.height, szB.height);
+  let szA = imgA.getSize();
+  let szB = imgB.getSize();
+  let W = Math.max(szA.width, szB.width);
+  let H = Math.max(szA.height, szB.height);
+  if (W * H > MAX_DIFF_PIXELS) {
+    const f = Math.sqrt(MAX_DIFF_PIXELS / (W * H));
+    imgA = imgA.resize({ width: Math.max(1, Math.round(szA.width * f)), height: Math.max(1, Math.round(szA.height * f)), quality: "good" });
+    imgB = imgB.resize({ width: Math.max(1, Math.round(szB.width * f)), height: Math.max(1, Math.round(szB.height * f)), quality: "good" });
+    szA = imgA.getSize();
+    szB = imgB.getSize();
+    W = Math.max(szA.width, szB.width);
+    H = Math.max(szA.height, szB.height);
+  }
   const bmA = imgA.toBitmap();
   const bmB = imgB.toBitmap();
   const out = Buffer.alloc(W * H * 4);
@@ -584,25 +612,79 @@ function diffBitmaps(beforeBuf, afterBuf) {
   if (changed === 0) {
     return { changedPct: 0, dirtyRects: [], sizeMismatch, scaleMismatch, baselineSize: [origA.width, origA.height], currentSize: [origB.width, origB.height] };
   }
-  const merged = [...cellBounds.values()].map((b) => ({ x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 }));
+  // O(M) union-find over occupied grid cells (8-neighborhood covers gap <= cell >= 16),
+  // followed by a sorted x-sweep merge for overlapping component bounding boxes.
+  const keys = [...cellBounds.keys()];
+  const indexOf = new Map(keys.map((k, i) => [k, i]));
+  const parent = Int32Array.from({ length: keys.length }, (_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[i] !== r) { const p = parent[i]; parent[i] = r; i = p; }
+    return r;
+  };
+  const unite = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
   const gap = 16;
-  let didMerge = true;
-  while (didMerge) {
-    didMerge = false;
-    for (let i = 0; i < merged.length; i++) {
-      for (let j = i + 1; j < merged.length; j++) {
-        const a = merged[i], b = merged[j];
-        if (a.x <= b.x + b.w + gap && b.x <= a.x + a.w + gap && a.y <= b.y + b.h + gap && b.y <= a.y + a.h + gap) {
-          const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-          const x2 = Math.max(a.x + a.w, b.x + b.w), y2 = Math.max(a.y + a.h, b.y + b.h);
-          merged[i] = { x, y, w: x2 - x, h: y2 - y };
-          merged.splice(j, 1);
-          didMerge = true;
-          break;
+  for (let i = 0; i < keys.length; i++) {
+    const ci = keys[i];
+    const cx = ci % cols;
+    const cy = Math.floor(ci / cols);
+    const a = cellBounds.get(ci);
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = cy + dy;
+      if (ny < 0) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = cx + dx;
+        if (nx < 0 || nx >= cols) continue;
+        const ni = indexOf.get(ny * cols + nx);
+        if (ni === undefined || ni <= i) continue;
+        const b = cellBounds.get(keys[ni]);
+        if (a.x1 <= b.x2 + gap && b.x1 <= a.x2 + gap && a.y1 <= b.y2 + gap && b.y1 <= a.y2 + gap) unite(i, ni);
+      }
+    }
+  }
+  const comps = new Map();
+  for (let i = 0; i < keys.length; i++) {
+    const r = find(i);
+    const b = cellBounds.get(keys[i]);
+    const c = comps.get(r);
+    if (!c) comps.set(r, { x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+    else {
+      if (b.x1 < c.x1) c.x1 = b.x1;
+      if (b.y1 < c.y1) c.y1 = b.y1;
+      if (b.x2 > c.x2) c.x2 = b.x2;
+      if (b.y2 > c.y2) c.y2 = b.y2;
+    }
+  }
+  const rects = [...comps.values()].map((c) => ({ x: c.x1, y: c.y1, w: c.x2 - c.x1, h: c.y2 - c.y1 }));
+  rects.sort((a, b) => a.x - b.x || a.y - b.y);
+  const merged = [];
+  for (const r of rects) {
+    let hit = null;
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const m = merged[i];
+      if (m.x + m.w + gap < r.x) continue;
+      if (m.x <= r.x + r.w + gap && m.y <= r.y + r.h + gap && r.y <= m.y + m.h + gap) {
+        if (!hit) {
+          const x = Math.min(m.x, r.x), y = Math.min(m.y, r.y);
+          m.w = Math.max(m.x + m.w, r.x + r.w) - x;
+          m.h = Math.max(m.y + m.h, r.y + r.h) - y;
+          m.x = x; m.y = y;
+          hit = m;
+        } else {
+          const x = Math.min(hit.x, m.x), y = Math.min(hit.y, m.y);
+          hit.w = Math.max(hit.x + hit.w, m.x + m.w) - x;
+          hit.h = Math.max(hit.y + hit.h, m.y + m.h) - y;
+          hit.x = x; hit.y = y;
+          merged.splice(i, 1);
         }
       }
-      if (didMerge) break;
     }
+    if (!hit) merged.push(r);
   }
   merged.sort((a, b) => b.w * b.h - a.w * a.h);
   const png = nativeImage.createFromBitmap(out, { width: W, height: H }).toPNG().toString("base64");
@@ -664,79 +746,136 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what !== "run") return null;
   // The code runs among the page's own scripts, like in a browser's console.
   const serializeResult = (value) => {
-    const describeNode = (el) => {
-      if (!el || el.nodeType !== 1) return el?.nodeName ? `[${el.nodeName}]` : "[Node]";
-      const id = el.id ? `#${el.id}` : "";
-      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c}`).join("") : "";
-      return `<${el.localName || el.nodeName.toLowerCase()}${id}${cls}>`;
+    const MAX_DEPTH = 16;
+    const MAX_NODES = 10_000;
+    let nodes = 0;
+    const safeStr = (v) => {
+      try { return String(v); } catch { return "[Unstringifiable]"; }
     };
-    const encode = (v, stack) => {
+    const describeNode = (el) => {
+      try {
+        if (!el || el.nodeType !== 1) return el?.nodeName ? `[${safeStr(el.nodeName)}]` : "[Node]";
+        const id = el.id ? `#${safeStr(el.id)}` : "";
+        const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c}`).join("") : "";
+        return `<${safeStr(el.localName || el.nodeName).toLowerCase()}${id}${cls}>`;
+      } catch {
+        return "[Node]";
+      }
+    };
+    const encode = (v, stack, depth) => {
+      if (++nodes > MAX_NODES) return "[Truncated]";
       if (v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string") return v;
-      if (typeof v === "bigint") return `${String(v)}n`;
-      if (typeof v === "symbol") return String(v);
-      if (typeof v === "function") return `[Function: ${v.name || "anonymous"}]`;
+      if (typeof v === "bigint") return `${safeStr(v)}n`;
+      if (typeof v === "symbol") return safeStr(v);
+      if (typeof v === "function") {
+        let name = "anonymous";
+        try { name = safeStr(v.name || "anonymous"); } catch { /* ignore */ }
+        return `[Function: ${name}]`;
+      }
       if (v === undefined) return undefined;
-      if (typeof Node !== "undefined" && v instanceof Node) return describeNode(v);
-      if (v instanceof Date) return Number.isNaN(v.getTime()) ? "Invalid Date" : v.toISOString();
-      if (v instanceof RegExp) return String(v);
-      if (v instanceof Error) return { name: v.name, message: v.message, ...(v.stack ? { stack: v.stack } : {}) };
+      if (depth >= MAX_DEPTH) return "[Max depth]";
+      try {
+        if (typeof Node !== "undefined" && v instanceof Node) return describeNode(v);
+        if (v instanceof Date) return Number.isNaN(v.getTime()) ? "Invalid Date" : v.toISOString();
+        if (v instanceof RegExp) return safeStr(v);
+        if (v instanceof Error) return { name: safeStr(v.name), message: safeStr(v.message), ...(v.stack ? { stack: safeStr(v.stack) } : {}) };
+      } catch {
+        return "[Unreadable]";
+      }
       if (stack.has(v)) return "[Circular]";
       stack.add(v);
       try {
-        if (v instanceof Map) return { $type: "Map", entries: [...v.entries()].map(([k, val]) => [encode(k, stack), encode(val, stack)]) };
-        if (v instanceof Set) return { $type: "Set", values: [...v.values()].map((val) => encode(val, stack)) };
-        if (Array.isArray(v)) return v.map((item) => encode(item, stack));
-        if (typeof v.toJSON === "function") {
-          const j = v.toJSON();
-          return j === v ? {} : encode(j, stack);
+        if (v instanceof Map) {
+          const entries = [];
+          for (const [k, val] of v.entries()) {
+            if (nodes >= MAX_NODES) break;
+            entries.push([encode(k, stack, depth + 1), encode(val, stack, depth + 1)]);
+          }
+          return { $type: "Map", entries };
+        }
+        if (v instanceof Set) {
+          const values = [];
+          for (const val of v.values()) {
+            if (nodes >= MAX_NODES) break;
+            values.push(encode(val, stack, depth + 1));
+          }
+          return { $type: "Set", values };
+        }
+        if (Array.isArray(v)) {
+          const arr = [];
+          for (let i = 0; i < v.length; i++) {
+            if (nodes >= MAX_NODES) { arr.push("[Truncated]"); break; }
+            try { arr.push(encode(v[i], stack, depth + 1)); } catch { arr.push("[Unreadable]"); }
+          }
+          return arr;
+        }
+        try {
+          if (typeof v.toJSON === "function") {
+            const j = v.toJSON();
+            return j === v ? {} : encode(j, stack, depth + 1);
+          }
+        } catch {
+          return "[Unreadable]";
         }
         const obj = {};
-        for (const k of Object.keys(v)) {
+        let keys;
+        try {
+          keys = Object.keys(v);
+        } catch {
+          return "[Unreadable]";
+        }
+        for (const k of keys) {
+          if (nodes >= MAX_NODES) { obj.__truncated = true; break; }
           try {
-            obj[k] = encode(v[k], stack);
+            obj[k] = encode(v[k], stack, depth + 1);
           } catch {
             obj[k] = "[Unreadable]";
           }
         }
         return obj;
+      } catch {
+        return "[Unreadable]";
       } finally {
         stack.delete(v);
       }
     };
     if (value === undefined) return "undefined";
     try {
-      const out = JSON.stringify(encode(value, new WeakSet()));
+      const out = JSON.stringify(encode(value, new WeakSet(), 0));
       if (out === undefined) return "undefined";
       return out.length > 100_000 ? `${out.slice(0, 100_000)}… (${out.length} characters in all)` : out;
     } catch {
-      return String(value).slice(0, 100_000);
+      return safeStr(value).slice(0, 100_000);
     }
   };
   const code = String(m?.code ?? "");
-  const late = new Promise((ok) => setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }));
+  let runTimer;
+  const late = new Promise((ok) => { runTimer = setTimeout(ok, 15_000, { no: "The code did not end within 15 seconds." }); runTimer.unref?.(); });
   // Prefer AsyncFunction so syntax errors return cleanly without leaking to console; fall back on strict CSP EvalError.
   const runPrimary = `(() => {
     const __weftSerialize = ${serializeResult};
+    const __weftErr = (e) => { try { return String(e?.stack ?? e).slice(0, 2000); } catch { return "[Thrown value]"; } };
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     let fn;
     try {
       fn = new AsyncFunction(${JSON.stringify(code)});
     } catch (e) {
       if (e instanceof EvalError) return { __csp: true };
-      return { no: String(e?.stack ?? e).slice(0, 2000) };
+      return { no: __weftErr(e) };
     }
     return Promise.resolve().then(() => fn()).then(
-      (v) => ({ is: __weftSerialize(v) }),
-      (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) })
+      (v) => { try { return { is: __weftSerialize(v) }; } catch (e) { return { no: __weftErr(e) }; } },
+      (e) => ({ no: __weftErr(e) })
     );
   })()`;
   const runFallback = `(() => {
     const __weftSerialize = ${serializeResult};
+    const __weftErr = (e) => { try { return String(e?.stack ?? e).slice(0, 2000); } catch { return "[Thrown value]"; } };
     return Promise.resolve().then(async () => {
 ${code}
     }).then(
-      (v) => ({ is: __weftSerialize(v) }),
-      (e) => ({ no: String(e?.stack ?? e).slice(0, 2000) })
+      (v) => { try { return { is: __weftSerialize(v) }; } catch (e) { return { no: __weftErr(e) }; } },
+      (e) => ({ no: __weftErr(e) })
     );
   })()`;
   // The page can go away in the middle, and then the code never ends.
@@ -757,6 +896,7 @@ ${code}
       return plain(result);
     });
   } finally {
+    clearTimeout(runTimer);
     if (win && !win.isDestroyed()) win.webContents.off("did-frame-navigate", gone);
   }
 });
@@ -767,11 +907,16 @@ ipcMain.handle("trace", async (e, name, places, words) => {
   // Words that are only tried: the code is found by the ones that the page had.
   const had = Array.isArray(words) ? words.slice(0, 500).filter((w) => Array.isArray(w?.place) && w.place.every(Number.isInteger)).map((w) => ({ place: w.place, text: String(w.text) })) : [];
   if (!frame || !Array.isArray(places) || !places.every((p) => Array.isArray(p) && p.every(Number.isInteger))) return null;
-  const late = new Promise((ok) => setTimeout(ok, 4000, null));
-  const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
-  if (!Array.isArray(got?.nodes)) return got;
-  const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
-  return { nodes: got.nodes, ask: got.ask, codes };
+  let traceTimer;
+  const late = new Promise((ok) => { traceTimer = setTimeout(ok, 4000, null); traceTimer.unref?.(); });
+  try {
+    const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+    if (!Array.isArray(got?.nodes)) return got;
+    const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
+    return { nodes: got.nodes, ask: got.ask, codes };
+  } finally {
+    clearTimeout(traceTimer);
+  }
 });
 
 const fromWeft = (e) => Boolean(core?.origin && win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin);
@@ -907,7 +1052,7 @@ async function handleCapturePage(opts, fallbackUrl) {
   const selector = typeof raw.selector === "string" && raw.selector.trim() ? raw.selector.trim().slice(0, 1000) : undefined;
   const scale = captureScale(raw.scale);
   try {
-    const png = await capturePage({ url, viewport, fullPage: raw.fullPage === true, selector, rect, scale, origin: appOrigin });
+    const png = await capturePage({ url, viewport, fullPage: raw.fullPage === true, selector, rect, scale, origin: appOrigin, signal: captureAbort.signal });
     return { is: png.toString("base64") };
   } catch (err) {
     if (err instanceof Trouble) return { no: err.message };
@@ -924,12 +1069,17 @@ ipcMain.handle("capture-page", async (e, opts) => {
 // What the app has at a place of one of its pages. The answer comes from the app and is only shown as text.
 ipcMain.handle("describe", async (e, name, rect) => {
   const r = box(rect);
-  const frame = fromWeft(e) && win.webContents.mainFrame.frames.find((f) => f.name === name && f.origin === appOrigin);
+  const frame = frameNamed(e, name);
   if (!frame || !r) return null;
-  const late = new Promise((ok) => setTimeout(ok, 2000, null));
-  const got = await Promise.race([frame.executeJavaScript(`(${look})(${JSON.stringify(r)})`).catch(() => null), late]);
-  const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
-  return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500), place: Array.isArray(got.place) && got.place.length < 500 && got.place.every(Number.isInteger) ? got.place : [] } : null;
+  let descTimer;
+  const late = new Promise((ok) => { descTimer = setTimeout(ok, 2000, null); descTimer.unref?.(); });
+  try {
+    const got = await Promise.race([frame.executeJavaScript(`(${look})(${JSON.stringify(r)})`).catch(() => null), late]);
+    const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+    return got && typeof got === "object" ? { element: text(got.element, 1500), component: text(got.component, 100), file: text(got.file, 500), place: Array.isArray(got.place) && got.place.length < 500 && got.place.every(Number.isInteger) ? got.place : [] } : null;
+  } finally {
+    clearTimeout(descTimer);
+  }
 });
 
 // Files made of the app's pages. One at a time; the person says where each goes.
@@ -1110,6 +1260,7 @@ else {
     app.exit(1);
   });
   app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", () => captureAbort.abort());
   let stopped = false;
   app.on("will-quit", (e) => {
     quitting = true;

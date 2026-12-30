@@ -51,9 +51,9 @@
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
   const always = $derived(tool.choices?.find((c) => c.kind === "allow_always" && tool.choices!.length > 1));
-  const isEditPermission = $derived(tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete"));
-  const allowOnceChoice = $derived(tool.choices?.find((c) => c.kind === "allow_once") ?? tool.choices?.find((c) => c.kind.startsWith("allow") && c.kind !== "allow_always"));
-  const canAllowTurn = $derived(isEditPermission && !tool.outside && !!allowOnceChoice && !!onallowturn);
+  const isEditPermission = $derived(!tool.command && !tool.outside && (tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete")));
+  const allowOnceChoice = $derived(tool.choices?.find((c) => c.kind === "allow_once"));
+  const canAllowTurn = $derived(isEditPermission && !!allowOnceChoice && !!onallowturn);
   const quiet = $derived(isQuiet(tool));
   // A title that does not fit opens too.
   let name: HTMLElement | undefined = $state();

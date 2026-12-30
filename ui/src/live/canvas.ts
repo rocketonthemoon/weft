@@ -166,9 +166,9 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   const targetKey = exactBoard ? exactKey : exactKey !== basePath && fromIsExact ? exactKey : basePath;
   const changed = targetKey !== frame.path;
   frame.address = address;
-  frame.path = targetKey;
 
   if (exactKey === from.path || (!fromIsExact && basePath === from.path && (!exactBoard || exactBoard.id === from.id))) {
+    frame.path = targetKey;
     from.address = address;
     if (title) from.title = title;
     return undefined;
@@ -179,6 +179,7 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   let to = exactBoard ?? c.artboards.find((a) => a.path === basePath);
   const destKey = to ? to.path : basePath;
   if (destKey === from.path) return undefined;
+  frame.path = targetKey;
   c.more = c.more.filter((p) => p.path !== destKey);
   if (!to) {
     to = place(c, basePath, address);

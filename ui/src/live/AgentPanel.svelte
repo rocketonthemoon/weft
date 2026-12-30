@@ -248,10 +248,10 @@
   const threadLoom = (s: Thread["status"]) => (s === "asking" || s === "signin" ? "asks" : s === "working" || s === "starting" || s === "checking" ? "working" : s === "broken" ? "failed" : "done");
   function safeEditAllowChoice(e: Entry) {
     const tool = e.tool;
-    if (!tool?.choices?.length || tool.outside) return null;
+    if (!tool?.choices?.length || tool.outside || tool.command) return null;
     const isEdit = tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete");
     if (!isEdit) return null;
-    return tool.choices.find((c) => c.kind === "allow_once") ?? tool.choices.find((c) => c.kind.startsWith("allow") && c.kind !== "allow_always") ?? null;
+    return tool.choices.find((c) => c.kind === "allow_once") ?? null;
   }
   $effect(() => {
     const status = t?.status;
@@ -260,8 +260,8 @@
     }
   });
   $effect(() => {
-    if (allowEditsTurn === null || allowEditsTurn !== currentTurnId || !t || (t.status !== "asking" && t.status !== "working")) return;
-    const pending = agents.entries.find((e) => !autoAnswered.has(e.id) && !!safeEditAllowChoice(e));
+    if (allowEditsTurn === null || allowEditsTurn !== currentTurnId || !t || t.stopping || (t.status !== "asking" && t.status !== "working")) return;
+    const pending = agents.entries.find((e) => e.id > allowEditsTurn! && !autoAnswered.has(e.id) && !!safeEditAllowChoice(e));
     if (!pending) return;
     const choice = safeEditAllowChoice(pending);
     if (!choice) return;
@@ -334,7 +334,8 @@
 
   const alone = (left: string[]) => (left.length ? `${left.join(", ")} changed after the agent was done, so weft left ${left.length === 1 ? "it" : "them"} alone. Review the changes one by one.` : "");
   const look: Bar["acts"] = [{ name: "Review", go: () => onreview() }];
-  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); }).catch(onerror);
+  let cancelingSignIn = $state(false);
+  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); return true; }, (e) => { onerror(e); return false; });
 
   async function rejectAll() {
     if (busyReview) return;
@@ -450,7 +451,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key === "Escape") { if (menu) menu = ""; else if (teamOpen) teamOpen = false; } }} />
+<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (teamOpen) teamOpen = false; }} />
 
 {#snippet entry(e: Entry)}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
@@ -595,7 +596,7 @@
             <div class="chips">
               {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
-              {#if onterminal}<button class="choose" onclick={async () => { await act("signin", { way: "" }); onterminal?.(); }}>Sign in in terminal</button>{/if}
+              {#if onterminal}<button class="choose" disabled={cancelingSignIn} onclick={async () => { cancelingSignIn = true; try { const ok = await act("signin", { way: "" }); if (ok) onterminal?.(); } finally { cancelingSignIn = false; } }}>Sign in in terminal</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "" })}>Cancel</button>
             </div>
           {:else}<span>Finish it on the page that opens in your browser. Did none open, or do you get a code? Then use the terminal below: click its link, or paste the code there. To give up, stop it in the terminal.</span>
@@ -698,7 +699,7 @@
                   </span>
                   <small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || "Done"}</small>
                 </button>
-                {#if x.status === "working" || x.status === "asking" || x.status === "starting" || x.status === "checking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+                {#if x.status === "working" || x.status === "asking" || x.status === "starting" || x.status === "checking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" disabled={x.stopping} onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
               </li>
             {/each}
           </ul>

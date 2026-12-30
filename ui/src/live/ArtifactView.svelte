@@ -1,7 +1,7 @@
 <script lang="ts">
   // Persistent Artifact tab: renders plans, reports, and structured markdown emitted or referenced by the agent,
   // with an interactive Proceed / Revise feedback gate when the artifact asks for confirmation.
-  import { getContext, onDestroy, type ComponentProps } from "svelte";
+  import { getContext, onDestroy, untrack, type ComponentProps } from "svelte";
   import type { Artifact } from "./artifacts.ts";
   import type { Process } from "./api.ts";
   import Says from "./Says.svelte";
@@ -10,6 +10,7 @@
   let {
     artifacts,
     decisions,
+    thread = "",
     busy,
     onproceed,
     onrevise,
@@ -20,9 +21,10 @@
   }: {
     artifacts: Artifact[];
     decisions: Record<string, "proceed" | "revise">;
+    thread?: string;
     busy: boolean;
     onproceed: (artifact: Artifact) => void;
-    onrevise: (artifact: Artifact, feedback: string, sendNow: boolean) => void;
+    onrevise: (artifact: Artifact, feedback: string, sendNow: boolean) => boolean | Promise<boolean> | void;
     onplan?: (list: Process[]) => void;
     onpropose?: ComponentProps<typeof Says>["onpropose"];
     onnote: (s: string, brief?: boolean) => void;
@@ -33,9 +35,11 @@
   let pickedId = $state("");
   let revising = $state(false);
   let feedback = $state("");
+  let sendingRevise = $state(false);
   let copied = $state(false);
   let copyTimer = 0;
   let lastPendingId = "";
+  let lastThread = "";
   onDestroy(() => clearTimeout(copyTimer));
 
   const active = $derived(artifacts.find((a) => a.id === pickedId) ?? artifacts.at(-1) ?? null);
@@ -44,13 +48,26 @@
   const kindLabel: Record<Artifact["kind"], string> = { plan: "Plan", report: "Report", markdown: "Artifact" };
 
   $effect(() => {
+    const curThread = thread;
+    if (curThread !== lastThread) {
+      lastThread = curThread;
+      pickedId = "";
+      lastPendingId = "";
+      revising = false;
+      feedback = "";
+      copied = false;
+    }
+  });
+
+  $effect(() => {
     const newestPending = artifacts.findLast((a) => a.requestFeedback && !a.superseded);
     if (pickedId && !artifacts.some((a) => a.id === pickedId)) {
       pickedId = "";
     }
     if (newestPending && newestPending.id !== lastPendingId) {
       lastPendingId = newestPending.id;
-      pickedId = "";
+      const drafting = untrack(() => revising && !!feedback.trim());
+      if (!drafting) pickedId = "";
     } else if (!newestPending) {
       lastPendingId = "";
     }
@@ -62,6 +79,22 @@
     feedback = "";
     copied = false;
   });
+
+  async function submitRevise(target: Artifact, sendNow: boolean) {
+    if (sendingRevise) return;
+    if (sendNow && (busy || !feedback.trim())) return;
+    sendingRevise = true;
+    const notes = feedback.trim();
+    try {
+      const ok = await onrevise(target, notes, sendNow);
+      if (ok && active?.id === target.id) {
+        revising = false;
+        feedback = "";
+      }
+    } finally {
+      sendingRevise = false;
+    }
+  }
 
   const copy = () => {
     if (!active) return;
@@ -115,16 +148,16 @@
             <State is="asks" />
             <span class="gate-msg">Proceed with this {active.kind === "plan" ? "plan" : active.kind}?</span>
             <div class="gate-acts">
-              <button class="choose" aria-expanded={revising} onclick={() => (revising = !revising)}>{revising ? "Cancel" : "Revise"}</button>
-              <button class="go" disabled={busy} title={busy ? "Wait until the agent finishes" : "Send Proceed to the thread"} onclick={() => onproceed(active)}>Proceed</button>
+              <button class="choose" aria-expanded={revising} onclick={() => { if (!revising) { pickedId = active.id; revising = true; } else { revising = false; } }}>{revising ? "Cancel" : "Revise"}</button>
+              <button class="go" disabled={busy || sendingRevise} title={busy ? "Wait until the agent finishes" : "Send Proceed to the thread"} onclick={() => onproceed(active)}>Proceed</button>
             </div>
           </div>
           {#if revising}
-            <form class="revise-form" onsubmit={(e) => { e.preventDefault(); onrevise(active, feedback.trim(), true); revising = false; feedback = ""; }}>
-              <textarea aria-label="Revision notes" placeholder="Describe what should be changed…" rows="3" bind:value={feedback}></textarea>
+            <form class="revise-form" onsubmit={(e) => { e.preventDefault(); void submitRevise(active, true); }}>
+              <textarea aria-label="Revision notes" placeholder="Describe what should be changed…" rows="3" bind:value={feedback} onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); revising = false; } }}></textarea>
               <div class="revise-acts">
-                <button type="button" class="choose" onclick={() => { onrevise(active, feedback.trim(), false); revising = false; feedback = ""; }}>Edit in composer</button>
-                <button type="submit" class="go" disabled={busy || !feedback.trim()} title={busy ? "Wait until the agent finishes" : !feedback.trim() ? "Describe what should be changed first" : "Send revision to the thread"}>Send revision</button>
+                <button type="button" class="choose" disabled={sendingRevise} onclick={() => void submitRevise(active, false)}>Edit in composer</button>
+                <button type="submit" class="go" disabled={busy || sendingRevise || !feedback.trim()} title={busy ? "Wait until the agent finishes" : !feedback.trim() ? "Describe what should be changed first" : "Send revision to the thread"}>Send revision</button>
               </div>
             </form>
           {/if}

@@ -474,6 +474,9 @@ function reader() {
       (typeof target.role === "string" && target.role.trim())
     );
   };
+  const isSelectorTarget = (t) => typeof t === "string"
+    ? t.trim().startsWith("css:")
+    : Boolean(t && typeof t === "object" && !t.element && typeof t.selector === "string" && t.selector.trim());
   const resolveAll = (target, opts = {}) => {
     if (typeof target === "string") {
       const s = target.trim();
@@ -484,7 +487,7 @@ function reader() {
       }
       const el = getById(s);
       if (el) return { els: [el] };
-      if (opts.allowRawSelector && /[.#\[: >+~=]/.test(s)) {
+      if (opts.allowRawSelector && !/^f\d+:/i.test(s) && /[.#\[: >+~=]/.test(s)) {
         const res = queryAllDeep(s, opts.maxResults ?? 500);
         if (res.error) return { els: [], no: res.error };
         if (res.els.length) return { els: res.els };
@@ -598,10 +601,14 @@ function reader() {
     return s.length > n ? `${s.slice(0, n)}…` : s;
   };
   const secret = (el) => {
-    if (!/^(input|textarea)$/.test(el.localName)) return false;
-    if (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete ?? "")) return true;
-    const who = `${el.name ?? ""} ${el.id ?? ""}`;
-    return /api[_-]?key|ssn|passw|secret|token|cvc|cvv/i.test(who) || /(?:^|[^a-zA-Z])pin(?:[^a-zA-Z]|$)/i.test(who) || /[a-z0-9]Pin(?:$|[^a-z])/.test(who);
+    const isInput = /^(input|textarea)$/.test(el.localName);
+    if (!isInput && !el.isContentEditable) return false;
+    if (isInput && (el.type === "password" || /password|one-time-code|cc-/.test(el.autocomplete ?? ""))) return true;
+    const labelText = isInput && el.labels ? [...el.labels].map((l) => l.textContent ?? "").join(" ") : "";
+    const who = `${el.name ?? ""} ${el.id ?? ""} ${el.getAttribute?.("aria-label") ?? ""} ${el.getAttribute?.("placeholder") ?? ""} ${labelText}`;
+    return /api[_-]?key|ssn|passw|passcode|secret|token|cvc|cvv|\btotp\b|\botp\b|\bmfa\b|\biban\b|private[_-]?key|client[_-]?secret|credit[_-]?card/i.test(who)
+      || /(?:^|[^a-zA-Z])pin(?:[^a-zA-Z]|$)/i.test(who)
+      || /[a-z0-9]Pin(?:$|[^a-z])/.test(who);
   };
   const roles = { a: "link", button: "button", select: "choice", textarea: "field", img: "image", summary: "button", option: "option", dialog: "dialog", nav: "navigation", table: "table", form: "form", iframe: "page inside" };
   const inputs = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", image: "button", range: "slider", file: "file field" };
@@ -1054,11 +1061,79 @@ function reader() {
       }
       return { no: over ? `${what} is covered by ${say(over)}, so a click would not reach it.` : `${what} has no place on the page that can be seen.` };
     },
+    // Best-effort unique CSS selector in the top document for re-measuring an ephemeral ID at another viewport.
+    selectorOf(n) {
+      const res = resolveOne(n);
+      if (!res.el) return { no: res.no };
+      const el = res.el;
+      if (docOf(el) !== document || el.getRootNode?.() !== document) {
+        return { no: "That element is inside a nested frame or shadow root; pass a CSS selector when using a custom viewport." };
+      }
+      const esc = (v) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+      const unique = (sel) => {
+        try { return document.querySelectorAll(sel).length === 1; } catch { return false; }
+      };
+      if (el.id) {
+        const s = `#${esc(el.id)}`;
+        if (unique(s)) return { selector: s };
+      }
+      const testId = el.getAttribute?.("data-testid");
+      if (testId) {
+        const s = `[data-testid=${JSON.stringify(testId)}]`;
+        if (unique(s)) return { selector: s };
+      }
+      const parts = [];
+      for (let cur = el; cur && cur.nodeType === 1 && cur !== document.documentElement; cur = cur.parentElement) {
+        if (cur.id) {
+          const s = `#${esc(cur.id)}`;
+          if (unique(s)) { parts.unshift(s); break; }
+        }
+        const tag = cur.localName;
+        const parent = cur.parentElement;
+        if (!parent) { parts.unshift(tag); break; }
+        const sameTag = [...parent.children].filter((c) => c.localName === tag);
+        parts.unshift(sameTag.length > 1 ? `${tag}:nth-of-type(${sameTag.indexOf(cur) + 1})` : tag);
+        if (unique(parts.join(" > "))) break;
+      }
+      const sel = parts.join(" > ");
+      return unique(sel) ? { selector: sel } : { no: "Could not build a unique CSS selector for that element; pass a selector when using a custom viewport." };
+    },
     dragPoints(fromTarget, toTarget) {
+      const fromRes = resolveOne(fromTarget);
+      if (!fromRes.el) return { no: fromRes.no };
       const from = this.point(fromTarget, "drag");
       if (from.no) return from;
+      const before = fromRes.el.getBoundingClientRect();
+      const beforeOff = totalIframeOffset(fromRes.el);
       const to = this.point(toTarget, "drag", { allowRawSelector: true });
       if (to.no) return to;
+      const after = fromRes.el.getBoundingClientRect();
+      const afterOff = totalIframeOffset(fromRes.el);
+      const dx = (after.left + afterOff.x) - (before.left + beforeOff.x);
+      const dy = (after.top + afterOff.y) - (before.top + beforeOff.y);
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        const fx = from.x + dx;
+        const fy = from.y + dy;
+        if (fx >= 0 && fy >= 0 && fx <= innerWidth && fy <= innerHeight) {
+          return { from: { ...from, x: fx, y: fy }, to };
+        }
+        const toRes = resolveOne(toTarget, { allowRawSelector: true });
+        const toBefore = toRes.el ? toRes.el.getBoundingClientRect() : null;
+        const toBeforeOff = toRes.el ? totalIframeOffset(toRes.el) : { x: 0, y: 0 };
+        const from2 = this.point(fromTarget, "drag");
+        if (from2.no) return from2;
+        let tx = to.x;
+        let ty = to.y;
+        if (toRes.el && toBefore) {
+          const toAfter = toRes.el.getBoundingClientRect();
+          const toAfterOff = totalIframeOffset(toRes.el);
+          tx = to.x + ((toAfter.left + toAfterOff.x) - (toBefore.left + toBeforeOff.x));
+          ty = to.y + ((toAfter.top + toAfterOff.y) - (toBefore.top + toBeforeOff.y));
+        }
+        tx = Math.max(0, Math.min(innerWidth - 1, tx));
+        ty = Math.max(0, Math.min(innerHeight - 1, ty));
+        return { from: from2, to: { ...to, x: tx, y: ty } };
+      }
       return { from, to };
     },
     // Types into a field: as a paste would, so the app hears of it. Some fields only take a value as a whole.
@@ -1326,6 +1401,7 @@ function reader() {
       const all = [root];
       const nodes = root.querySelectorAll("*");
       const limit = Math.min(nodes.length, 600);
+      const truncatedNodes = nodes.length > limit;
       for (let i = 0; i < limit; i++) all.push(nodes[i]);
 
       for (const el of all) {
@@ -1422,7 +1498,7 @@ function reader() {
       if (unlabeled.length) out.unlabeled = unlabeled;
       if (clickable.length) out.clickable = clickable;
       if (contrast.length) out.contrast = contrast;
-      if (Object.keys(counts).some((k) => counts[k] > CAP)) out.more = true;
+      if (truncatedNodes || Object.keys(counts).some((k) => counts[k] > CAP)) out.more = true;
       const keys = ["overlap", "overflow", "img", "unlabeled", "clickable", "contrast"];
       while (JSON.stringify(out).length > 1600) {
         let longest = "";
@@ -1437,26 +1513,65 @@ function reader() {
     swapStyle(href) {
       const ts = Math.max(Date.now(), (swapStyleTs || 0) + 1);
       swapStyleTs = ts;
+      const stripStatic = (p) => {
+        const clean = p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+        const stripped = clean.replace(/^(?:src\/main\/resources\/static|resources\/static|static|public|dist|build)\//i, "");
+        return [clean, stripped].filter(Boolean);
+      };
       const list = (Array.isArray(href) ? href : href ? [href] : [])
         .map((s) => String(s ?? "").replace(/\\/g, "/").split(/[?#]/)[0].trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .flatMap(stripStatic);
       const matchTarget = (u) => {
         if (!list.length) return true;
         const p = u.pathname;
-        return list.some((t) => {
-          const clean = t.startsWith("./") ? t.slice(2) : t;
-          const abs = clean.startsWith("/") ? clean : `/${clean}`;
-          return p === abs || p.endsWith(`/${clean.replace(/^\/+/, "")}`);
-        });
+        return list.some((clean) => p === `/${clean}` || p.endsWith(`/${clean}`));
       };
       let swapped = 0;
-      for (const link of document.querySelectorAll('link[rel="stylesheet"][href]')) {
-        if (link.disabled) continue;
-        const u = URL.parse(link.href);
-        if (!u || u.origin !== location.origin || !matchTarget(u)) continue;
-        u.searchParams.set("weft", String(ts));
-        link.href = u.toString();
-        swapped++;
+      const swapInRoot = (root, origin, baseHref) => {
+        if (!root) return;
+        for (const link of root.querySelectorAll('link[rel~="stylesheet"][href]')) {
+          if (link.disabled || link.dataset.weftSwap === "1") continue;
+          const u = URL.parse(link.href);
+          if (!u || u.origin !== origin || !matchTarget(u)) continue;
+          u.searchParams.set("weft", String(ts));
+          const clone = link.cloneNode(false);
+          clone.href = u.toString();
+          clone.dataset.weftSwap = "1";
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            link.remove();
+            delete clone.dataset.weftSwap;
+          };
+          const timer = setTimeout(finish, 3000);
+          clone.addEventListener("load", finish, { once: true });
+          clone.addEventListener("error", finish, { once: true });
+          link.after(clone);
+          swapped++;
+        }
+        for (const styleEl of root.querySelectorAll("style")) {
+          const text = styleEl.textContent;
+          if (!text || !text.includes("@import")) continue;
+          const next = text.replace(/@import\s+(?:url\(\s*)?(["']?)([^"')]+)\1\s*\)?/gi, (whole, q, rawUrl) => {
+            const u = URL.parse(rawUrl, baseHref);
+            if (!u || u.origin !== origin || !matchTarget(u)) return whole;
+            u.searchParams.set("weft", String(ts));
+            swapped++;
+            return whole.replace(rawUrl, () => u.toString());
+          });
+          if (next !== text) styleEl.textContent = next;
+        }
+        let scanned = 0;
+        for (const el of root.querySelectorAll("*")) {
+          if (++scanned > MAX_DEEP_NODES) break;
+          if (el.shadowRoot) swapInRoot(el.shadowRoot, origin, baseHref);
+        }
+      };
+      for (const { doc } of collectDocs()) {
+        swapInRoot(doc, doc.defaultView?.location?.origin ?? location.origin, doc.defaultView?.location?.href ?? location.href);
       }
       return { swapped };
     },
@@ -1975,7 +2090,19 @@ function editor(say) {
 
   function nest(up, own) {
     if (!up) return own;
-    return split(up).flatMap((u) => split(own).map((o) => (o.includes("&") ? o.replaceAll("&", u) : `${u} ${o}`))).join(", ");
+    const ups = split(up);
+    const owns = split(own);
+    const out = [];
+    let len = 0;
+    for (const u of ups) {
+      for (const o of owns) {
+        const s = o.includes("&") ? o.replaceAll("&", u) : `${u} ${o}`;
+        if (s.length > 2048 || len + s.length > 2048 || out.length >= 64) return out.join(", ") || own.slice(0, 2048);
+        out.push(s);
+        len += s.length + 2;
+      }
+    }
+    return out.join(", ");
   }
 
   function weight(selector) {

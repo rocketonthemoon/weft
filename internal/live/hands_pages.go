@@ -103,6 +103,8 @@ func (p step) check() string {
 		default:
 			return "needs expect to be visible, gone, url, count or noErrors"
 		}
+	default:
+		return "has an unknown action"
 	}
 	return ""
 }
@@ -153,11 +155,13 @@ func (p step) words(name string) string {
 		case "noErrors":
 			return "Expect no page errors"
 		}
+	case "scroll":
+		if p.hasTarget() {
+			return "Scroll to " + who
+		}
+		return "Scroll " + map[string]string{"up": "up", "down": "down", "top": "to the top", "bottom": "to the bottom"}[p.Text]
 	}
-	if p.hasTarget() {
-		return "Scroll to " + who
-	}
-	return "Scroll " + map[string]string{"up": "up", "down": "down", "top": "to the top", "bottom": "to the bottom"}[p.Text]
+	return "Unknown action " + oneLine(p.Do)
 }
 
 func (p step) expectWhat(who string) string {

@@ -267,4 +267,10 @@ func TestPageTools(t *testing.T) {
 	d.until(d.thread, agent.Working)
 	_ = c.CloseNow()
 	d.has(d.said(d.until(d.thread, agent.Idle)), "window is not open")
+	if got := (step{Do: "clear", Element: "a1"}).check(); got != "has an unknown action" {
+		t.Errorf("unknown step check = %q, want %q", got, "has an unknown action")
+	}
+	if got := (step{Do: "clear", Element: "a1"}).words(""); !strings.Contains(got, "Unknown action") {
+		t.Errorf("unknown step words = %q, want Unknown action", got)
+	}
 }
