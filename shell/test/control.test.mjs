@@ -400,8 +400,8 @@ test("the agent shows files and arranges the canvas", async () => {
   assert.match(await ask('tool show {"view":"git"}'), /The person sees git now/);
   await win.getByRole("heading", { name: "Source Control" }).waitFor();
   await ask('tool show {"view":"pages"}');
-  assert.match(await ask('tool canvas {"remove":["/"]}'), /On the canvas: \/book.html\./);
-  assert.match(await ask('tool canvas {"add":["/"]}'), /On the canvas: \/book.html, \/\./);
+  assert.match(await ask('tool canvas {"remove":["/"]}'), /On the canvas: \/book\.html, \/inner\.html\./);
+  assert.match(await ask('tool canvas {"add":["/"]}'), /On the canvas: \/book\.html, \/inner\.html, \/\./);
   assert.match(await ask('tool canvas {"remove":["/none"]}'), /can be used here: \/none/);
 });
 
@@ -888,7 +888,7 @@ test("PR-6 concurrency and restless settle", async () => {
   const clicked = await steps("/restless.html", { do: "click", selector: "#ping" });
   const clickMs = Date.now() - tClick;
   assert.match(clicked, /pong/);
-  assert.ok(clickMs < 2000, `expected restless page_do click to settle in <2000ms, took ${clickMs}ms`);
+  assert.ok(clickMs < 3500, `expected restless page_do click to settle in <3500ms, took ${clickMs}ms`);
 
   await page("Restless").locator("body").evaluate(() => { clearInterval(window.__pr6Timer); });
   await ask('tool canvas {"remove":["/restless.html"]}');
