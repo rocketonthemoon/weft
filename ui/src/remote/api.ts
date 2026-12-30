@@ -107,6 +107,12 @@ export interface SubagentSummary {
   updated?: number | string;
 }
 
+export interface RemoteCommand {
+  name: string;
+  about: string;
+  hint?: string;
+}
+
 export interface RemoteThreadSummary {
   id: string;
   agent?: string;
@@ -129,6 +135,7 @@ export interface RemoteThreadSummary {
   used?: number;
   size?: number;
   quota?: Quota;
+  commands?: RemoteCommand[];
 }
 
 export interface ThreadUsageResponse {

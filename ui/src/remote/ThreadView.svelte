@@ -112,6 +112,9 @@
   let showPlusMenu = $state(false);
   let showAgentSheet = $state(false);
   let showGuardSheet = $state(false);
+  let usageOpenReq = $state(0);
+  let slashDismissed = $state(false);
+  let slashIndex = $state(0);
   let openTools = $state<Record<number, boolean>>({});
   let openThoughts = $state<Record<number, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
@@ -209,6 +212,122 @@
     return !!ag.isDefault;
   }
 
+  const HIDDEN_AGENT_COMMANDS = new Set([
+    "goal",
+    "usage",
+    "schedule",
+    "settings",
+    "access",
+    "trust",
+    "trash",
+    "remote",
+    "agents",
+    "cost",
+  ]);
+
+  interface SlashCommandItem {
+    name: string;
+    about: string;
+    hint?: string;
+    builtin: boolean;
+  }
+
+  const allSlashCommands = $derived.by<SlashCommandItem[]>(() => {
+    const builtins: SlashCommandItem[] = [
+      { name: "usage", about: "Check plan limits & context", builtin: true },
+      { name: "diffs", about: "Open diffs & screenshot", builtin: true },
+      { name: "files", about: "Attach a project file", builtin: true },
+      ...(onnewThreadWithAgent
+        ? [{ name: "new", about: "Start a new thread", builtin: true }]
+        : []),
+    ];
+    const seen = new Set(builtins.map((c) => c.name.toLowerCase()));
+    const fromAgent: SlashCommandItem[] = [];
+    for (const c of thread.commands ?? []) {
+      const clean = c.name.trim().replace(/^\/+/, "");
+      const key = clean.toLowerCase();
+      if (!clean || HIDDEN_AGENT_COMMANDS.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      fromAgent.push({ name: clean, about: c.about || "", hint: c.hint, builtin: false });
+    }
+    return [...builtins, ...fromAgent];
+  });
+
+  const slashMatch = $derived(draft.match(/^\/([^\s]*)$/));
+  const slashQuery = $derived(slashMatch ? slashMatch[1].toLowerCase() : "");
+  const filteredCommands = $derived.by<SlashCommandItem[]>(() => {
+    if (!slashMatch) return [];
+    if (!slashQuery) return allSlashCommands;
+    const prefix = allSlashCommands.filter((c) => c.name.toLowerCase().startsWith(slashQuery));
+    const sub = allSlashCommands.filter(
+      (c) => !c.name.toLowerCase().startsWith(slashQuery) && c.name.toLowerCase().includes(slashQuery),
+    );
+    return [...prefix, ...sub];
+  });
+  const slashOpen = $derived(
+    !!slashMatch && !slashDismissed && !showPlusMenu && !drawerOpen && filteredCommands.length > 0,
+  );
+
+  // Reset slash highlight index when query changes.
+  $effect(() => {
+    void slashQuery;
+    slashIndex = 0;
+  });
+
+  function runBuiltinCommand(name: string): boolean {
+    if (name === "usage") {
+      onDraftChange?.("");
+      slashDismissed = false;
+      usageOpenReq++;
+      return true;
+    }
+    if (name === "diffs") {
+      onDraftChange?.("");
+      slashDismissed = false;
+      ondiffs();
+      return true;
+    }
+    if (name === "files") {
+      onDraftChange?.("");
+      slashDismissed = false;
+      openFilePicker();
+      return true;
+    }
+    if (name === "new" && onnewThreadWithAgent) {
+      onDraftChange?.("");
+      slashDismissed = false;
+      const defaultId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+      onnewThreadWithAgent(defaultId);
+      return true;
+    }
+    return false;
+  }
+
+  function selectSlashCommand(cmd: SlashCommandItem) {
+    if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
+    const next = `/${cmd.name} `;
+    onDraftChange?.(next);
+    slashDismissed = true;
+    queueMicrotask(() => {
+      composerEl?.focus();
+      composerEl?.setSelectionRange(next.length, next.length);
+    });
+  }
+
+  function openSlashPickerFromMenu() {
+    closePlusMenu();
+    slashDismissed = false;
+    slashIndex = 0;
+    if (!draft.startsWith("/")) {
+      onDraftChange?.("/");
+    }
+    queueMicrotask(() => {
+      composerEl?.focus();
+      const len = draft.startsWith("/") ? draft.length : 1;
+      composerEl?.setSelectionRange(len, len);
+    });
+  }
+
   // Reset transient UI state (NOT lifted draft/attachments!) when switching threads.
   let prevThreadId = "";
   $effect(() => {
@@ -223,6 +342,8 @@
         showPlusMenu = false;
         showAgentSheet = false;
         showGuardSheet = false;
+        slashDismissed = false;
+        slashIndex = 0;
         closeFilePicker();
         subagentsOpen = false;
         lastCount = 0;
@@ -660,6 +781,7 @@
 
   function handleDraftInput(e: Event) {
     const val = (e.currentTarget as HTMLTextAreaElement).value;
+    slashDismissed = false;
     onDraftChange?.(val);
     if (!val.trim() && !attachments.length && !files.length) onRotateIdempotencyKey?.();
   }
@@ -818,6 +940,10 @@
     e.preventDefault();
     const text = draft.trim();
     if (!canSend) return;
+    if (!attachments.length && !files.length) {
+      const m = text.match(/^\/(usage|diffs|files|new)$/i);
+      if (m && runBuiltinCommand(m[1].toLowerCase())) return;
+    }
     sending = true;
     sendError = "";
     const images: RemoteImageInput[] = attachments.map((a) => ({
@@ -856,6 +982,37 @@
   }
 
   function handleComposerKey(e: KeyboardEvent) {
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        slashIndex = (slashIndex + 1) % filteredCommands.length;
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        slashIndex = (slashIndex - 1 + filteredCommands.length) % filteredCommands.length;
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        slashDismissed = true;
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        const picked = filteredCommands[slashIndex];
+        if (picked) {
+          e.preventDefault();
+          selectSlashCommand(picked);
+          return;
+        }
+      }
+    } else if (slashMatch && !slashDismissed && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      slashDismissed = true;
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (canSend) {
@@ -1056,6 +1213,7 @@
     {/if}
     <UsageButton
       {thread}
+      openRequest={usageOpenReq}
       onupdated={onthreadUpdated}
       {onlocked}
       {onunauthorized}
@@ -1629,6 +1787,35 @@
         onchange={handleExternalFilesPicked}
       />
       <div class="composer-box">
+        {#if slashOpen}
+          <div
+            class="slash-menu"
+            role="listbox"
+            aria-label="Slash commands"
+          >
+            {#each filteredCommands as cmd, i (cmd.name)}
+              <button
+                class="slash-item"
+                class:active={i === slashIndex}
+                type="button"
+                role="option"
+                aria-selected={i === slashIndex}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => selectSlashCommand(cmd)}
+              >
+                <span class="slash-top">
+                  <span class="slash-name mono">/{cmd.name}</span>
+                  {#if cmd.hint}
+                    <span class="slash-hint mono">{cmd.hint}</span>
+                  {/if}
+                </span>
+                {#if cmd.about}
+                  <span class="slash-about">{cmd.about}</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
         {#if showPlusMenu}
           {@const imagesFull = attachments.length >= MAX_IMAGES}
           {@const filesFull = files.length >= MAX_FILES && imagesFull}
@@ -1643,6 +1830,7 @@
             bind:this={plusMenuEl}
             class="plus-menu"
             role="menu"
+            tabindex="-1"
             aria-label="Add to message"
             onkeydown={handlePlusMenuKey}
           >
@@ -1701,6 +1889,16 @@
               <span>Project file</span>
               <span class="plus-hint mono">@</span>
             </button>
+            <button
+              class="plus-item"
+              type="button"
+              role="menuitem"
+              onclick={openSlashPickerFromMenu}
+            >
+              <i aria-hidden="true" class="codicon codicon-symbol-event"></i>
+              <span>Commands</span>
+              <span class="plus-hint mono">/</span>
+            </button>
             <div class="plus-sep" role="separator"></div>
             {#if onopenProjects}
               <button
@@ -1734,7 +1932,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder="Ask or type @ for files…"
+          placeholder="Ask, @ for files, / for commands"
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -1772,6 +1970,8 @@
               <span class="agent-chip-label">{activeAgentLabel}</span>
               <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
             </button>
+          </div>
+          <div class="composer-right">
             <button
               class="icon-btn guard-btn"
               type="button"
@@ -1785,15 +1985,15 @@
             >
               <i aria-hidden="true" class="codicon codicon-shield"></i>
             </button>
+            <button
+              class="btn btn-primary send-btn"
+              type="submit"
+              aria-label="Send message"
+              disabled={!canSend}
+            >
+              <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
+            </button>
           </div>
-          <button
-            class="btn btn-primary send-btn"
-            type="submit"
-            aria-label="Send message"
-            disabled={!canSend}
-          >
-            <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
-          </button>
         </div>
       </div>
     </form>
@@ -2820,7 +3020,8 @@
       padding: 0 2px 2px;
     }
 
-    .plus-menu {
+    .plus-menu,
+    .slash-menu {
       max-height: calc(100dvh - 140px - var(--safe-t) - var(--safe-b));
       padding: 2px 0;
     }
@@ -3039,6 +3240,14 @@
     min-width: 0;
   }
 
+  .composer-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex: none;
+  }
+
   .agent-chip-btn {
     display: inline-flex;
     align-items: center;
@@ -3232,11 +3441,80 @@
     flex-direction: column;
   }
 
+  .slash-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 6px);
+    z-index: 31;
+    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 0;
+    background: var(--over);
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 0 0 3px var(--panel);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .slash-item {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    flex: none;
+    min-height: 44px;
+    padding: 6px 14px;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .slash-item:hover:enabled,
+  .slash-item:active:enabled,
+  .slash-item.active {
+    background: var(--hover-2);
+  }
+
+  .slash-top {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .slash-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-hi);
+    flex: none;
+  }
+
+  .slash-hint {
+    font-size: 11px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .slash-about {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .plus-item {
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
+    flex: none;
     min-height: 44px;
     padding: 0 14px;
     text-align: left;
@@ -3267,6 +3545,7 @@
   }
 
   .plus-sep {
+    flex: none;
     height: 1px;
     margin: 4px 0;
     background: var(--line-2);

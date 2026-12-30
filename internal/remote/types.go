@@ -270,9 +270,10 @@ type ThreadSummary struct {
 	ChildCount     int          `json:"childCount,omitempty"`
 	ChildAsking    int          `json:"childAsking,omitempty"`
 	ChildWorking   int          `json:"childWorking,omitempty"`
-	Used           int64        `json:"used,omitempty"`
-	Size           int64        `json:"size,omitempty"`
-	Quota          *agent.Quota `json:"quota,omitempty"`
+	Used           int64           `json:"used,omitempty"`
+	Size           int64           `json:"size,omitempty"`
+	Quota          *agent.Quota    `json:"quota,omitempty"`
+	Commands       []agent.Command `json:"commands,omitempty"`
 }
 
 // SubagentSummary is a compact sanitized summary of a parent or child thread for the Subagents strip.

@@ -1,5 +1,6 @@
 <script lang="ts">
   // Real quota & context usage badge + Over-and-under sheet for weft remote.
+  import { untrack } from "svelte";
   import { left, many, resets, stands } from "../live/usage.ts";
   import {
     ApiError,
@@ -11,11 +12,13 @@
 
   let {
     thread,
+    openRequest = 0,
     onupdated,
     onlocked,
     onunauthorized,
   }: {
     thread: RemoteThreadSummary | null;
+    openRequest?: number;
     onupdated?: (next: RemoteThreadSummary) => void;
     onlocked?: () => void;
     onunauthorized?: () => void;
@@ -109,6 +112,18 @@
     untold = false;
     open = true;
   }
+
+  let lastOpenReq = 0;
+  $effect(() => {
+    const req = openRequest;
+    if (req > lastOpenReq) {
+      lastOpenReq = req;
+      untrack(() => {
+        openSheet();
+        void refresh();
+      });
+    }
+  });
 
   async function refresh() {
     if (!thread?.id || loading) return;

@@ -282,6 +282,43 @@ func sanitizeQuota(q *agent.Quota, redact bool) *agent.Quota {
 	return out
 }
 
+var deniedRemoteCommands = map[string]bool{
+	"schedule": true,
+	"settings": true,
+	"access":   true,
+	"trust":    true,
+	"trash":    true,
+	"remote":   true,
+	"agents":   true,
+	"cost":     true,
+}
+
+func sanitizeCommands(cmds []agent.Command, redact bool) []agent.Command {
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := make([]agent.Command, 0, len(cmds))
+	seen := make(map[string]bool, len(cmds))
+	for _, c := range cmds {
+		name := strings.TrimSpace(strings.TrimPrefix(c.Name, "/"))
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if deniedRemoteCommands[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		about, _ := remote.RedactText(c.About, redact)
+		hint, _ := remote.RedactText(c.Hint, redact)
+		out = append(out, agent.Command{Name: name, About: about, Hint: hint})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
@@ -304,6 +341,7 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 		Used:           t.Used,
 		Size:           t.Size,
 		Quota:          sanitizeQuota(t.Quota, redact),
+		Commands:       sanitizeCommands(t.Commands, redact),
 	}
 }
 
