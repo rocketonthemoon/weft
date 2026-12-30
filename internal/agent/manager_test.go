@@ -1047,14 +1047,19 @@ func TestWeftIntroSentOnceOnFreshSession(t *testing.T) {
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		_, raw, err := b.m.Read(t.Context(), b.thread)
 		b.must(err)
-		if len(raw) > len(entries)+1 {
+		var buf strings.Builder
+		for i := len(entries) + 1; i < len(raw); i++ {
 			var e Entry
-			b.must(json.Unmarshal(raw[len(entries)+1], &e))
-			if e.Type == "text" && e.Text != "" {
-				goalResp = e.Text
-				break
+			b.must(json.Unmarshal(raw[i], &e))
+			if e.Type == "text" {
+				buf.WriteString(e.Text)
 			}
 		}
+		if s := buf.String(); strings.Contains(s, "[This is a goal:") {
+			goalResp = s
+			break
+		}
+		goalResp = buf.String()
 	}
 	_ = b.m.SetGoal(b.thread, "clear")
 	if !strings.Contains(goalResp, "[This is a goal:") || strings.HasPrefix(strings.TrimSpace(goalResp), "[This is a goal:") {

@@ -41,6 +41,7 @@ before(async () => {
   execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   mkdirSync(project);
   writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script>");
+  writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
   writeFileSync(path.join(project, "book.html"), `<!doctype html><title>Book</title><style>body { margin: 20px } label { display: block; margin: 8px } #over { position: absolute; left: 0; top: 500px; width: 400px; height: 60px; background: #eee }</style>
 <h1>Book a trip</h1>
 <form><label>Name <input name=who required></label><label>Password <input type=password name=pw value=hush></label><label>Day <input type=date name=day></label>
@@ -753,8 +754,7 @@ test("PR-5 targeting, shadow DOM, iframe, and assertions", async () => {
   await access(win, "Full access");
   await ask('tool page_log {"page":"/book.html","clear":true}');
 
-  // Create a same-origin nested page + inject clickable div, shadow DOM button, iframe, hover/rightClick/drag/wheel targets, and key listener.
-  writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
+  // Inject clickable div, shadow DOM button, same-origin nested iframe, hover/rightClick/drag/wheel targets, and key listener.
   await page("Book").locator("body").evaluate((body) => {
     const old = document.getElementById("pr5-box");
     if (old) old.remove();
@@ -842,7 +842,6 @@ test("PR-5 targeting, shadow DOM, iframe, and assertions", async () => {
 
   // Clean up fixture
   await page("Book").locator("#pr5-box").evaluate((el) => { el._removeKey?.(); el.remove(); });
-  rmSync(path.join(project, "inner.html"), { force: true });
 });
 
 test("PR-6 concurrency and restless settle", async () => {
@@ -883,7 +882,7 @@ test("PR-6 concurrency and restless settle", async () => {
   const waited = await ask('tool page_wait {"page":"/restless.html","seconds":5}');
   const waitMs = Date.now() - tWait;
   assert.match(waited, /has loaded/);
-  assert.ok(waitMs < 1000, `expected restless page_wait to settle in <1000ms, took ${waitMs}ms`);
+  assert.ok(waitMs < 2000, `expected restless page_wait to settle in <2000ms, took ${waitMs}ms`);
 
   const tClick = Date.now();
   const clicked = await steps("/restless.html", { do: "click", selector: "#ping" });

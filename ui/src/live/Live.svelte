@@ -2561,6 +2561,10 @@
       const boards = [...canvas.artboards];
       void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
         if (project?.id !== projId) return;
+        if (!anyway && agents.busy) {
+          changesReady = true;
+          return;
+        }
         for (const a of boards) if (canvas.artboards.includes(a)) model.reload(canvas, a);
       });
     };
