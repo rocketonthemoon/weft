@@ -4,9 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
-
-	"crypto/rand"
 )
 
 // An agent can give work to other agents. Each gets a thread of its own, which belongs to the one that started it.
@@ -30,6 +27,9 @@ func (m *Manager) helpers(t *thread) []*thread {
 func (t *thread) works() bool {
 	if t.head.Status == Broken || t.head.Status == SignIn { // only the person can help it
 		return false
+	}
+	if t.h != nil && len(t.h.deps) > 0 { // it waits for others to start
+		return true
 	}
 	return t.inTurn || t.aims() || t.head.Status == Checking || t.head.Status == Starting || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
 }
@@ -60,32 +60,8 @@ func (h *Hand) Room() error {
 
 // Begin starts another agent on a task, and gives the id of its thread.
 func (h *Hand) Begin(agent, title, text string) (string, error) {
-	if strings.TrimSpace(text) == "" {
-		return "", Refused("Say what the agent should do.")
-	}
-	if _, err := h.m.Agents.Get(agent); err != nil {
-		return "", err
-	}
-	_, name := h.Thread()
-	m := h.m
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return "", Refused("Another project is open now.")
-	}
-	if err := h.room(nil); err != nil {
-		return "", err
-	}
-	t := newThread(rand.Text(), agent)
-	t.loaded = true
-	t.head.Title, t.head.Parent, t.head.Access = short(title), h.t.head.ID, h.t.head.Access
-	t.head.Updated, t.head.Status = time.Now().UnixMilli(), Starting
-	t.wait(Request{Text: text, From: name}, false)
-	m.threads = append(m.threads, t)
-	m.headChanged(t)
-	m.save(t)
-	m.turns.Go(func() { m.start(t) })
-	return t.head.ID, nil
+	id, _, err := h.BeginPlan(agent, title, text, Plan{})
+	return id, err
 }
 
 // mine finds a thread that this one started. m.mu is held.
@@ -100,27 +76,8 @@ func (h *Hand) mine(id string) (*thread, error) {
 
 // Say sends a message to a thread that this one started.
 func (h *Hand) Say(id, text string) error {
-	_, name := h.Thread()
-	h.m.mu.Lock()
-	t, err := h.mine(id)
-	if err == nil {
-		err = h.room(t)
-	}
-	lowered := false
-	if err == nil && rank(t.head.Access) > rank(h.t.head.Access) { // it never does more than the one that sends it
-		t.head.Access = h.t.head.Access
-		lowered = t.head.Access == AskAlways && t.inTurn
-		h.m.headChanged(t)
-		h.m.save(t)
-	}
-	h.m.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if lowered {
-		_ = h.m.hold(t)
-	}
-	return h.m.Ask(id, Request{Text: text, From: name})
+	_, err := h.SayPlan(id, text, Plan{})
+	return err
 }
 
 // Mine is the head of a thread that this one started.
@@ -164,6 +121,13 @@ func waitsOn(start, target *thread) bool {
 		for next, n := range cur.waitsFor {
 			if n > 0 && !seen[next] {
 				stack = append(stack, next)
+			}
+		}
+		if cur.h != nil {
+			for _, next := range cur.h.deps {
+				if !seen[next] {
+					stack = append(stack, next)
+				}
 			}
 		}
 	}
@@ -280,11 +244,10 @@ func (h *Hand) ToldSummary(ctx context.Context, id string, all, wait bool) (Head
 			h.t.waitsFor[t]++
 			waitingOn = t
 		}
+		wake := m.wakeCh()
 		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Head{}, nil, "", Refused("The person stopped this.")
-		case <-time.After(100 * time.Millisecond):
+		if err := m.sleep(ctx, wake); err != nil {
+			return Head{}, nil, "", err
 		}
 	}
 }

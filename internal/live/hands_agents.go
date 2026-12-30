@@ -62,12 +62,40 @@ func (s *Server) agentTools() {
 			}
 			return tools.Result{Text: quoted("the list", b.String())}, nil
 		})
-	add(s, "thread_read", "Read a thread", looks, "Gives what an agent answered last in another thread. With wait: once it is done.", nil,
+	add(s, "thread_read", "Read a thread", looks, "Last answer in a thread, or read/post the handoff board.", nil,
 		func(ctx context.Context, u use, in struct {
-			Thread string `json:"thread" about:"its id"`
+			Thread string `json:"thread,omitempty" about:"its id"`
 			Wait   bool   `json:"wait,omitempty"`
-			All    bool   `json:"all,omitempty" about:"the whole thread, not only the last answer"`
+			All    bool   `json:"all,omitempty" about:"whole thread"`
+			Board  bool   `json:"board,omitempty"`
+			Post   string `json:"post,omitempty"`
 		}) (tools.Result, error) {
+			if in.Post != "" || in.Board && in.Thread == "" {
+				var parts []string
+				if in.Post != "" {
+					if err := u.Post(in.Post); err != nil {
+						return tools.Result{}, err
+					}
+					parts = append(parts, "Posted.")
+				}
+				if in.Board {
+					notes, total := u.Board(50)
+					if len(notes) == 0 {
+						parts = append(parts, "Board is empty.")
+					} else {
+						var b strings.Builder
+						fmt.Fprintf(&b, "Board (%d notes):\n", total)
+						for _, n := range notes {
+							fmt.Fprintf(&b, "  #%d %s: %s\n", n.Seq, oneLine(n.From), oneLine(n.Text))
+						}
+						parts = append(parts, quoted("handoff board", b.String()))
+					}
+				}
+				return tools.Result{Text: strings.Join(parts, "\n")}, nil
+			}
+			if in.Thread == "" {
+				return tools.Result{}, tools.Mistake("Give thread, board, or post.")
+			}
 			h, checks, text, err := u.ToldSummary(ctx, in.Thread, in.All, in.Wait)
 			if err != nil {
 				return tools.Result{}, err
@@ -121,10 +149,14 @@ func (s *Server) agentTools() {
 			return tools.Result{Text: out + "\n" + quoted("from another agent", text)}, nil
 		})
 	type task struct {
-		Text   string `json:"text" about:"the task or message, with all that it needs to know: it does not see your thread"`
-		Agent  string `json:"agent,omitempty" about:"for a new thread: which agent, from agents"`
-		Title  string `json:"title,omitempty" about:"of the new thread"`
-		Thread string `json:"thread,omitempty" about:"or a thread that you started, to go on there"`
+		Text      string   `json:"text" about:"task or message"`
+		Agent     string   `json:"agent,omitempty" about:"agent name or id"`
+		Title     string   `json:"title,omitempty"`
+		Thread    string   `json:"thread,omitempty" about:"existing helper id"`
+		Scope     []string `json:"scope,omitempty"`
+		WaitsOn   []string `json:"waitsOn,omitempty"`
+		ForkFrom  string   `json:"forkFrom,omitempty"`
+		Workspace string   `json:"workspace,omitempty" one:"inherit|share|branch"`
 	}
 	find := func(ctx context.Context, name string) (agent.Config, error) {
 		list, err := s.agents.List(ctx)
@@ -138,7 +170,7 @@ func (s *Server) agentTools() {
 		}
 		return agent.Config{}, tools.Mistake("There is no such agent. agents lists them. Only the person can add one.")
 	}
-	add(s, "thread_ask", "Give work to another agent", danger, "Starts another agent on a task in this project, in a thread of its own, or sends a message to one that you started. It works at the same time as you: give it files that you do not change. Then use thread_read.",
+	add(s, "thread_ask", "Give work to another agent", danger, "Start or message a helper thread. Supports scope, waitsOn, forkFrom, workspace. Read with thread_read.",
 		func(ctx context.Context, u use, in task) (words, error) {
 			if strings.TrimSpace(in.Text) == "" {
 				return words{}, tools.Mistake("Give a task or message.")
@@ -161,11 +193,22 @@ func (s *Server) agentTools() {
 			return words{text: "Start " + oneLine(a.Name) + " on a task. This uses that agent's plan.\n" + strings.TrimSpace(in.Text)}, err
 		},
 		func(ctx context.Context, u use, in task) (tools.Result, error) {
+			plan := agent.Plan{
+				Scope:     in.Scope,
+				WaitsOn:   in.WaitsOn,
+				ForkFrom:  in.ForkFrom,
+				Workspace: in.Workspace,
+			}
 			if in.Thread != "" {
-				if err := u.Say(in.Thread, in.Text); err != nil {
+				warns, err := u.SayPlan(in.Thread, in.Text, plan)
+				if err != nil {
 					return tools.Result{}, err
 				}
-				return tools.Result{Text: "Sent."}, nil
+				msg := "Sent."
+				if len(warns) > 0 {
+					msg += "\n" + strings.Join(warns, "\n")
+				}
+				return tools.Result{Text: msg}, nil
 			}
 			a, err := find(ctx, in.Agent)
 			if err != nil {
@@ -174,11 +217,15 @@ func (s *Server) agentTools() {
 			if in.Title == "" {
 				in.Title = in.Text
 			}
-			id, err := u.Begin(a.ID, in.Title, in.Text)
+			id, warns, err := u.BeginPlan(a.ID, in.Title, in.Text, plan)
 			if err != nil {
 				return tools.Result{}, err
 			}
-			return tools.Result{Text: "It works in thread " + id + " now."}, nil
+			msg := "It works in thread " + id + " now."
+			if len(warns) > 0 {
+				msg += "\n" + strings.Join(warns, "\n")
+			}
+			return tools.Result{Text: msg}, nil
 		})
 	add(s, "thread_stop", "Stop another agent", usual, "Stops an agent in a thread that you started. What it changed stays.",
 		func(_ context.Context, u use, in struct {

@@ -222,8 +222,9 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 			runplan.Explain(project.Folder, &p)
 			return p.Means
 		},
-		Checks:  s.checker(ss),
-		OnWrite: s.syncWrittenAsset(ss),
+		Checks:    s.checker(ss),
+		OnWrite:   s.syncWrittenAsset(ss),
+		Worktrees: s.worktrees(ss),
 	})
 	if err != nil {
 		return nil, err
