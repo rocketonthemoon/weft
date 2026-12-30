@@ -17,10 +17,10 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	m, t, u := c.m, c.t, n.Update
 	var diffs []Diff
 	if u.ToolCall != nil {
-		diffs = m.diffs(u.ToolCall.Content)
+		diffs = m.diffs(t, u.ToolCall.Content)
 	} else if u.ToolCallUpdate != nil {
 		v, _ := u.ToolCallUpdate.Content.Value()
-		diffs = m.diffs(v)
+		diffs = m.diffs(t, v)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -206,10 +206,10 @@ func (e *Entry) news() ([]byte, error) {
 }
 
 // diffs compares what a tool call changes. Large files take a second, so m.mu is not held.
-func (m *Manager) diffs(content []acp.ToolCallContent) (list []Diff) {
+func (m *Manager) diffs(t *thread, content []acp.ToolCallContent) (list []Diff) {
 	for _, c := range content {
 		if c.Diff != nil {
-			list = append(list, Compare(m.name(c.Diff.Path), deref(c.Diff.OldText), c.Diff.NewText))
+			list = append(list, Compare(m.nameFor(t, c.Diff.Path), deref(c.Diff.OldText), c.Diff.NewText))
 		}
 	}
 	return list
@@ -246,7 +246,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Why, x.Outside = reason(v)
 		m.bare(x, v)
 		if d, ok := asksFor(u); ok && x.weft == "" {
-			x.Command, x.Dir, x.More = Plain(d.words), Plain(m.folder(d.dir)), Plain(d.more)
+			x.Command, x.Dir, x.More = Plain(d.words), Plain(m.folderForLocked(t, d.dir)), Plain(d.more)
 		}
 	}
 	if x.Kind == "execute" && x.Command != "" && bareKinds[strings.ToLower(x.Title)] == "execute" {
@@ -269,7 +269,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if v, ok := u.Locations.Value(); ok {
 		x.Files = nil
 		for _, l := range v {
-			p := Place{Path: m.name(l.Path)}
+			p := Place{Path: m.nameForLocked(t, l.Path)}
 			if l.Line != nil {
 				p.Line = *l.Line
 			}

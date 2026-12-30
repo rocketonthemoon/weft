@@ -73,8 +73,12 @@ func (p step) check() string {
 		if !p.hasTarget() && strings.TrimSpace(p.Text) == "" {
 			return "needs a target or a direction (up, down, left, right, or dx,dy) as text"
 		}
-	case "type", "add", "choose":
+	case "type", "add":
 		if (p.Element == "" && strings.TrimSpace(p.Selector) == "") || p.Do != "type" && strings.TrimSpace(p.Text) == "" {
+			return "needs an element and a text"
+		}
+	case "choose":
+		if !p.hasTarget() || strings.TrimSpace(p.Text) == "" {
 			return "needs an element and a text"
 		}
 	case "keys":

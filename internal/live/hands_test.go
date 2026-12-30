@@ -625,6 +625,7 @@ func TestLastLinesAndAppOutput(t *testing.T) {
 	d.has(evicted, "bytes omitted since offset 10")
 
 	// Restarting a program must reset p.printed so sinceBytes doesn't report phantom omitted bytes.
+	d.s.end([]*proc{p})
 	d.s.start(d.s.session, p)
 	d.s.mu.Lock()
 	printedAfterStart := p.printed
@@ -638,6 +639,7 @@ func TestLastLinesAndAppOutput(t *testing.T) {
 		d.s.session.procs[0].printed = 0
 		d.s.mu.Unlock()
 	}
+	d.s.end([]*proc{p})
 	d.s.start(d.s.session, p)
 	d.s.mu.Lock()
 	base := p.printed - len(p.past)

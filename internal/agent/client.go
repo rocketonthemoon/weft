@@ -254,7 +254,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 	no := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{Outcome: "cancelled"}}}
 	m, t := c.m, c.t
 	content, _ := r.ToolCall.Content.Value()
-	diffs := m.diffs(content)
+	diffs := m.diffs(t, content)
 	behind := ""
 	if d, ok := asksFor(r.ToolCall); ok {
 		behind = m.behind(d.dir, d.line)
@@ -629,7 +629,16 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 		if !ok {
 			return none, outside(*r.Cwd)
 		}
-		dir = filepath.Join(base, rel)
+		root, err := os.OpenRoot(base)
+		if err != nil {
+			return none, err
+		}
+		resolved, err := safe.Resolve(root, rel)
+		_ = root.Close()
+		if err != nil {
+			return none, outside(*r.Cwd)
+		}
+		dir = filepath.Join(base, resolved)
 	}
 	env := slices.Clone(term.Env())
 	for _, v := range r.Env {

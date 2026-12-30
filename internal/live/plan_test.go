@@ -22,6 +22,9 @@ func TestThreadBoardAndScopeAndWorktreeTools(t *testing.T) {
 	// Missing all of thread, board, post returns a clear mistake.
 	d.has(d.ask(`tool thread_read {}`), "Give thread, board, or post.")
 
+	// Combining post with thread is rejected instead of silently ignoring thread.
+	d.has(d.ask(`tool thread_read {"post":"note","thread":"`+d.thread+`"}`), "cannot be combined with thread")
+
 	// Scope overlap warning is non-fatal via thread_ask.
 	out1 := d.ask(`tool thread_ask {"agent":"Skipper","title":"S1","text":"wait","scope":["src/ui"]}`)
 	d.has(out1, "It works in thread ")
@@ -82,7 +85,7 @@ func TestWorktreesServerIntegration(t *testing.T) {
 		t.Fatalf("wt.Apply: %v", err)
 	}
 	got, _ := os.ReadFile(filepath.Join(d.dir, "hello.txt"))
-	if string(got) != "isolated\n" {
+	if strings.ReplaceAll(string(got), "\r\n", "\n") != "isolated\n" {
 		t.Fatalf("expected isolated change applied, got %q", got)
 	}
 	if err := wt.Remove(ctx, tr, false); err != nil {
@@ -110,5 +113,23 @@ func TestWorktreesServerIntegration(t *testing.T) {
 	out := d.ask("tool thread_read " + `{"post":"\u001b[31mhello\u001b[0m\u202e\u0007world","board":true}`)
 	if strings.ContainsAny(out, "\x1b\x07\u202e") || !strings.Contains(out, "helloworld") {
 		t.Fatalf("expected ANSI/bidi stripped from board display, got %q", out)
+	}
+}
+
+func TestTaskPlanLinesAndChooseRole(t *testing.T) {
+	got := taskPlanLines("share", []string{"src/api", "ui/*.ts"}, []string{"t1"}, "t0")
+	for _, want := range []string{"Workspace: share", "Scope: src/api, ui/*.ts", "Waits on: t1", "Fork from: t0"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("taskPlanLines missing %q in %q", want, got)
+		}
+	}
+	if empty := taskPlanLines("", nil, nil, ""); empty != "" {
+		t.Fatalf("expected empty taskPlanLines, got %q", empty)
+	}
+	if msg := (step{Do: "choose", Role: "combobox", Text: "Dark"}).check(); msg != "" {
+		t.Fatalf("expected role-only choose allowed, got %q", msg)
+	}
+	if msg := (step{Do: "choose", Text: "Dark"}).check(); msg == "" {
+		t.Fatal("expected choose without target rejected")
 	}
 }
