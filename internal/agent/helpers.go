@@ -170,12 +170,69 @@ func waitsOn(start, target *thread) bool {
 	return false
 }
 
+// ChecksSummary summarizes the latest checks for a thread.
+type ChecksSummary struct {
+	Passed  int      `json:"passed"`
+	Failed  int      `json:"failed"`
+	Before  int      `json:"before,omitempty"`
+	Stopped int      `json:"stopped,omitempty"`
+	Running int      `json:"running,omitempty"`
+	Offered bool     `json:"offered,omitempty"`
+	Failing []string `json:"failing,omitempty"`
+}
+
+func (t *thread) checksSummary() *ChecksSummary {
+	var list []Check
+	if len(t.lastChecks) > 0 {
+		list = t.lastChecks
+	} else {
+		for _, e := range slices.Backward(t.entries) {
+			if e.Type == "checks" && len(e.Checks) > 0 {
+				list = e.Checks
+				break
+			}
+		}
+	}
+	if len(list) == 0 && len(t.head.Failing) == 0 {
+		return nil
+	}
+	cs := &ChecksSummary{}
+	for _, c := range list {
+		switch c.Status {
+		case CheckPassed:
+			cs.Passed++
+		case CheckFailed:
+			cs.Failed++
+			cs.Failing = append(cs.Failing, c.Name)
+		case CheckBefore:
+			cs.Before++
+		case CheckStopped:
+			cs.Stopped++
+		case CheckRuns:
+			cs.Running++
+		case CheckOffered:
+			cs.Offered = true
+		}
+	}
+	if len(cs.Failing) == 0 && len(t.head.Failing) > 0 {
+		cs.Failing = slices.Clone(t.head.Failing)
+		cs.Failed = len(cs.Failing)
+	}
+	return cs
+}
+
 // Told is what was said in a thread: all of it, or only since the last message to its agent. With wait it first waits
 // until the agent is done.
 func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, string, error) {
+	head, _, said, err := h.ToldSummary(ctx, id, all, wait)
+	return head, said, err
+}
+
+// ToldSummary is like Told, and also returns the latest checks summary for the thread.
+func (h *Hand) ToldSummary(ctx context.Context, id string, all, wait bool) (Head, *ChecksSummary, string, error) {
 	m := h.m
 	if err := m.ready(ctx, id); err != nil {
-		return Head{}, "", err
+		return Head{}, nil, "", err
 	}
 	var waitingOn *thread
 	release := func() {
@@ -199,21 +256,21 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 		t, err := m.find(id)
 		if err != nil {
 			m.mu.Unlock()
-			return Head{}, "", err
+			return Head{}, nil, "", err
 		}
 		if t == h.t {
 			m.mu.Unlock()
-			return Head{}, "", Refused("That is your own thread.")
+			return Head{}, nil, "", Refused("That is your own thread.")
 		}
 		if !wait || !t.works() {
-			head, said := t.copyHead(), t.told(all)
+			head, checks, said := t.copyHead(), t.checksSummary(), t.told(all)
 			m.mu.Unlock()
-			return head, said, nil
+			return head, checks, said, nil
 		}
 		if waitsOn(t, h.t) {
 			release()
 			m.mu.Unlock()
-			return Head{}, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
+			return Head{}, nil, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
 		}
 		if waitingOn != t {
 			release()
@@ -226,7 +283,7 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return Head{}, "", Refused("The person stopped this.")
+			return Head{}, nil, "", Refused("The person stopped this.")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

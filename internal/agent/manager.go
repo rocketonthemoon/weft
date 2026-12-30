@@ -141,8 +141,11 @@ type thread struct {
 	ours      map[string]string // checks that this thread broke, and what they said
 	repairing []Check           // what the agent repairs in this turn
 	halted    []Check           // what did not finish
-	passed    bool              // at least one did
-	forGoal   bool              // it is work on the goal
+	passed     bool              // at least one did
+	lastChecks []Check           // latest check results for thread_read summary
+	greenTree  string            // snapshot where check_run ran all approved checks green
+	lastTree   string            // snapshot taken at the end of the turn
+	forGoal    bool              // it is work on the goal
 	auto      bool              // weft began it by itself
 	unchecked bool              // it changed files since the last checks
 	base      string            // the snapshot before that
@@ -1164,6 +1167,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		}
 	}
 	t.failed, t.old, t.halted, t.passed, t.repairing = nil, nil, nil, false, nil
+	t.greenTree, t.lastTree = "", ""
 	t.forGoal = t.aims()
 	t.used, t.waited = nil, 0
 	t.head.Status, t.head.Problem = Working, ""
@@ -1203,6 +1207,16 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	if t.before != "" { // only this goroutine writes it during a turn
 		if rerr := m.look(t); rerr != nil && err == nil {
 			err = rerr
+		}
+	}
+	m.mu.Lock()
+	needTree := t.greenTree != "" && t.lastTree == ""
+	m.mu.Unlock()
+	if needTree {
+		if now := m.treeNow(context.Background()); now != "" {
+			m.mu.Lock()
+			t.lastTree = now
+			m.mu.Unlock()
 		}
 	}
 	m.mu.Lock()
