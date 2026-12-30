@@ -70,12 +70,14 @@ export interface WeftShell {
   /** The tabs with pages of the web, one for each thread of an agent. */
   web(what: "open" | "soon" | "rest" | "read" | "show" | "picture" | "sound" | "close" | "back" | "forward" | "again" | "go" | "end" | "forget", id?: string, m?: unknown): Promise<unknown>;
   /** A picture of an artboard, drawn where nobody sees it. */
-  draw(html: string, name: string): Promise<string | null>;
+  draw(html: string, name: string, scale?: number): Promise<string | null>;
+  /** A headless CDP picture of a page (supports viewport, fullPage, selector/rect, scale). */
+  capturePage?(opts: { url?: string; name?: string; viewport?: { width: number; height: number }; fullPage?: boolean; selector?: string; rect?: Rect; scale?: number }): Promise<{ is?: string; no?: string } | null>;
   still(on: boolean): Promise<void>; // the window stays as it looks now, whatever weft shows below that
   capture(rect: Rect): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
-  hands(what: "act" | "run" | "log" | "errors" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;
+  hands(what: "act" | "run" | "log" | "errors" | "diff-picture" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
   platform: string;
   version: string;

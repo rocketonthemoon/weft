@@ -66,11 +66,14 @@ const (
 
 func (c *client) ReadTextFile(_ context.Context, r acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
 	var none acp.ReadTextFileResponse
-	rel, ok := c.m.inside(r.Path)
+	rel, ok := c.m.insideFor(c.t, r.Path)
 	if !ok {
 		return none, outside(r.Path)
 	}
-	root, err := os.OpenRoot(c.m.dir) // links that lead outside are refused
+	c.m.mu.Lock()
+	dir := c.m.dirOf(c.t)
+	c.m.mu.Unlock()
+	root, err := os.OpenRoot(dir) // links that lead outside are refused
 	if err != nil {
 		return none, err
 	}
@@ -106,11 +109,15 @@ var notNow = acp.NewInvalidRequest(map[string]string{"error": "there is no reque
 
 func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
 	var none acp.WriteTextFileResponse
-	rel, ok := c.m.inside(r.Path)
+	rel, ok := c.m.insideFor(c.t, r.Path)
 	if !ok || safe.InGit(rel) {
 		return none, outside(r.Path)
 	}
-	root, err := os.OpenRoot(c.m.dir)
+	c.m.mu.Lock()
+	dir := c.m.dirOf(c.t)
+	iso := c.m.isolated(c.t)
+	c.m.mu.Unlock()
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return none, err
 	}
@@ -123,7 +130,7 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	if safe.InGit(rel) {
 		return none, outside(r.Path)
 	}
-	old, err := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: filepath.Join(c.m.dir, resolved)})
+	old, err := c.ReadTextFile(ctx, acp.ReadTextFileRequest{Path: filepath.Join(dir, resolved)})
 	if err != nil {
 		var reqErr *acp.RequestError
 		if !errors.As(err, &reqErr) || reqErr.Code != -32002 {
@@ -147,6 +154,23 @@ func (c *client) WriteTextFile(ctx context.Context, r acp.WriteTextFileRequest) 
 	c.m.mu.Unlock()
 	if a, err := c.m.Agents.Get(name); err == nil {
 		name = a.Name
+	}
+	if iso {
+		wroot, err := os.OpenRoot(dir)
+		if err != nil {
+			return none, err
+		}
+		defer func() { _ = wroot.Close() }()
+		if parent := filepath.Dir(resolved); parent != "." && parent != "" {
+			if err := wroot.MkdirAll(parent, 0o755); err != nil {
+				return none, err
+			}
+		}
+		mode := os.FileMode(0o644)
+		if info, err := wroot.Stat(resolved); err == nil && info.Mode().IsRegular() {
+			mode = info.Mode().Perm()
+		}
+		return none, wroot.WriteFile(resolved, []byte(r.Content), mode)
 	}
 	_, _, err = c.m.Book.Text(ctx, "agent", name, rel, history.Any, []byte(r.Content))
 	if err == nil && c.m.OnWrite != nil {
@@ -198,11 +222,11 @@ func (m *Manager) agree(t *thread, u acp.ToolCallUpdate) {
 	content, _ := u.Content.Value()
 	for _, c := range content {
 		if c.Diff != nil {
-			t.agreed = append(t.agreed, agreed{file: m.name(c.Diff.Path), was: deref(c.Diff.OldText), is: c.Diff.NewText})
+			t.agreed = append(t.agreed, agreed{file: m.nameForLocked(t, c.Diff.Path), was: deref(c.Diff.OldText), is: c.Diff.NewText})
 		}
 	}
 	if d, ok := asksFor(u); ok {
-		t.agreed = append(t.agreed, agreed{command: d.line + "\x00" + m.folder(d.dir)})
+		t.agreed = append(t.agreed, agreed{command: d.line + "\x00" + m.folderForLocked(t, d.dir)})
 	}
 	t.agreed = t.agreed[max(0, len(t.agreed)-20):]
 }
@@ -596,13 +620,16 @@ func (t *terminal) end() {
 
 func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
 	var none acp.CreateTerminalResponse
-	dir := c.m.dir
+	c.m.mu.Lock()
+	base := c.m.dirOf(c.t)
+	c.m.mu.Unlock()
+	dir := base
 	if r.Cwd != nil && *r.Cwd != "" {
-		rel, ok := c.m.inside(*r.Cwd)
+		rel, ok := c.m.insideFor(c.t, *r.Cwd)
 		if !ok {
 			return none, outside(*r.Cwd)
 		}
-		dir = filepath.Join(c.m.dir, rel)
+		dir = filepath.Join(base, rel)
 	}
 	env := slices.Clone(term.Env())
 	for _, v := range r.Env {
@@ -631,7 +658,7 @@ func (c *client) CreateTerminal(ctx context.Context, r acp.CreateTerminalRequest
 			names = append(names, inner)
 		}
 	}
-	rel := c.m.folder(dir)
+	rel := c.m.folderFor(c.t, dir)
 	strange := slices.DeleteFunc(slices.Clone(r.Env), harmless)
 	if err := c.may(ctx, true, func(a agreed) bool {
 		return len(strange) == 0 && slices.ContainsFunc(names, func(n string) bool { return a.command == n+"\x00"+rel })

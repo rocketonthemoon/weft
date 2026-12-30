@@ -361,7 +361,7 @@ func TestToolKeys(t *testing.T) {
 func TestEveryToolIsComplete(t *testing.T) {
 	s, _ := server(t)
 	for _, h := range s.hands {
-		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks && h.Name != "goal" && h.Name != "ask_question") { // a goal asks nobody, but changes how the thread goes on; ask_question blocks for user input
+		if h.risk == 0 || h.label == "" || h.About == "" || h.Looks != (h.risk == looks && h.Name != "goal" && h.Name != "ask_question" && h.Name != "focus") { // a goal asks nobody, but changes how the thread goes on; ask_question blocks for user input; focus updates display state
 			t.Errorf("%s: %+v", h.Name, h)
 		}
 		for name, p := range h.Input["properties"].(map[string]any) {
@@ -369,6 +369,19 @@ func TestEveryToolIsComplete(t *testing.T) {
 				t.Errorf("%s: %s is not explained", h.Name, name)
 			}
 		}
+	}
+}
+
+func TestFocusTool(t *testing.T) {
+	d := newDeck(t, nil)
+	d.access(agent.AskAlways) // never prompts even in AskAlways mode
+	d.has(d.ask(`tool focus {"text":"  Inspecting auth flow  "}`), "Focus: Inspecting auth flow")
+	if h, _ := d.read(d.thread); h.Focus != "Inspecting auth flow" {
+		t.Fatalf("expected thread Focus to be updated, got %q", h.Focus)
+	}
+	d.has(d.ask(`tool focus {"text":""}`), "Focus cleared.")
+	if h, _ := d.read(d.thread); h.Focus != "" {
+		t.Fatalf("expected thread Focus to be cleared, got %q", h.Focus)
 	}
 }
 
@@ -610,6 +623,37 @@ func TestLastLinesAndAppOutput(t *testing.T) {
 	d.s.mu.Unlock()
 	evicted := d.ask(`tool app_output {"id":"` + progID + `","sinceBytes":10}`)
 	d.has(evicted, "bytes omitted since offset 10")
+
+	// Restarting a program must reset p.printed so sinceBytes doesn't report phantom omitted bytes.
+	d.s.start(d.s.session, p)
+	d.s.mu.Lock()
+	printedAfterStart := p.printed
+	p.past = []byte("fresh run\n")
+	p.printed = len(p.past)
+	d.s.mu.Unlock()
+	if printedAfterStart != 0 {
+		// Server.start may already print the "$ cmd" banner; verify base == 0 (printed == len(past)).
+		d.s.mu.Lock()
+		d.s.session.procs[0].past = nil
+		d.s.session.procs[0].printed = 0
+		d.s.mu.Unlock()
+	}
+	d.s.start(d.s.session, p)
+	d.s.mu.Lock()
+	base := p.printed - len(p.past)
+	d.s.mu.Unlock()
+	if base != 0 {
+		t.Errorf("after restart, printed-len(past) = %d, want 0", base)
+	}
+
+	// safeCut lookback must match 512B forward window so long OSC sequences (>256B) don't leak.
+	longOSC := "\x1b]8;;https://example.com/" + strings.Repeat("p", 300) + "\x1b\\link\x1b]8;;\x1b\\"
+	sample := []byte(strings.Repeat("x", 100) + longOSC + "TAIL")
+	cutPos := 100 + 300
+	sc := safeCut(sample, cutPos)
+	if strings.Contains(string(sample[sc:]), "https://example.com/") || strings.Contains(string(sample[sc:]), "pppp") {
+		t.Errorf("safeCut leaked long OSC payload: %q", sample[sc:])
+	}
 }
 
 func bytesRepeat(b byte, n int) []byte {

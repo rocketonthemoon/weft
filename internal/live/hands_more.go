@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -151,16 +152,27 @@ func (s *Server) windowTools() {
 			return tools.Result{Text: got.Text}, nil
 		}
 	}
+	validViews := []string{"pages", "files", "search", "images", "run", "git", "terminal", "changes"}
 	type showing struct {
-		File string `json:"file,omitempty" about:"path in the project"`
+		File string `json:"file,omitempty" about:"project path"`
 		Line int    `json:"line,omitempty"`
-		Page string `json:"page,omitempty" about:"or a page on the canvas"`
-		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"or a part of weft; changes: what you changed, to review"`
+		Page string `json:"page,omitempty" about:"canvas page"`
+		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"weft view (changes: review)"`
 	}
 	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft.",
-		func(_ context.Context, _ use, in showing) (words, error) {
+		func(_ context.Context, u use, in showing) (words, error) {
+			if in.File != "" && strings.TrimSpace(in.File) == "" {
+				return words{}, tools.Mistake("A file path can't be empty.")
+			}
+			if in.Page != "" && strings.TrimSpace(in.Page) == "" {
+				return words{}, tools.Mistake("A page path can't be empty.")
+			}
+			if in.View != "" && strings.TrimSpace(in.View) == "" {
+				return words{}, tools.Mistake("A view can't be empty.")
+			}
+			file, page, view := strings.TrimSpace(in.File), strings.TrimSpace(in.Page), strings.TrimSpace(in.View)
 			n := 0
-			for _, x := range []string{in.File, in.Page, in.View} {
+			for _, x := range []string{file, page, view} {
 				if x != "" {
 					n++
 				}
@@ -168,7 +180,32 @@ func (s *Server) windowTools() {
 			if n != 1 {
 				return words{}, tools.Mistake("Give a file, a page or a view.")
 			}
-			return words{text: "Show " + oneLine(in.File+in.Page+in.View)}, nil
+			if in.Line < 0 {
+				return words{}, tools.Mistake("Line must be 1 or greater.")
+			}
+			if in.Line != 0 && file == "" {
+				return words{}, tools.Mistake("Line can only be used with file.")
+			}
+			if file != "" {
+				if strings.ContainsFunc(file, unicode.IsControl) {
+					return words{}, tools.Mistake("A file path can't hold control characters.")
+				}
+				if filepath.IsAbs(file) {
+					rel, err := filepath.Rel(u.ss.project.Folder, file)
+					if err != nil || !filepath.IsLocal(rel) {
+						return words{}, tools.Mistake(file + " is outside the project folder.")
+					}
+				} else if !filepath.IsLocal(filepath.Clean(file)) {
+					return words{}, tools.Mistake(file + " is outside the project folder.")
+				}
+			}
+			if page != "" && strings.ContainsFunc(page, unicode.IsControl) {
+				return words{}, tools.Mistake("A page path can't hold control characters.")
+			}
+			if view != "" && !slices.Contains(validViews, view) {
+				return words{}, tools.Mistake("Unknown view: " + oneLine(view))
+			}
+			return words{text: "Show " + oneLine(file+page+view)}, nil
 		},
 		func(ctx context.Context, u use, in showing) (tools.Result, error) { return window("show")(ctx, u, in) })
 	type pages struct {
@@ -177,6 +214,14 @@ func (s *Server) windowTools() {
 	}
 	add(s, "canvas", "Arrange the canvas", usual, "Puts pages of the app on the canvas or takes them off, and shows all of them.",
 		func(_ context.Context, _ use, in pages) (words, error) {
+			for _, p := range slices.Concat(in.Add, in.Remove) {
+				if strings.TrimSpace(p) == "" {
+					return words{}, tools.Mistake("Page paths can't be empty.")
+				}
+				if strings.ContainsFunc(p, unicode.IsControl) {
+					return words{}, tools.Mistake("Page paths can't hold control characters.")
+				}
+			}
 			var say []string
 			if len(in.Add) > 0 {
 				say = append(say, "Put on the canvas: "+oneLine(strings.Join(in.Add, ", ")))
@@ -197,8 +242,28 @@ func (s *Server) windowTools() {
 	}
 	add(s, "export", "Export pages", usual, "Exports pages as pictures, PDF or video. The person chooses where the file goes.",
 		func(_ context.Context, _ use, in export) (words, error) {
+			if !slices.Contains([]string{"png", "pdf", "video"}, in.As) {
+				return words{}, tools.Mistake("Export as png, pdf, or video.")
+			}
+			if len(in.Pages) == 0 {
+				return words{}, tools.Mistake("Give at least one page to export.")
+			}
+			for _, p := range in.Pages {
+				if strings.TrimSpace(p) == "" {
+					return words{}, tools.Mistake("Page paths can't be empty.")
+				}
+				if strings.ContainsFunc(p, unicode.IsControl) {
+					return words{}, tools.Mistake("Page paths can't hold control characters.")
+				}
+			}
 			if in.As == "video" && len(in.Pages) != 1 {
 				return words{}, tools.Mistake("A video shows one page.")
+			}
+			if in.Seconds < 0 || in.Seconds > 600 {
+				return words{}, tools.Mistake("Video length must be between 1 and 600 seconds.")
+			}
+			if in.As != "video" && in.Seconds != 0 {
+				return words{}, tools.Mistake("Seconds only applies to video export.")
 			}
 			return words{text: "Export " + begins(strings.Join(in.Pages, ", ")) + " as " + in.As}, nil
 		},

@@ -35,6 +35,41 @@ func (s *Server) gitTools() {
 			if err != nil {
 				return tools.Result{}, err
 			}
+			var stagedStat, workStat map[string]gitcli.NumStat
+			if len(st.Staged) > 0 {
+				stagedStat, _ = r.Numstat(ctx, true)
+			}
+			if len(st.Changes) > 0 {
+				workStat, _ = r.Numstat(ctx, false)
+			}
+			curHooks := r.HookState(ctx)
+			s.mu.Lock()
+			baseHooks := u.ss.git.hooksBase
+			s.mu.Unlock()
+			var hookFiles []string
+			hookKeys := make([]string, 0, len(curHooks))
+			for k := range curHooks {
+				hookKeys = append(hookKeys, k)
+			}
+			slices.Sort(hookKeys)
+			for _, k := range hookKeys {
+				if baseSig, ok := baseHooks[k]; !ok || baseSig != curHooks[k] {
+					if k == "core.hooksPath" {
+						hookFiles = append(hookFiles, "core.hooksPath="+curHooks[k])
+					} else {
+						hookFiles = append(hookFiles, k)
+					}
+				}
+			}
+			hooksPrefix := ""
+			if curHooks["core.hooksPath"] != "" {
+				hooksPrefix = r.Hooks(ctx)
+			}
+			for _, f := range slices.Concat(st.Staged, st.Changes, st.Conflicts) {
+				if name := history.From(r.Prefix, f.Path); (safe.Hook(f.Path) || hooksPrefix != "" && strings.HasPrefix(f.Path, hooksPrefix)) && !slices.Contains(hookFiles, name) {
+					hookFiles = append(hookFiles, name)
+				}
+			}
 			var b strings.Builder
 			if st.Branch == "" {
 				fmt.Fprintf(&b, "An old commit is checked out: %.10s\n", st.Commit)
@@ -49,10 +84,14 @@ func (s *Server) gitTools() {
 			if st.Doing != "" {
 				fmt.Fprintf(&b, "Not finished: %s\n", st.Doing)
 			}
+			if len(hookFiles) > 0 {
+				fmt.Fprintf(&b, "hooksChanged: %s\n", strings.Join(hookFiles, ", "))
+			}
 			for _, l := range []struct {
 				name  string
 				files []gitcli.File
-			}{{"Conflicts", st.Conflicts}, {"Staged", st.Staged}, {"Changed", st.Changes}} {
+				stats map[string]gitcli.NumStat
+			}{{"Conflicts", st.Conflicts, nil}, {"Staged", st.Staged, stagedStat}, {"Changed", st.Changes, workStat}} {
 				if len(l.files) > 0 {
 					fmt.Fprintf(&b, "%s:\n", l.name)
 				}
@@ -61,7 +100,15 @@ func (s *Server) gitTools() {
 						fmt.Fprintf(&b, "  and %d more\n", len(l.files)-i)
 						break
 					}
-					fmt.Fprintf(&b, "  %s %s\n", f.Kind, history.From(r.Prefix, f.Path))
+					extra := ""
+					if ns, ok := l.stats[f.Path]; ok {
+						if ns.Binary {
+							extra = " (binary)"
+						} else {
+							extra = fmt.Sprintf(" (+%d/-%d)", ns.Plus, ns.Minus)
+						}
+					}
+					fmt.Fprintf(&b, "  %s %s%s\n", f.Kind, history.From(r.Prefix, f.Path), extra)
 				}
 			}
 			b.WriteString("Last commits:\n")
@@ -84,9 +131,38 @@ func (s *Server) gitTools() {
 			return tools.Result{Text: quoted("from git", b.String())}, nil
 		})
 
+	const maxGitDiff = 20_000
+	type diffing struct {
+		Files  []string `json:"files,omitempty"`
+		Staged bool     `json:"staged,omitempty"`
+		Stat   bool     `json:"stat,omitempty"`
+	}
+	add(s, "git_diff", "Diff in git", looks, "Diff or stat.", nil,
+		func(ctx context.Context, u use, in diffing) (tools.Result, error) {
+			r, _, err := s.openGit(ctx, u.ss, false)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			repoFiles, err := inRepo(u.ss, r, in.Files)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			text, cut, err := r.RawDiff(ctx, repoFiles, in.Staged, in.Stat, maxGitDiff)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			if strings.TrimSpace(text) == "" {
+				return tools.Result{Text: "No differences."}, nil
+			}
+			if cut {
+				text += "\n… (diff truncated; narrow with files or stat:true)"
+			}
+			return tools.Result{Text: quoted("from git diff", text)}, nil
+		})
+
 	type saving struct {
 		Message string   `json:"message"`
-		Files   []string `json:"files,omitempty" about:"paths in the project; left out: what is staged, or else everything"`
+		Files   []string `json:"files,omitempty" about:"project paths; omit for staged/all"`
 	}
 	add(s, "git_commit", "Commit", usual, "Commits changes on the branch that is checked out.",
 		func(ctx context.Context, u use, in saving) (words, error) {
@@ -166,10 +242,10 @@ func (s *Server) gitTools() {
 
 	type change struct {
 		Do     string   `json:"do" one:"switch|create|pull|push|discard|request"`
-		Branch string   `json:"branch,omitempty" about:"to switch to or create; for a pull request: the one it goes to"`
-		Files  []string `json:"files,omitempty" about:"to discard their changes"`
-		Title  string   `json:"title,omitempty" about:"of the pull request"`
-		Text   string   `json:"text,omitempty" about:"of the pull request, in Markdown"`
+		Branch string   `json:"branch,omitempty" about:"target branch"`
+		Files  []string `json:"files,omitempty" about:"to discard"`
+		Title  string   `json:"title,omitempty" about:"PR title"`
+		Text   string   `json:"text,omitempty" about:"PR body (Markdown)"`
 		Draft  bool     `json:"draft,omitempty"`
 	}
 	add(s, "git_change", "Change something in git", danger, "Switches or creates a branch, pulls, pushes (never forced), discards changes of files or opens a pull request.",
@@ -410,14 +486,23 @@ func branchNamed(ctx context.Context, r *gitcli.Repo, name string) (gitcli.Branc
 func inRepo(ss *session, r *gitcli.Repo, files []string) ([]string, error) {
 	out := make([]string, 0, len(files))
 	for _, f := range files {
+		if strings.TrimSpace(f) == "" {
+			return nil, tools.Mistake("A file path can't be empty.")
+		}
 		if filepath.IsAbs(f) {
 			in, err := filepath.Rel(ss.project.Folder, f)
 			if err != nil || !filepath.IsLocal(in) {
 				return nil, tools.Mistake(f + " is outside the project folder.")
 			}
 			f = in
+		} else {
+			clean := filepath.Clean(f)
+			if !filepath.IsLocal(clean) {
+				return nil, tools.Mistake(f + " is outside the project folder.")
+			}
+			f = clean
 		}
-		out = append(out, history.To(r.Prefix, filepath.ToSlash(filepath.Clean(f))))
+		out = append(out, history.To(r.Prefix, filepath.ToSlash(f)))
 	}
 	return out, nil
 }

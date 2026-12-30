@@ -2,6 +2,8 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +24,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/term"
+	"github.com/rocketonthemoon/weft/internal/tools"
 )
 
 // The project's own checks run after an agent changed something. Nothing runs before the person approved it.
@@ -294,6 +297,83 @@ func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) e
 	return s.readChosen(ctx, ss)
 }
 
+func (s *Server) checkTools() {
+	type input struct {
+		Names []string `json:"names,omitempty" about:"check names; omit for all"`
+	}
+	add(s, "check_run", "Run checks", usual, "Run approved project checks.",
+		func(_ context.Context, _ use, in input) (words, error) {
+			if len(in.Names) > 0 {
+				return words{text: "Run checks: " + strings.Join(in.Names, ", ")}, nil
+			}
+			return words{text: "Run approved checks"}, nil
+		},
+		func(ctx context.Context, u use, in input) (tools.Result, error) {
+			s.mu.Lock()
+			if s.session != u.ss {
+				s.mu.Unlock()
+				return tools.Result{}, agent.Refused("Another project is open now.")
+			}
+			c := &u.ss.checks
+			if !c.set || !slices.ContainsFunc(c.list, func(x runplan.Check) bool { return x.On }) {
+				s.mu.Unlock()
+				return tools.Result{}, agent.Refused("There are no approved checks. Approve them in the Run view.")
+			}
+			if c.asks {
+				s.mu.Unlock()
+				return tools.Result{}, errOther
+			}
+			enabled := slices.DeleteFunc(slices.Clone(c.list), func(x runplan.Check) bool { return !x.On })
+			s.mu.Unlock()
+
+			var matched []string
+			all := len(in.Names) == 0
+			if !all {
+				seen := map[string]bool{}
+				for _, raw := range in.Names {
+					want := strings.TrimSpace(raw)
+					if want == "" {
+						continue
+					}
+					i := slices.IndexFunc(enabled, func(x runplan.Check) bool { return strings.EqualFold(x.Name, want) })
+					if i < 0 {
+						return tools.Result{}, tools.Mistake("No approved check named " + oneLine(want) + ".")
+					}
+					name := enabled[i].Name
+					if !seen[name] {
+						seen[name] = true
+						matched = append(matched, name)
+					}
+				}
+				if len(matched) == 0 {
+					return tools.Result{}, tools.Mistake("Give valid check names or omit names to run all.")
+				}
+				all = len(matched) == len(enabled)
+			}
+
+			results, err := u.RunChecks(ctx, matched, all)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			if len(results) == 0 {
+				return tools.Result{Text: "No checks ran."}, nil
+			}
+			var b strings.Builder
+			var failed []agent.Check
+			for _, r := range results {
+				fmt.Fprintf(&b, "%s: %s (%dms)\n", r.Name, r.Status, r.Ms)
+				if r.Status == agent.CheckFailed || r.Status == agent.CheckBefore || r.Status == agent.CheckStopped && r.Output != "" {
+					failed = append(failed, r)
+				}
+			}
+			out := strings.TrimSpace(b.String())
+			if len(failed) > 0 {
+				out += "\n\n" + quoted("check output", agent.FormatFailed(failed))
+			}
+			return tools.Result{Text: out}, nil
+		})
+}
+
 func (s *Server) checker(ss *session) *agent.Checker {
 	return &agent.Checker{
 		Now: func() (run, repair bool) {
@@ -304,6 +384,26 @@ func (s *Server) checker(ss *session) *agent.Checker {
 		},
 		Run: func(ctx context.Context, how agent.CheckRun, tell func(agent.Check)) error {
 			return s.runChecks(ctx, ss, how, tell)
+		},
+		Signature: func() string {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			c := &ss.checks
+			if !c.set {
+				return ""
+			}
+			var keys []string
+			for _, x := range c.list {
+				if x.On {
+					keys = append(keys, x.ID+"\x00"+x.Name+"\x00"+x.Command+"\x00"+x.Dir+"\x00"+x.Means)
+				}
+			}
+			if len(keys) == 0 {
+				return ""
+			}
+			slices.Sort(keys)
+			sum := sha256.Sum256([]byte(strings.Join(keys, "\x01")))
+			return hex.EncodeToString(sum[:])
 		},
 	}
 }
@@ -317,16 +417,30 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	list := slices.DeleteFunc(slices.Clone(ss.checks.list), func(c runplan.Check) bool { return !c.On })
 	asks := ss.checks.asks
 	s.mu.Unlock()
+	if len(how.Names) > 0 {
+		list = slices.DeleteFunc(list, func(c runplan.Check) bool { return !slices.Contains(how.Names, c.Name) })
+		if len(list) == 0 {
+			return agent.Refused("No matching approved checks.")
+		}
+	}
+	baseDir := ss.project.Folder
+	inWorktree := how.Dir != ""
+	if inWorktree {
+		baseDir = how.Dir
+	}
 	other := func(list ...runplan.Check) bool { // what one stands for is not what the person saw
-		if !explained(ss.project.Folder, slices.Clone(list)) {
+		if !explained(baseDir, slices.Clone(list)) {
 			return false
+		}
+		if inWorktree {
+			return true
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !ss.checks.asks {
 			ss.checks.asks = true
-			ss.checks.last = map[string]CheckResult{}        // they were for the script of before
-			_ = explained(ss.project.Folder, ss.checks.list) // so that the person sees what it is now
+			ss.checks.last = map[string]CheckResult{} // they were for the script of before
+			_ = explained(baseDir, ss.checks.list)    // so that the person sees what it is now
 			s.changed()
 		}
 		return true
@@ -352,10 +466,12 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			return
 		}
 		a := agent.Check{Name: c.Name, Command: c.Command, Dir: c.Dir, Status: agent.CheckRuns}
-		s.noteCheck(ss, a)
+		if !inWorktree {
+			s.noteCheck(ss, a)
+		}
 		tell(a)
 		began := time.Now()
-		out, err := runCheck(ctx, filepath.Join(ss.project.Folder, filepath.FromSlash(c.Dir)), c.Command)
+		out, err := runCheck(ctx, filepath.Join(baseDir, filepath.FromSlash(c.Dir)), c.Command)
 		a.Output, a.Ms = out, time.Since(began).Milliseconds()
 		var code *exec.ExitError
 		switch {
@@ -372,7 +488,9 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 			a.Status, a.Output = agent.CheckStopped, "It could not start: "+err.Error()
 		}
 		tell(a)
-		s.noteCheck(ss, a)
+		if !inWorktree {
+			s.noteCheck(ss, a)
+		}
 	}
 	var all sync.WaitGroup
 	next := make(chan runplan.Check)
@@ -393,7 +511,7 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	if changed.Load() {
 		return errOther
 	}
-	if !how.Before && !how.Since.IsZero() && ctx.Err() == nil {
+	if !inWorktree && !how.Before && len(how.Names) == 0 && !how.Since.IsZero() && ctx.Err() == nil {
 		s.checkPages(ctx, ss, how, tell)
 	}
 	return ctx.Err()

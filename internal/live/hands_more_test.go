@@ -194,3 +194,34 @@ func TestTerminalCloseAndMultilineWarning(t *testing.T) {
 	}
 	d.s.mu.Unlock()
 }
+
+func TestShowCanvasExportValidation(t *testing.T) {
+	d := newDeck(t, nil)
+	d.access(agent.AskAlways) // invalid calls must fail before prompting
+
+	// show validation
+	d.has(d.ask(`tool show {}`), "no:", "Give a file, a page or a view.")
+	d.has(d.ask(`tool show {"file":"   "}`), "no:", "can't be empty")
+	d.has(d.ask(`tool show {"page":"   "}`), "no:", "can't be empty")
+	d.has(d.ask(`tool show {"view":"   "}`), "no:", "view has to be one of")
+	d.has(d.ask(`tool show {"file":"a.txt","page":"/"}`), "no:", "Give a file, a page or a view.")
+	d.has(d.ask(`tool show {"file":"../outside.txt"}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool show {"file":"/etc/passwd"}`), "no:", "outside the project folder")
+	d.has(d.ask(`tool show {"view":"git","line":5}`), "no:", "Line can only be used with file.")
+	d.has(d.ask(`tool show {"file":"a.txt","line":-1}`), "no:", "Line must be 1 or greater.")
+	d.has(d.ask(`tool show {"view":"bogus"}`), "no:", "view has to be one of")
+
+	// canvas validation
+	d.has(d.ask(`tool canvas {"add":[""]}`), "no:", "Page paths can't be empty.")
+	d.has(d.ask(`tool canvas {"add":["   "]}`), "no:", "Page paths can't be empty.")
+	d.has(d.ask(`tool canvas {"remove":["  \t "]}`), "no:", "Page paths can't be empty.")
+
+	// export validation
+	d.has(d.ask(`tool export {"as":"png","pages":[]}`), "no:", "Give at least one page to export.")
+	d.has(d.ask(`tool export {"as":"png","pages":["  "]}`), "no:", "Page paths can't be empty.")
+	d.has(d.ask(`tool export {"as":"video","pages":["/a","/b"]}`), "no:", "A video shows one page.")
+	d.has(d.ask(`tool export {"as":"video","pages":["/"],"seconds":-1}`), "no:", "between 1 and 600")
+	d.has(d.ask(`tool export {"as":"video","pages":["/"],"seconds":999}`), "no:", "between 1 and 600")
+	d.has(d.ask(`tool export {"as":"png","pages":["/"],"seconds":5}`), "no:", "Seconds only applies to video export.")
+	d.has(d.ask(`tool export {"as":"gif","pages":["/"]}`), "no:", "as has to be one of")
+}

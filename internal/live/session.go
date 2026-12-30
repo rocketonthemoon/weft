@@ -34,24 +34,28 @@ const (
 
 // A session is the open project with what runs for it. Fields are guarded by Server.mu.
 type session struct {
-	canvas   json.RawMessage // guarded by Server.mu
-	project  store.Project
-	plan     runplan.Plan
-	approved bool
-	trusted  bool // git may run here; guarded by Server.mu
-	routes   []string
-	sources  map[string]string // the file of each route
-	procs    []*proc
-	threads  *agent.Manager
-	code     code
-	git      git
-	list     listing
-	revs     revCache
-	book     *history.Book
-	checks   checks
-	planned  schedules
-	unsearch context.CancelFunc // gives up the search that runs; guarded by Server.mu
-	written  int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
+	ctx       context.Context
+	stop      context.CancelFunc
+	canvas    json.RawMessage // guarded by Server.mu
+	project   store.Project
+	plan      runplan.Plan
+	approved  bool
+	trusted   bool // git may run here; guarded by Server.mu
+	routes    []string
+	sources   map[string]string // the file of each route
+	procs     []*proc
+	threads   *agent.Manager
+	code      code
+	git       git
+	list      listing
+	revs      revCache
+	book      *history.Book
+	checks    checks
+	planned   schedules
+	designs   []string           // cached .weft design files; guarded by Server.mu
+	designsAt time.Time          // when designs was last walked; guarded by Server.mu
+	unsearch  context.CancelFunc // gives up the search that runs; guarded by Server.mu
+	written   int64              // what weft last did to several files or a picture, to take it back; code.mu guards it
 
 	staticSync staticSyncer // mirrors JVM static assets; guarded by its own mutex
 }
@@ -176,7 +180,8 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s.closeSession()
-	ss := &session{project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
+	sctx, scancel := context.WithCancel(context.Background())
+	ss := &session{ctx: sctx, stop: scancel, project: project, book: history.Open(s.cfg.Store, project.ID, project.Folder, filepath.Join(s.cfg.State, "history", strconv.FormatInt(project.ID, 10)))}
 	if ss.plan, err = runplan.Detect(project.Folder); err != nil {
 		return nil, httpError{http.StatusBadRequest, "That folder can't be read."}
 	}
@@ -217,12 +222,14 @@ func (s *Server) openProject(r *http.Request) (any, error) {
 			runplan.Explain(project.Folder, &p)
 			return p.Means
 		},
-		Checks:  s.checker(ss),
-		OnWrite: s.syncWrittenAsset(ss),
+		Checks:    s.checker(ss),
+		OnWrite:   s.syncWrittenAsset(ss),
+		Worktrees: s.worktrees(ss),
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.sweepWorktrees(r.Context(), ss)
 	s.mu.Lock()
 	s.session = ss
 	s.mu.Unlock()
@@ -391,6 +398,9 @@ func (s *Server) closeSession() {
 	s.session = nil
 	s.mu.Unlock()
 	if ss != nil {
+		if ss.stop != nil {
+			ss.stop()
+		}
 		ss.planned.stop()
 		// At the same time: when the computer shuts down there is not much of it.
 		var both sync.WaitGroup
@@ -457,7 +467,7 @@ func (s *Server) start(ss *session, p *proc) {
 	p.run++
 	run := p.run
 	p.stopped, p.Status, p.Ready, p.Stage, p.Code, p.Address, p.Problem, p.said, p.boxes, p.past, p.term = false, waiting, false, "Starting", 0, "", "", "", nil, nil, nil
-	p.flow = nil
+	p.flow, p.printed = nil, 0
 	s.send(message{Type: "clear", ID: p.ID})
 	s.mu.Unlock()
 	switch {

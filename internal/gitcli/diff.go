@@ -3,6 +3,10 @@ package gitcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,6 +43,214 @@ const (
 	Staged                // what is staged, with the last commit
 	Head                  // the file as it is, with the last commit
 )
+
+// NumStat holds per-file line addition/deletion counts.
+type NumStat struct {
+	Plus   int
+	Minus  int
+	Binary bool
+}
+
+// Numstat returns per-file +N/-M diffstat counts using a single git diff --numstat call.
+func (r *Repo) Numstat(ctx context.Context, staged bool) (map[string]NumStat, error) {
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--numstat", "-z"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	out, err := r.run(ctx, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	stats := make(map[string]NumStat)
+	parts := strings.Split(string(out), "\x00")
+	for i := 0; i < len(parts); i++ {
+		line := parts[i]
+		if line == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		name := fields[2]
+		if name == "" && i+2 < len(parts) { // rename: empty path followed by old\0new\0
+			name = parts[i+2]
+			i += 2
+		}
+		if name == "" {
+			continue
+		}
+		var ns NumStat
+		if fields[0] == "-" || fields[1] == "-" {
+			ns.Binary = true
+		} else {
+			ns.Plus, _ = strconv.Atoi(fields[0])
+			ns.Minus, _ = strconv.Atoi(fields[1])
+		}
+		stats[name] = ns
+	}
+	return stats, nil
+}
+
+// RawDiff returns a bounded unified diff or --stat summary for the given repo-relative paths.
+func (r *Repo) RawDiff(ctx context.Context, files []string, staged, stat bool, maxBytes int) (string, bool, error) {
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"}
+	if stat {
+		args = append(args, "--stat=100")
+	} else {
+		args = append(args, "-U3")
+	}
+	if staged {
+		args = append(args, "--cached")
+	}
+	if len(files) > 0 {
+		args = append(args, "--")
+		args = append(args, files...)
+	}
+	out, cut, next, err := r.runCapped(ctx, maxBytes, args...)
+	if err != nil {
+		return "", false, err
+	}
+	if cut {
+		c := bytes.LastIndexByte(out, '\n')
+		if c <= 0 {
+			c = len(out)
+			if !utf8.RuneStart(next) {
+				for c > 0 && !utf8.RuneStart(out[c-1]) {
+					c--
+				}
+				if c > 0 {
+					c--
+				}
+			}
+		}
+		return string(out[:c]), true, nil
+	}
+	return string(out), false, nil
+}
+
+// parseCoreHooksPath returns core.hooksPath from git config bytes, ignoring other sections.
+func parseCoreHooksPath(b []byte) string {
+	inCore := false
+	val := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		if line[0] == '[' {
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				continue
+			}
+			inCore = strings.EqualFold(strings.TrimSpace(line[1:end]), "core")
+			continue
+		}
+		if !inCore {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "hooksPath") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if strings.HasPrefix(v, "\"") && strings.HasSuffix(v, "\"") && len(v) >= 2 {
+			v = v[1 : len(v)-1]
+		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		if v != "" {
+			val = v
+		}
+	}
+	return val
+}
+
+func (r *Repo) hooksDir() string {
+	if cfgPath := r.marks["config"]; cfgPath != "" {
+		return filepath.Join(filepath.Dir(cfgPath), "hooks")
+	}
+	return filepath.Join(r.Dir, ".git", "hooks")
+}
+
+// HooksActive inspects .git/hooks and the [core] section of .git/config(.worktree) without spawning git.
+func (r *Repo) HooksActive() []string {
+	var found []string
+	if cfgPath := r.marks["config"]; cfgPath != "" {
+		hp := ""
+		for _, p := range []string{cfgPath, filepath.Join(filepath.Dir(cfgPath), "config.worktree")} {
+			if b, err := os.ReadFile(p); err == nil {
+				if v := parseCoreHooksPath(b); v != "" {
+					hp = v
+				}
+			}
+		}
+		if hp != "" {
+			found = append(found, "core.hooksPath="+hp)
+		}
+	}
+	entries, err := os.ReadDir(r.hooksDir())
+	if err != nil {
+		return found
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".sample") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Mode().Perm()&0o111 != 0 || os.PathSeparator == '\\' {
+			found = append(found, ".git/hooks/"+e.Name())
+		}
+	}
+	return found
+}
+
+// HookState returns active hook keys mapped to their value or content signature.
+// It uses `git config --get core.hooksPath` so config.worktree and includes are respected.
+func (r *Repo) HookState(ctx context.Context) map[string]string {
+	state := map[string]string{}
+	if out, err := r.run(ctx, nil, "config", "--get", "core.hooksPath"); err == nil {
+		if hp := strings.TrimSpace(string(out)); hp != "" {
+			state["core.hooksPath"] = hp
+		}
+	}
+	hooksDir := r.hooksDir()
+	entries, err := os.ReadDir(hooksDir)
+	if err != nil {
+		return state
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".sample") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Mode().Perm()&0o111 != 0 || os.PathSeparator == '\\' {
+			state[".git/hooks/"+e.Name()] = hookSig(filepath.Join(hooksDir, e.Name()), info)
+		}
+	}
+	return state
+}
+
+func hookSig(p string, info os.FileInfo) string {
+	const maxHash = 1 << 20
+	if info.Size() <= maxHash {
+		if f, err := os.Open(p); err == nil {
+			h := sha256.New()
+			_, err = io.Copy(h, io.LimitReader(f, maxHash))
+			_ = f.Close()
+			if err == nil {
+				return fmt.Sprintf("%o:%s", info.Mode().Perm(), hex.EncodeToString(h.Sum(nil)))
+			}
+		}
+	}
+	return fmt.Sprintf("%o:%d:%d", info.Mode().Perm(), info.Size(), info.ModTime().UnixNano())
+}
 
 // Diff shows what changed in a file.
 func (r *Repo) Diff(ctx context.Context, f File, with Against) (Change, error) {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/term"
@@ -31,6 +32,8 @@ type Checker struct {
 	Now func() (run, repair bool)
 	// Run runs them, and tells about each when it starts and when it is over. One without a status could not be done.
 	Run func(ctx context.Context, how CheckRun, tell func(Check)) error
+	// Signature returns a digest of the enabled checks so greenTree invalidates when checks change.
+	Signature func() string
 }
 
 // CheckRun says what the checks are for.
@@ -39,6 +42,8 @@ type CheckRun struct {
 	Calm   context.Context // no check starts after this has ended, as an agent works then; nil for any time
 	Began  time.Time       // when the agent began
 	Since  time.Time       // when the agent changed a file last
+	Names  []string        // if non-empty, only run approved checks matching these names
+	Dir    string          // if non-empty, run approved checks in this directory (e.g. a helper worktree)
 }
 
 // How a check went.
@@ -141,6 +146,13 @@ func (m *Manager) othersWork(t *thread) bool {
 	return slices.ContainsFunc(m.threads, func(o *thread) bool { return o != t && o.inTurn })
 }
 
+func (m *Manager) checksSig() string {
+	if m.Checks == nil || m.Checks.Signature == nil {
+		return ""
+	}
+	return m.Checks.Signature()
+}
+
 // checkAfter looks at what a turn did. It says whether that takes a while, so that nothing else begins. m.mu is held.
 func (m *Manager) checkAfter(t *thread) bool {
 	if m.Checks == nil || m.closed {
@@ -149,6 +161,16 @@ func (m *Manager) checkAfter(t *thread) bool {
 	run, _ := m.Checks.Now()
 	if g := t.head.Goal; run && (len(t.changes[t.turn]) > 0 || len(t.lost) > 0 || g != nil && g.is == "reached") { // reached is only believed when it is checked
 		t.unchecked = true
+	}
+	if run && t.unchecked && len(t.lost) == 0 && t.greenTree != "" && t.lastTree != "" && t.greenTree == t.lastTree && t.greenSig == m.checksSig() {
+		t.unchecked = false
+		t.repairing = nil
+		t.passed = true
+		t.failed, t.old, t.halted = nil, nil, nil
+		t.head.Failing = nil
+		m.headChanged(t)
+		m.save(t)
+		return false
 	}
 	waits := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
 	if broken := t.repairing; broken != nil && !t.unchecked && !waits { // it changed nothing, so nothing is checked again
@@ -177,6 +199,111 @@ func (m *Manager) checkAfter(t *thread) bool {
 	}
 	m.check(t)
 	return true
+}
+
+// RunChecks runs approved project checks during a turn, reuses the CheckBefore baseline,
+// and records a green workspace snapshot so post-turn repair skips redundant re-runs when unchanged.
+func (h *Hand) RunChecks(ctx context.Context, names []string, all bool) ([]Check, error) {
+	m, t := h.m, h.t
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, Refused("Another project is open now.")
+	}
+	run := false
+	if m.Checks != nil {
+		run, _ = m.Checks.Now()
+	}
+	if !run {
+		m.mu.Unlock()
+		return nil, Refused("There are no approved checks. Approve them in the Run view.")
+	}
+	began, turn := t.began, t.turn
+	m.mu.Unlock()
+
+	if !m.oneCheck.lock(ctx) {
+		return nil, Refused("The person stopped this.")
+	}
+	defer m.oneCheck.unlock()
+
+	tree, since := m.stateNow(ctx, t)
+	m.mu.Lock()
+	sig := m.checksSig()
+	m.recall(t)
+	was := t.was
+	m.mu.Unlock()
+
+	got := newOutcome(tree)
+	var rmu sync.Mutex
+	var results []Check
+	err := m.Checks.Run(ctx, CheckRun{Began: began, Since: since, Names: names}, func(c Check) {
+		if c.Status == CheckRuns {
+			return
+		}
+		c.Output = end(c.Output)
+		rmu.Lock()
+		defer rmu.Unlock()
+		if c.Status == "" {
+			results = slices.DeleteFunc(results, func(x Check) bool { return x.Name == c.Name })
+			return
+		}
+		got.note(c)
+		if i := slices.IndexFunc(results, func(x Check) bool { return x.Name == c.Name }); i >= 0 {
+			results[i] = c
+		} else {
+			results = append(results, c)
+		}
+	})
+	if tree != "" {
+		got.tree = m.checksChanged(t, tree)
+	}
+	if err == nil {
+		for i := range results {
+			c := &results[i]
+			if c.Status == CheckFailed && !c.Fresh && was != nil && was.known[c.Name] && was.fails(c.Name) {
+				c.Status = CheckBefore
+			}
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if len(results) > 0 && t.turn == turn {
+		if all {
+			t.lastChecks = slices.Clone(results)
+			if len(names) == 0 {
+				if got.tree != "" {
+					m.outcome = got
+				}
+				allGreen := !slices.ContainsFunc(results, func(c Check) bool { return c.Status != CheckPassed })
+				if allGreen && got.tree != "" {
+					t.greenTree = got.tree
+					t.greenSig = sig
+				} else {
+					t.greenTree = ""
+					t.greenSig = ""
+				}
+			} else {
+				// Naming checks explicitly skips checkPages in live; never suppress post-turn checkPages.
+				t.greenTree = ""
+				t.greenSig = ""
+			}
+		} else {
+			merged := slices.Clone(t.lastChecks)
+			for _, c := range results {
+				if i := slices.IndexFunc(merged, func(x Check) bool { return x.Name == c.Name }); i >= 0 {
+					merged[i] = c
+				} else {
+					merged = append(merged, c)
+				}
+			}
+			t.lastChecks = merged
+		}
+	}
+	return results, nil
 }
 
 // CheckNow runs the checks for a thread because the person wants it.
@@ -339,6 +466,7 @@ func (m *Manager) checked(t *thread, mine *checking, e *Entry, got *outcome, err
 		t.unchecked = false
 		m.outcome = got
 	}
+	t.lastChecks = slices.Clone(e.Checks)
 	t.failed, t.old = broken, slices.DeleteFunc(slices.Clone(e.Checks), func(c Check) bool { return c.Status != CheckBefore })
 	if err == nil {
 		for _, c := range e.Checks {
@@ -396,7 +524,7 @@ func saidOf(c Check) string { return "failed: " + gist(c.Output) }
 
 // taken forgets what the checks said of changes that are taken back. m.mu is held.
 func (t *thread) taken() {
-	t.ours, t.head.Failing = nil, nil
+	t.ours, t.head.Failing, t.lastChecks, t.greenTree, t.greenSig = nil, nil, nil, "", ""
 	if n := len(t.entries); n > 0 && t.entries[n-1].Type == "checks" {
 		t.entries[n-1].Repair = false
 	}
@@ -420,7 +548,18 @@ func repairWords(list []Check) string {
 	return b.String()
 }
 
+// FormatFailed returns a compact first-error-first summary of failed checks.
+func FormatFailed(list []Check) string {
+	var b strings.Builder
+	writeFailed(&b, list)
+	return strings.TrimSpace(b.String())
+}
+
 func writeFailed(b *strings.Builder, list []Check) {
+	if len(list) == 0 {
+		return
+	}
+	each := toldOfOutput / len(list)
 	for _, c := range list {
 		fmt.Fprintf(b, "\n%s", c.Name)
 		if c.Command != "" {
@@ -430,8 +569,126 @@ func writeFailed(b *strings.Builder, list []Check) {
 			}
 			b.WriteString(")")
 		}
-		fmt.Fprintf(b, ":\n%s\n", middleOut(strings.TrimSpace(c.Output), toldOfOutput/len(list)))
+		fmt.Fprintf(b, ":\n%s\n", compactFailure(c.Output, each))
 	}
+}
+
+var (
+	reFirstError = regexp.MustCompile(`(?i)^(---\s*FAIL:|FAIL\b|FAILED\b|ERROR\b|panic:|fatal:|Traceback \(most recent call last\):|AssertionError\b|TypeError\b|ReferenceError\b|SyntaxError\b|error(\[E\d+\]|\s+TS\d+):|test\s+\S+\s+\.\.\.\s+FAILED|ERR!|×\s)`)
+	reFileLine   = regexp.MustCompile(`^([^\s:]+):(\d+)(?::\d+)?:\s+\S`)
+	reFileExt    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
+	reStackFrame = regexp.MustCompile(`^(?:at\s+|File\s+"|created\s+by\s+|\S.*:\d+(?::\d+)?(?:\s+\+0x[0-9a-f]+)?$|.*\.go:\d+)`)
+)
+
+func isFileLineError(trim string) bool {
+	if strings.Contains(trim, "://") {
+		return false
+	}
+	m := reFileLine.FindStringSubmatch(trim)
+	if m == nil {
+		return false
+	}
+	file := m[1]
+	return reFileExt.MatchString(file)
+}
+
+// compactFailure puts the first error first, deduplicates repeated stack frames, and trims the middle if still too long.
+func compactFailure(raw string, most int) string {
+	plain := strings.TrimSpace(term.Plain([]byte(raw)))
+	if plain == "" {
+		return ""
+	}
+	lines := dedupStackFrames(strings.Split(plain, "\n"))
+	if i := firstErrorLine(lines); i > 0 {
+		note := fmt.Sprintf("(… %d earlier lines omitted …)", i)
+		if i == 1 {
+			note = "(… 1 earlier line omitted …)"
+		}
+		lines = append(slices.Clone(lines[i:]), note)
+	}
+	return middleOut(strings.Join(lines, "\n"), most)
+}
+
+func firstErrorLine(lines []string) int {
+	for i, line := range lines {
+		if strings.HasPrefix(line, "\t") {
+			continue
+		}
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "at ") || strings.HasPrefix(trim, `File "`) {
+			continue
+		}
+		if reFirstError.MatchString(trim) || isFileLineError(trim) {
+			return i
+		}
+	}
+	return -1
+}
+
+func isFrameLike(line string) bool {
+	if line == "" {
+		return false
+	}
+	return reStackFrame.MatchString(strings.TrimSpace(line))
+}
+
+// isCallSiteLike matches Go stack call-site lines (no whitespace before '(') that precede a file:line frame.
+func isCallSiteLike(line string) bool {
+	if line == "" || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "  ") {
+		return false
+	}
+	trim := strings.TrimSpace(line)
+	if !strings.HasSuffix(trim, ")") {
+		return false
+	}
+	idx := strings.IndexByte(trim, '(')
+	return idx > 0 && !strings.ContainsAny(trim[:idx], " \t")
+}
+
+func isFrameBlock(block []string) bool {
+	for i, line := range block {
+		if isFrameLike(line) {
+			continue
+		}
+		if isCallSiteLike(line) && i+1 < len(block) && isFrameLike(block[i+1]) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func dedupStackFrames(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	i := 0
+	for i < len(lines) {
+		collapsed := false
+		for k := 1; k <= 6 && i+2*k <= len(lines); k++ {
+			if !isFrameBlock(lines[i : i+k]) {
+				continue
+			}
+			reps := 1
+			for i+(reps+1)*k <= len(lines) && slices.Equal(lines[i:i+k], lines[i+reps*k:i+(reps+1)*k]) {
+				reps++
+			}
+			if reps > 1 {
+				out = append(out, lines[i:i+k]...)
+				word := "times"
+				if reps-1 == 1 {
+					word = "time"
+				}
+				out = append(out, fmt.Sprintf("  … repeated %d more %s …", reps-1, word))
+				i += reps * k
+				collapsed = true
+				break
+			}
+		}
+		if !collapsed {
+			out = append(out, lines[i])
+			i++
+		}
+	}
+	return out
 }
 
 // middleOut leaves out the middle of a long text. The first error and the sum at the end say most.

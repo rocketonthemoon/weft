@@ -155,6 +155,69 @@ func (r *Repo) run(ctx context.Context, in io.Reader, args ...string) ([]byte, e
 	return r.program(ctx, "git", in, append([]string{"-c", "safe.bareRepository=explicit", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "color.ui=false"}, args...)...)
 }
 
+func (r *Repo) cmdEnvSlice() []string {
+	if r.cmdEnv != nil && r.cmdEnvLen == len(r.env) && r.cmdEnvLocks == r.locks && (len(r.env) == 0 || r.cmdEnvLast == r.env[len(r.env)-1]) {
+		return r.cmdEnv
+	}
+	return buildCmdEnv(r.env, r.locks)
+}
+
+// runCapped runs git and reads at most maxBytes from stdout. When truncated it returns the
+// capped slice, cut=true, and the byte immediately after out (for UTF-8 boundary handling).
+func (r *Repo) runCapped(ctx context.Context, maxBytes int, args ...string) ([]byte, bool, byte, error) {
+	if maxBytes <= 0 {
+		out, err := r.run(ctx, nil, args...)
+		return out, false, 0, err
+	}
+	bin, err := term.Find("git", r.env)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	fullArgs := append([]string{"-c", "safe.bareRepository=explicit", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "color.ui=false"}, args...)
+	cmd := exec.CommandContext(cctx, bin, fullArgs...)
+	cmd.Dir = r.Dir
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = r.cmdEnvSlice()
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false, 0, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, false, 0, err
+	}
+	buf := make([]byte, maxBytes+1)
+	n, readErr := io.ReadFull(stdout, buf)
+	if n > maxBytes {
+		next := buf[maxBytes]
+		buf = buf[:maxBytes]
+		cancel()
+		_ = stdout.Close()
+		_ = cmd.Wait()
+		return buf, true, next, nil
+	}
+	buf = buf[:n]
+	waitErr := cmd.Wait()
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return buf, false, 0, readErr
+	}
+	if waitErr != nil {
+		if ctx.Err() != nil {
+			return nil, false, 0, ctx.Err()
+		}
+		if s := Said(said.String()); strings.Contains(s, "index.lock': File exists") {
+			return buf, false, 0, Error("Another git works in this repository, or one was cut off and left its lock. Nothing was changed. Try again in a minute. If the lock is still there then, Source Control can remove it.")
+		} else if s != "" {
+			return buf, false, 0, Error(s)
+		}
+		return buf, false, 0, Error("git " + args[len(args)-1] + ": " + waitErr.Error())
+	}
+	return buf, false, 0, nil
+}
+
 func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...string) ([]byte, error) {
 	bin, err := term.Find(name, r.env)
 	if err != nil {
@@ -163,11 +226,7 @@ func (r *Repo) program(ctx context.Context, name string, in io.Reader, args ...s
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir, cmd.Stdin = r.Dir, in
 	cmd.WaitDelay = 2 * time.Second // a hook can leave something running
-	if r.cmdEnv != nil && r.cmdEnvLen == len(r.env) && r.cmdEnvLocks == r.locks && (len(r.env) == 0 || r.cmdEnvLast == r.env[len(r.env)-1]) {
-		cmd.Env = r.cmdEnv
-	} else {
-		cmd.Env = buildCmdEnv(r.env, r.locks)
-	}
+	cmd.Env = r.cmdEnvSlice()
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	out, err := cmd.Output()

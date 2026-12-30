@@ -29,7 +29,7 @@ export function ago(seconds: number) {
 }
 
 export interface Wish { base: string; title: string; text: string; draft: boolean }
-interface On { project: () => number; watch: () => boolean; moved: () => void; changed: (when: number) => void }
+interface On { project: () => number; watch: () => boolean; moved: () => void; changed: (when: number, files?: string[]) => void }
 
 const sameFiles = (a: File[], b: File[]) => a.length === b.length && a.every((x, i) => x.path === b[i].path && x.kind === b[i].kind && x.from === b[i].from);
 const sameStrings = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -124,20 +124,20 @@ export class Git {
     // Files were written, or went back to how they were. A commit alone changes no file.
     else {
       let latest = -Infinity;
-      let changed = false;
+      const changedFiles: string[] = [];
       for (const [p, t] of Object.entries(s.stamps)) {
         if (was.stamps[p] !== t) {
-          changed = true;
+          changedFiles.push(p);
           const v = t === "-" ? Infinity : parseInt(t);
           if (v > latest) latest = v;
         }
       }
       if (was.commit === s.commit) {
         for (const p of Object.keys(was.stamps)) {
-          if (!s.stamps[p]) { changed = true; latest = Infinity; break; }
+          if (!s.stamps[p]) { changedFiles.push(p); latest = Infinity; }
         }
       }
-      if (changed) this.#on.changed(latest);
+      if (changedFiles.length) this.#on.changed(latest, changedFiles);
     }
   }
 

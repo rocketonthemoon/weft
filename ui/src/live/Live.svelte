@@ -15,7 +15,7 @@
   import { Drafts } from "./drafts.svelte.ts";
   import Files from "./Files.svelte";
   import DesignPanel from "./DesignPanel.svelte";
-  import { artboards, Draw, isDesign, newDesign as startDesign } from "./draw.svelte.ts";
+  import { artboards, Draw, isDesign, listArtboards, newDesign as startDesign } from "./draw.svelte.ts";
   import Drawing from "./Drawing.svelte";
   import DrawLayers from "./DrawLayers.svelte";
   import DrawPanel from "./DrawPanel.svelte";
@@ -47,6 +47,8 @@
   import { begun as newSchedule, moment } from "./schedule.ts";
   import type { Mark, Schedule, Spot } from "./agentTypes.ts";
   import ThreadText from "./ThreadText.svelte";
+  import ArtifactView from "./ArtifactView.svelte";
+  import { extractArtifacts, type Artifact } from "./artifacts.ts";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
   import { twoKeys } from "./shortcuts.ts";
@@ -63,6 +65,8 @@
   import Thumb from "./Thumb.svelte";
   import { Threads } from "./threads.svelte.ts";
   import { Search, type OnPage } from "./search.svelte.ts";
+  import TurnOverlay from "./TurnOverlay.svelte";
+  import { modes as turnModes, TurnShots } from "./turnshots.svelte.ts";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
@@ -120,6 +124,31 @@
       const a = place(name);
       return a ? picture({ x: 0, y: 0, width: model.WIDTH, height: model.HEIGHT }, a) : null;
     },
+    async capturePage(name, opts) {
+      if (!core.shell?.capturePage) return null;
+      const frame = canvas.frames.find((f) => f.name === name);
+      const r = await core.shell.capturePage({ name, ...(frame?.address ? { url: frame.address } : {}), ...opts });
+      if (r?.no) throw new No(r.no);
+      return r?.is ?? null;
+    },
+    async captureDesign(spec, scale) {
+      const p = project;
+      if (!p) throw new No("No project is open.");
+      const hash = spec.indexOf("#");
+      const rawFile = (hash >= 0 ? spec.slice(0, hash) : spec).trim();
+      const boardName = hash >= 0 ? spec.slice(hash + 1).trim() : "";
+      const file = inProject(rawFile);
+      if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
+      const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+      if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+      const all = await artboards(f.text, file, p.id);
+      if (!all.length) throw new No('It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+      const chosen = boardName ? all.find((x) => x.path === boardName) : all[0];
+      if (!chosen) throw new No(`Artboard not found: ${boardName}. Available artboards: ${all.map((x) => x.path).join(", ")}.`);
+      const png = await core.shell?.draw(chosen.html, chosen.path, scale === 2 ? 2 : 1);
+      if (!png) throw new No(`No picture could be taken for artboard ${chosen.path}.`);
+      return { png, label: `${file}#${chosen.path}` };
+    },
     web: (m, left) => webs.run(m, left),
     async other(m, spot, left) {
       const i = m.in;
@@ -131,16 +160,57 @@
         const path = model.pageKey(u.href, canvas.routes, match);
         return { path, match, a: canvas.artboards.find((x) => x.path === path) };
       };
+      if (m.what === "design_list") {
+        const p = project;
+        if (!p) throw new No("No project is open.");
+        if (i.file) {
+          const file = inProject(i.file);
+          if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
+          const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+          if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+          const meta = listArtboards(f.text);
+          return { text: JSON.stringify({ file, count: meta.length, artboards: meta }) };
+        }
+        const found = await core.call<string[]>("GET", `/live/files?project=${p.id}&q=.weft`).catch((e) => { throw new No(e.message); });
+        const designFiles = found.filter(isDesign).slice(0, 20);
+        const files = await Promise.all(designFiles.map(async (file) => {
+          const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
+          const meta = f && !f.no ? listArtboards(f.text) : [];
+          return { file, count: meta.length, artboards: meta };
+        }));
+        return { text: JSON.stringify({ count: files.length, files }) };
+      }
       if (m.what === "design") {
+        const p = project;
+        if (!p) throw new No("No project is open.");
         const file = inProject(i.file ?? "");
         if (!file || !isDesign(file)) throw new No("That is not a design of this project. A design is a file that ends in .weft.");
-        const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${project!.id}`, { path: file }).catch((e) => { throw new No(e.message); });
-        const all = await artboards(f.text, file, project!.id);
-        const b = i.artboard ? all.find((x) => x.path === i.artboard) : all[0];
-        if (!b) throw new No(all.length ? `Its artboards are ${all.map((x) => x.path).join(", ")}.` : 'It has no artboard. Each one is a <section data-board="Name"> right in the body.');
-        const png = await core.shell?.draw(b.html, b.path);
-        if (!png) throw new No("No picture could be taken.");
-        return { png, text: `The artboard ${b.path} of ${file} as it is saved. All artboards: ${all.map((x) => x.path).join(", ")}.` };
+        const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch((e) => { throw new No(e.message); });
+        if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${file}` : f.no);
+        const all = await artboards(f.text, file, p.id);
+        if (!all.length) throw new No('It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+        const requested = i.artboards?.length
+          ? i.artboards.map((name) => String(name).trim()).filter(Boolean)
+          : i.artboard
+            ? [i.artboard]
+            : [all[0].path];
+        if (!requested.length) requested.push(all[0].path);
+        const missing = requested.filter((name) => !all.some((x) => x.path === name));
+        if (missing.length) throw new No(`Artboard not found: ${missing.join(", ")}. Available artboards: ${all.map((x) => x.path).join(", ")}.`);
+        const chosen = requested.map((name) => all.find((x) => x.path === name)!);
+        const scale = i.scale === 2 ? 2 : 1;
+        const pngs: string[] = [];
+        for (const b of chosen) {
+          const png = await core.shell?.draw(b.html, b.path, scale);
+          if (!png) throw new No(`No picture could be taken for artboard ${b.path}.`);
+          pngs.push(png);
+        }
+        const scaleNote = scale > 1 ? ` (scale ${scale}x)` : "";
+        const available = `All artboards: ${all.map((x) => x.path).join(", ")}.`;
+        if (chosen.length === 1) {
+          return { png: pngs[0], text: `The artboard ${chosen[0].path} of ${file} as it is saved${scaleNote}. ${available}` };
+        }
+        return { png: pngs[0], pngs, text: `Artboards ${chosen.map((b) => b.path).join(", ")} of ${file} as saved${scaleNote}. ${available}` };
       }
       if (m.what === "unsaved") return { text: "", files: code.dirty.map((t) => t.path) };
       if (m.what === "canvas") {
@@ -257,6 +327,70 @@
   // And the thread as Markdown.
   let reading = $state(false);
   let readingTab = $state(false);
+  // And the persistent Artifact tab.
+  let artifactOpen = $state(false);
+  let artifactDecisions = $state<Record<string, "proceed" | "revise">>({});
+  const artifacts = $derived(extractArtifacts(agents.entries));
+  const activeArtifactDecisions = $derived(
+    Object.fromEntries(
+      Object.entries(artifactDecisions)
+        .filter(([k]) => k.startsWith(`${agents.open}:`))
+        .map(([k, v]) => [k.slice(agents.open.length + 1), v]),
+    ) as Record<string, "proceed" | "revise">,
+  );
+  const artifactNeedsFeedback = $derived(artifacts.some((a) => a.requestFeedback && !a.superseded && !activeArtifactDecisions[a.id]));
+  let sendingArtifact = $state(false);
+  async function proceedArtifact(a: Artifact) {
+    if (sendingArtifact || agents.busy) return;
+    if (!agents.agent) { openSettings("agents"); return; }
+    const projId = project?.id;
+    let threadId = agents.open;
+    let gotThread = false;
+    sendingArtifact = true;
+    try {
+      await agents.send({ text: `Proceed with "${a.title}".`, images: [], about: null, marks: [], files: [] }, false, false, (id) => {
+        threadId = id;
+        gotThread = true;
+      });
+      if (!gotThread || project?.id !== projId || !threadId) return;
+      artifactDecisions = { ...artifactDecisions, [`${threadId}:${a.id}`]: "proceed" };
+      say("Sent Proceed to the thread.", true);
+    } catch (e) {
+      fail(e);
+    } finally {
+      sendingArtifact = false;
+    }
+  }
+  async function reviseArtifact(a: Artifact, feedback: string, sendNow: boolean): Promise<boolean> {
+    const prompt = feedback ? `Revise "${a.title}":\n${feedback}` : `Revise "${a.title}": `;
+    if (!sendNow) {
+      draft = { ...draft, text: draft.text.trim() ? `${draft.text.trimEnd()}\n\n${prompt}` : prompt };
+      openSide("agent");
+      tick().then(() => agentPanel?.focus());
+      return true;
+    }
+    if (sendingArtifact || agents.busy) return false;
+    if (!agents.agent) { openSettings("agents"); return false; }
+    const projId = project?.id;
+    let threadId = agents.open;
+    let gotThread = false;
+    sendingArtifact = true;
+    try {
+      await agents.send({ text: prompt, images: [], about: null, marks: [], files: [] }, false, false, (id) => {
+        threadId = id;
+        gotThread = true;
+      });
+      if (!gotThread || project?.id !== projId || !threadId) return false;
+      artifactDecisions = { ...artifactDecisions, [`${threadId}:${a.id}`]: "revise" };
+      say("Sent revision notes to the thread.", true);
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    } finally {
+      sendingArtifact = false;
+    }
+  }
   // And what agents do at set times.
   let schedules = $state.raw<Schedule[]>([]);
   let scheduling = $state(false);
@@ -330,6 +464,14 @@
     health = "fine";
     changesReady = false;
     asked = null;
+    for (const timer of turnShotTimers.values()) clearTimeout(timer);
+    turnShotTimers.clear();
+    turnShotSeqByThread.clear();
+    turnShotSeq++;
+    wasWorking = {};
+    turnShots.clear();
+    ghost = { on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false };
+    ghostSeq++;
   };
   const say = (text: string, brief = false, acts?: Bar["acts"]) => {
     if (brief) {
@@ -368,7 +510,7 @@
 
   let saves = $state(0);
   let follow = $state(false);
-  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
+  const code = new Code({ project: () => project?.id ?? 0, saved: (path) => { saves++; if (!isDesign(path)) refresh(false, [path]); git.look().catch(() => {}); }, failed: (e) => fail(e), auto: () => ({ how: chosenSettings.now["files.autoSave"], delay: chosenSettings.now["files.autoSaveDelay"] }) });
   $effect(() => { void chosenSettings.now["files.autoSave"]; untrack(() => code.chose()); });
 
   // Designs are drawn freely, on a canvas of their own. The app stays below, as it is.
@@ -438,43 +580,74 @@
     return `${what ? `${what} on ` : ""}the artboard “${board?.dataset.board ?? ""}” of the design ${draw.path}`;
   }
   let askedPart = { text: "", data: "" }; // what the last question about a design put into the message
-  async function askOfDesign(text: string, whole = false) {
-    if (code.dirty.some((t) => t.path === draw.path)) await code.save(draw.path); // the agent reads the file
-    const chosen = draw.chosen;
-    const list = whole ? [chosen[0].closest<HTMLElement>("[data-board]")!] : chosen;
-    const data = await designPicture(list);
-    draw.choose(chosen);
-    // Nothing was written about the part that was asked about before, so the new one takes its place.
-    if (/: $/.test(askedPart.text) && draft.text.trimEnd().endsWith(askedPart.text.trimEnd())) {
-      draft.text = draft.text.trimEnd().slice(0, -askedPart.text.trimEnd().length);
-      draft.images = draft.images.filter((p) => p.data !== askedPart.data);
+  let askingDesign = $state(false);
+  async function askOfDesign(text: string, whole = false, more?: string) {
+    if (askingDesign || !draw.path) return;
+    const path = draw.path;
+    const projId = project?.id;
+    askingDesign = true;
+    try {
+      if (code.dirty.some((t) => t.path === path)) await code.save(path); // the agent reads the file
+      if (project?.id !== projId || draw.path !== path) return;
+      const chosen = [...draw.chosen];
+      if (!chosen.length) return;
+      const boardEl = chosen[0]?.closest<HTMLElement>("[data-board]") ?? null;
+      const list = whole ? (boardEl ? [boardEl] : []) : chosen;
+      if (!list.length) return;
+      const data = await designPicture(list);
+      if (project?.id !== projId || draw.path !== path) return;
+      if (chosen.every((el) => el.isConnected)) draw.choose(chosen);
+      // Nothing was written about the part that was asked about before, so the new one takes its place.
+      if (/: $/.test(askedPart.text) && draft.text.trimEnd().endsWith(askedPart.text.trimEnd())) {
+        draft.text = draft.text.trimEnd().slice(0, -askedPart.text.trimEnd().length);
+        draft.images = draft.images.filter((p) => p.data !== askedPart.data);
+      }
+      askedPart = { text, data: data ?? "" };
+      const boardName = boardEl?.dataset.board;
+      if (data) draft.images.push({ data, mime: "image/png", name: path.split("/").at(-1), page: boardName || undefined });
+      if (!draft.files.includes(path)) draft.files.push(path);
+      if (more && !draft.more?.includes(more)) {
+        draft.more = draft.more ? `${draft.more.trimEnd()}\n\n${more}` : more;
+      }
+      draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${text}`;
+      openSide("agent");
+      await tick();
+      agentPanel?.focus();
+    } finally {
+      askingDesign = false;
     }
-    askedPart = { text, data: data ?? "" };
-    const boardName = draw.chosen[0]?.closest<HTMLElement>("[data-board]")?.dataset.board;
-    if (data) draft.images.push({ data, mime: "image/png", name: draw.path.split("/").at(-1), page: boardName || undefined });
-    if (!draft.files.includes(draw.path)) draft.files.push(draw.path);
-    draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${text}`;
-    openSide("agent");
-    await tick();
-    agentPanel?.focus();
   }
-  const askOfPart = () => askOfDesign(`In ${partOf()}: `).catch(fail);
+  async function buildFromDesign() {
+    if (askingDesign || !draw.path || !draw.chosen.length) return;
+    const spec = draw.spec();
+    await askOfDesign(
+      `Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. Use the attached design packet for colours, fonts, sizes, spacing and layout dimensions.`,
+      true,
+      spec || undefined,
+    );
+  }
+  const askOfPart = () => {
+    if (askingDesign || !draw.path || !draw.chosen.length) return;
+    return askOfDesign(`In ${partOf()}: `).catch(fail);
+  };
   /** A picture of a part of the design, as it is on the canvas. */
   async function designPicture(list: HTMLElement[]) {
+    if (!list.length) return null;
     const cam = draw.cam;
     draw.choose([]);
     draw.fit(list);
     bare = true;
     try {
       await frames(3);
-      const [b, v] = [draw.around(list), view.getBoundingClientRect()];
-      if (!b) return null;
+      const [b, v] = [draw.around(list), view?.getBoundingClientRect()];
+      if (!b || !v) return null;
       const [x, y] = [Math.max(0, b.x), Math.max(0, b.y)];
       return (await core.shell?.capture({ x: v.x + x, y: v.y + y, width: Math.min(v.width, b.x + b.width) - x, height: Math.min(v.height, b.y + b.height) - y })) ?? null;
     } finally {
       bare = false;
       draw.look(cam);
-      draw.choose(list);
+      const alive = list.filter((el) => el.isConnected);
+      if (alive.length) draw.choose(alive);
     }
   }
   const drawn = $derived(code.tabs.find((t) => t.path === draw.path));
@@ -522,8 +695,8 @@
   const webTab = $derived(webs.of(webShown));
   const inWeb = $derived(!!webTab && !settings); // the page lies over a toast, so its bottom line says it
   $effect(() => { if (inWeb && toast.text) { const t = setTimeout(() => (toast = { text: "" }), 6000); return () => clearTimeout(t); } });
-  $effect(() => { if (shownDiff || reviewing || reading || scheduling || code.shown) webShown = ""; });
-  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : code.shown && code.tabs.length ? "code" : "canvas");
+  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) webShown = ""; });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
@@ -534,6 +707,8 @@
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
+    artifactOpen = to === "artifact";
+    if (artifactOpen) return void (reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     reviewing = to === "review";
     if (reviewing) return void (reviewTab = true, reading = scheduling = false);
     reading = to === "thread";
@@ -546,6 +721,7 @@
   const toCanvas = () => bring("canvas");
   function shut(what: Front) {
     if (what === "settings") shutSettings();
+    else if (what === "artifact") artifactOpen = false;
     else if (what === "review") reviewing = reviewTab = false;
     else if (what === "thread") reading = readingTab = false;
     else if (what === "schedules") scheduling = scheduleTab = false;
@@ -559,7 +735,7 @@
     // Another branch is checked out, here or in a terminal.
     moved: () => { saves++; design.none(); code.check().catch(() => {}); refresh(true); },
     // By another editor, a tool or git. While an agent works, the page waits until it is done.
-    changed: (when) => { saves++; if (!agents.busy && when > refreshed) refresh(); },
+    changed: (when, files) => { saves++; if (!agents.busy && when > refreshed) refresh(false, files); },
   });
   $effect(() => {
     const shown = left === "git"; // opening it shows how it is now, not how it was some seconds ago
@@ -752,10 +928,14 @@
   }
   function inProject(path: string) {
     const [p, folder] = [path, project?.folder ?? ""].map((x) => x.replaceAll("\\", "/"));
-    if (p.startsWith(`${folder}/`)) return p.slice(folder.length + 1);
+    if (p.startsWith(`${folder}/`)) {
+      const rel = p.slice(folder.length + 1);
+      return rel.split("/").includes("..") ? "" : rel;
+    }
     return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
   }
   setContext("file", openFile);
+  setContext("artifact", () => bring("artifact"));
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
   let agentWrote = 0;
@@ -884,6 +1064,121 @@
   let newer = $state(""); // a version of weft
   const tell = (title: string, body: string, thread = "") => { if (chosenSettings.now["notifications.enabled"]) core.shell?.notify({ title, body, thread }); };
   // While weft is not in front, the person hears when something needs them.
+  const turnShots = new TurnShots();
+  let turnShotSeq = 0;
+  const turnShotTimers = new Map<string, number>();
+  const turnShotSeqByThread = new Map<string, number>();
+  let sendingDiff = $state(false);
+  let wasWorking: Record<string, boolean> = {};
+  let ghost = $state<{ on: boolean; file: string; board: string; boards: string[]; opacity: number; url: string; loading: boolean }>({ on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false });
+  let ghostSeq = 0;
+  let lastGhostSaves = 0;
+
+  $effect(() => {
+    const p = turnShots.pair;
+    if (p && !canvas.frames.some((f) => f.name === p.frame)) {
+      untrack(() => turnShots.clearPair());
+    }
+  });
+
+  $effect(() => {
+    const on = ghost.on;
+    const list = designs;
+    const sv = saves;
+    if (!on) {
+      lastGhostSaves = sv;
+      return;
+    }
+    untrack(() => {
+      if (!list.length) {
+        ghostSeq++;
+        ghost = { ...ghost, on: false, file: "", board: "", boards: [], url: "", loading: false };
+        return;
+      }
+      if (!ghost.file || !list.includes(ghost.file)) {
+        lastGhostSaves = sv;
+        loadGhost(list[0], "").catch(fail);
+        return;
+      }
+      if (sv !== lastGhostSaves) {
+        lastGhostSaves = sv;
+        loadGhost(ghost.file, ghost.board).catch(fail);
+      }
+    });
+  });
+
+  /** Captures a live frame headlessly so turn snapshots never disturb the canvas zoom or scroll. */
+  async function turnPic(name: string): Promise<string | null> {
+    if (!name || !core.shell?.capturePage) return null;
+    const f = canvas.frames.find((x) => x.name === name);
+    const r = await core.shell.capturePage({ name, ...(f?.address ? { url: f.address } : {}) }).catch(() => null);
+    return r?.is ?? null;
+  }
+
+  async function sendRegression() {
+    if (sendingDiff) return;
+    const pair = turnShots.pair;
+    if (!pair || turnShots.diffChanged === 0) return;
+    sendingDiff = true;
+    try {
+      const d = await turnShots.diffPicture();
+      if (!d || turnShots.pair !== pair) return;
+      if (d.changed === 0) {
+        say("No visual change detected.", true);
+        return;
+      }
+      const box = d.box ? ` around (${d.box.x},${d.box.y} ${d.box.width}x${d.box.height}px)` : "";
+      const msg = `On ${pair.path}, the last turn changed ${d.changed.toLocaleString()} pixels${box} (highlighted in red in the attached diff image). Please inspect and fix the visual regression while keeping the requested change.`;
+      draft.images.push({ data: d.data, mime: "image/png", name: `diff-${pair.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "page"}.png`, page: pair.path });
+      draft.text = `${draft.text.trim() ? `${draft.text.trimEnd()}\n` : ""}${msg}`;
+      openSide("agent");
+      await tick();
+      agentPanel?.focus();
+    } finally {
+      sendingDiff = false;
+    }
+  }
+
+  async function loadGhost(file = ghost.file, board = ghost.board) {
+    const p = project;
+    const seq = ++ghostSeq;
+    if (!p || !file || !core.shell?.draw) {
+      if (seq === ghostSeq) ghost = { ...ghost, url: "", loading: false };
+      return;
+    }
+    ghost = { ...ghost, file, loading: true };
+    const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
+    if (seq !== ghostSeq) return;
+    if (!f?.text) {
+      ghost = { ...ghost, file, board: "", boards: [], url: "", loading: false };
+      return;
+    }
+    const metas = listArtboards(f.text);
+    const names = metas.map((m) => m.name);
+    const chosenName = names.includes(board) ? board : (names[0] ?? "");
+    const all = chosenName ? await artboards(f.text, file, p.id).catch(() => []) : [];
+    const target = all.find((x) => x.path === chosenName) ?? all[0];
+    if (seq !== ghostSeq) return;
+    if (!target) {
+      ghost = { ...ghost, file, board: chosenName, boards: names, url: "", loading: false };
+      return;
+    }
+    const png = await core.shell.draw(target.html, target.path, 1).catch(() => null);
+    if (seq !== ghostSeq) return;
+    ghost = { ...ghost, file, board: chosenName, boards: names, url: png ? `data:image/png;base64,${png}` : "", loading: false };
+  }
+
+  async function toggleGhost() {
+    if (ghost.on) {
+      ghostSeq++;
+      ghost = { ...ghost, on: false, loading: false };
+      return;
+    }
+    const file = ghost.file && designs.includes(ghost.file) ? ghost.file : (designs[0] ?? "");
+    ghost = { ...ghost, on: true, file };
+    if (file) await loadGhost(file, ghost.board);
+  }
+
   let before: Record<string, string> = {};
   let turns: Record<string, number> = {};
   const heard: Record<string, number> = {}; // of each thread, the turns that the person knows are done
@@ -893,7 +1188,70 @@
     const done = agents.threads.filter((t) => t.status === "idle" && t.turns > (heard[t.id] ?? Infinity));
     for (const t of agents.threads) if (t.status === "idle" || !(t.id in heard)) heard[t.id] = t.turns;
     turns = Object.fromEntries(agents.threads.map((t) => [t.id, t.turns]));
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    const nextWorking: Record<string, boolean> = {};
+    const projId = project?.id ?? 0;
+    for (const t of agents.threads) {
+      const activeWork = t.status === "working";
+      nextWorking[t.id] = activeWork;
+      if (activeWork && !wasWorking[t.id]) {
+        const oldTimer = turnShotTimers.get(t.id);
+        if (oldTimer !== undefined) {
+          clearTimeout(oldTimer);
+          turnShotTimers.delete(t.id);
+        }
+        const snapFrame = untrack(() => front);
+        const snapPath = untrack(() => shown(snapFrame));
+        if (projId && snapFrame && !untrack(() => draw.path)) {
+          const seq = ++turnShotSeq;
+          turnShotSeqByThread.set(t.id, seq);
+          turnShots.discard(t.id);
+          turnPic(snapFrame).then((data) => {
+            if (!data || project?.id !== projId || turnShotSeqByThread.get(t.id) !== seq) return;
+            const frameNow = canvas.frames.find((f) => f.name === snapFrame);
+            if (!frameNow || frameNow.path !== snapPath) return;
+            turnShots.begin(t.id, projId, snapFrame, snapPath, seq, data);
+          });
+        }
+      }
+    }
+    wasWorking = nextWorking;
+    if (ended.length) {
+      for (const t of ended) {
+        const oldTimer = turnShotTimers.get(t.id);
+        if (oldTimer !== undefined) {
+          clearTimeout(oldTimer);
+          turnShotTimers.delete(t.id);
+        }
+        const pending = turnShots.pending(t.id);
+        if (!pending || pending.projectId !== projId) {
+          turnShots.discard(t.id);
+          continue;
+        }
+        const timer = window.setTimeout(() => {
+          turnShotTimers.delete(t.id);
+          if (project?.id !== projId || turnShotSeqByThread.get(t.id) !== pending.seq) {
+            turnShots.discard(t.id, pending.seq);
+            return;
+          }
+          const frameNow = canvas.frames.find((f) => f.name === pending.frame);
+          if (!frameNow || frameNow.path !== pending.path || draw.path) {
+            turnShots.discard(t.id, pending.seq);
+            return;
+          }
+          turnPic(pending.frame).then((data) => {
+            if (project?.id !== projId || turnShotSeqByThread.get(t.id) !== pending.seq) return;
+            const stillFrame = canvas.frames.find((f) => f.name === pending.frame);
+            if (!stillFrame || stillFrame.path !== pending.path || !data) {
+              turnShots.discard(t.id, pending.seq);
+              return;
+            }
+            turnShots.finish(t.id, projId, pending.seq, data);
+          });
+        }, 350);
+        turnShotTimers.set(t.id, timer);
+      }
+    }
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(false, ended.flatMap((t) => t.files.map((f) => f.path))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -1120,6 +1478,8 @@
       shut("changes");
       shut("thread");
       shut("schedules");
+      shut("artifact");
+      artifactDecisions = {};
       scheduleDraft = null;
       exporting = null;
       choosing = moving = commenting = collecting = false;
@@ -1239,10 +1599,18 @@
 
   /** Takes a page off. If the person looked at it, they look at the one before it, not at an empty place. */
   function takeOff(a: model.Artboard) {
+    const use = hands.pages[canvas.frames.find((f) => f.artboard === a.id)?.name ?? ""];
+    if (use && !use.taken) {
+      say(`${use.by} is using ${a.path}. Stop it first to take the page off.`, false, [{ name: "Stop", go: () => agents.stop(use.thread).catch(fail) }]);
+      return;
+    }
     const at = canvas.artboards.indexOf(a);
     model.removeArtboard(canvas, a.id);
     const next = canvas.artboards[Math.max(0, at - 1)];
-    if (a.id === active && next) show(next);
+    if (a.id === active) {
+      if (next) show(next);
+      else active = 0;
+    }
     keepCanvas();
   }
 
@@ -2158,15 +2526,42 @@
     await core.shell?.clearCache?.();
     for (const a of [...canvas.artboards]) model.reload(canvas, a);
   }
-  function refresh(anyway = false) {
+  async function refreshCss(files: string[]) {
+    const active = canvas.frames;
+    if (!core.shell || !active.length) return false;
+    const results = await Promise.all(active.map((f) =>
+      core.shell!.ask(f.name, "swapStyle", files).catch(() => null) as Promise<{ swapped?: number } | null>
+    ));
+    return results.some((r) => (r?.swapped ?? 0) > 0) && results.every((r) => r !== null);
+  }
+  function refresh(anyway = false, files?: string[]) {
     refreshed = Date.now();
     stills.all();
+    const projId = project?.id;
     const p = processes.find((x) => x.pages && x.address === canvas.origin);
+    const reloadAll = () => {
+      const boards = [...canvas.artboards];
+      void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
+        if (project?.id !== projId) return;
+        for (const a of boards) if (canvas.artboards.includes(a)) model.reload(canvas, a);
+      });
+    };
+    const cssOnly = !anyway && !!files?.length && files.every((f) => /\.css$/i.test(f));
+    if (cssOnly) {
+      changesReady = false;
+      void refreshCss(files!).then((swapped) => {
+        if (swapped || project?.id !== projId) return;
+        if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
+          reloadAll();
+        } else if (canvas.artboards.length) {
+          changesReady = true;
+        }
+      });
+      return;
+    }
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
       changesReady = false;
-      void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
-        for (const a of [...canvas.artboards]) model.reload(canvas, a);
-      });
+      reloadAll();
     } else if (canvas.artboards.length) {
       changesReady = true;
     }
@@ -2306,7 +2701,10 @@
     e.stopPropagation();
   }
   function key(e: KeyboardEvent) {
-    if ((e.target as HTMLElement).closest("input, textarea, select, .term, .monaco-editor")) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("textarea, select, .term, .monaco-editor")) return;
+    const input = target.closest("input");
+    if (input && !(e.key === "Escape" && input.type === "range")) return;
     if (document.querySelector("dialog[open]")) return; // it lies over all of this
     if (covered) { // what can't be seen does not change
       if (e.key === "Escape" && (facing === "review" || facing === "changes") && (document.activeElement === document.body || view.closest("main")?.contains(document.activeElement))) shut(facing);
@@ -2316,6 +2714,7 @@
     if (e.key === "Enter" && commenting) { e.preventDefault(); collecting = e.shiftKey; return markHere(e.shiftKey); }
     if (e.key === "Escape") {
       if (approved && (editing || proposed)) { proposed = null; editing = false; }
+      else if (turnShots.on || ghost.on) { turnShots.on = false; if (ghost.on) { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; } }
       else if (choosing || moving || commenting) setWay("use");
       else design.none();
       return;
@@ -2495,8 +2894,9 @@
   });
 
   function reloadArtboard(a: model.Artboard) {
+    const projId = project?.id;
     void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
-      if (canvas.artboards.some((x) => x.id === a.id)) model.reload(canvas, a);
+      if (project?.id === projId && canvas.artboards.includes(a)) model.reload(canvas, a);
     });
   }
   const both = (a: model.Artboard) => `${a.title ? `${a.path}\n${a.title}` : a.path}\nLeft/Right arrows for page actions`;
@@ -2606,7 +3006,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -2621,6 +3021,8 @@
       {@render where()}
       {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span class="cname">{checkPill.name}</span>{#if checkPill.status}<span class="cstate">{checkPill.status}</span>{/if}</button>{/if}
       <span class="space"></span>
+      {#if turnShots.pair}<button class="overlay-btn" aria-pressed={turnShots.on} title="Compare before and after the last turn" onclick={() => { if (!turnShots.on) turnShots.mode = "split"; turnShots.on = !turnShots.on; }}><i aria-hidden="true" class="codicon codicon-diff"></i><span>Compare</span></button>{/if}
+      {#if designs.length && canvas.artboards.length}<button class="overlay-btn" aria-pressed={ghost.on} title="Overlay a .weft artboard over the page" onclick={() => toggleGhost().catch(fail)}><i aria-hidden="true" class="codicon codicon-layers"></i><span>Ghost</span></button>{/if}
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
       <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
@@ -2628,6 +3030,37 @@
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
     <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
+    {#if !home && !draw.path && !covered && ((turnShots.on && turnShots.pair) || ghost.on)}
+      <div class="overlay-strip" inert={appHidden} role="region" aria-label="Canvas overlays">
+        {#if turnShots.on && turnShots.pair}
+          <span class="overlay-path" title="Comparing {turnShots.pair.path}">{turnShots.pair.path}</span>
+          <div class="seg" role="group" aria-label="Turn comparison mode">
+            {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
+          </div>
+          {#if turnShots.mode === "split"}<input class="slider" type="range" min="0" max="100" aria-label="Split position" bind:value={turnShots.split} />{/if}
+          {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual change" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
+          <button class="send-back" disabled={sendingDiff || turnShots.diffChanged === 0} title={turnShots.diffChanged === 0 ? "No visual change detected" : "Attach diff image to the composer"} onclick={() => sendRegression().catch(fail)}>Send diff to agent</button>
+          <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        {/if}
+        {#if ghost.on}
+          {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
+          <select aria-label="Design file" value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
+            {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
+          </select>
+          {#if ghost.boards.length > 1}
+            <select aria-label="Artboard" value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
+              {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
+            </select>
+          {/if}
+          {#if ghost.loading}<span class="overlay-note" role="status">Loading…</span>
+          {:else if !activeBoard}<span class="overlay-note" role="status">Open a page first</span>
+          {:else if !ghost.url}<span class="overlay-note" role="status">No artboards in this design</span>
+          {:else}<span class="overlay-note" title="Overlaying on {activeBoard.path}">→ {activeBoard.path}</span>{/if}
+          <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" aria-label="Ghost overlay opacity" disabled={!ghost.url || !activeBoard} value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
+          <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; }}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+        {/if}
+      </div>
+    {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
@@ -2719,6 +3152,17 @@
             {/if}
           {/if}
         {/if}
+        {#if !taking && turnShots.on && turnShots.pair}
+          {@const a = place(turnShots.pair.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
+              <TurnOverlay pair={turnShots.pair} mode={turnShots.mode} split={turnShots.split} onchanged={(n) => { turnShots.changed = n; if (n !== null) turnShots.diffChanged = n; }} />
+            </div>
+          {/if}
+        {/if}
+        {#if !taking && ghost.on && ghost.url && activeBoard}
+          <img class="ghost" src={ghost.url} alt="" draggable="false" aria-hidden="true" style:left="{activeBoard.x}px" style:top="{activeBoard.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" style:opacity={ghost.opacity} />
+        {/if}
         {#if !taking}{#each canvas.frames as f (f.name)}
           {@const a = artboardsById.get(f.artboard)}
           {@const list = a ? marksOn(f.name, f.path) : []}
@@ -2747,8 +3191,9 @@
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if facing === "code" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
+        {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} thread={agents.open} busy={agents.busy || sendingArtifact} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
@@ -2788,7 +3233,7 @@
             }} reading={facing === "thread"} onread={() => (facing === "thread" ? shut("thread") : bring("thread"))} onerror={fail} onnote={say} />{/key}
         {:else}<div class="rest"><p>Open a project to work on it with your agent.</p><button class="plain" onclick={() => openSettings("agents")}>Agent settings</button></div>{/if}
       </div>
-      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => askOfDesign(`Build ${partOf(true)} as a page of this app, with the app's own framework, components and styles. The file is plain HTML and CSS, so take sizes, colours and words from it.`, true).catch(fail)} /></div>
+      {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => buildFromDesign().catch(fail)} /></div>
       {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.look, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
     </div>
@@ -2899,6 +3344,27 @@
   .check-pill .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .check-pill .cstate { flex: none; font-weight: 600; white-space: nowrap; }
   @container (max-width: 560px) { .check-pill:not(.bad) { display: none; } .check-pill.bad .cname { display: none; } }
+  .overlay-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; font-size: 12px; color: var(--ink); }
+  .overlay-btn:hover { background: var(--hover-2); color: var(--ink-hi); }
+  .overlay-btn[aria-pressed="true"] { background: var(--sel); color: var(--ink-hi); }
+  @container (max-width: 480px) { .overlay-btn span { display: none; } }
+  .overlay-strip { position: relative; z-index: 4; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 22px; border: 0; border-radius: 0; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); font-size: 12px; }
+  .overlay-strip .overlay-path { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font: 11.5px/18px var(--mono); }
+  .overlay-strip .overlay-note { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+  .overlay-strip .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 2px; overflow: hidden; }
+  .overlay-strip .seg button { height: 22px; padding: 0 8px; color: var(--ink); }
+  .overlay-strip .seg button:hover { background: var(--hover-2); }
+  .overlay-strip .seg button[aria-pressed="true"] { background: var(--blue); color: var(--on); font-weight: 600; }
+  .overlay-strip .slider { width: 76px; accent-color: var(--blue); }
+  .overlay-strip .slider:disabled { opacity: 0.45; cursor: default; }
+  .overlay-strip .px-count { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .overlay-strip .send-back { height: 22px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); white-space: nowrap; }
+  .overlay-strip .send-back:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
+  .overlay-strip .send-back:disabled { border-color: var(--line-2); color: var(--off); cursor: default; }
+  .overlay-strip select { height: 22px; max-width: 150px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; }
+  .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .overlay-strip .sep { width: 1px; height: 16px; background: var(--line-2); }
+  .ghost { position: absolute; object-fit: contain; object-position: top left; pointer-events: none; }
   .space { flex: 1; }
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }

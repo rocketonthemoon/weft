@@ -206,7 +206,7 @@ func names(list []Check) string {
 
 func goalWords(g *Goal, yet, more string, failed []Check) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n---\nGo on with the goal of the person, this is turn %d: %s\n", yet, g.Turns+1, g.Text)
+	fmt.Fprintf(&b, "%s\n\n---\nGo on with the goal of the person. Turn %d (still: %d/%d, idle: %d/%d): %s\n", yet, g.Turns+1, g.still, stillTurns, g.idle, idleTurns, g.Text)
 	if more != "" {
 		fmt.Fprintf(&b, "\n%s\n", more)
 	}

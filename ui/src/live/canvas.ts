@@ -23,7 +23,7 @@ export const MAX_QUERY_VARIANTS = 8;
 export type PageMatch = "path" | "exact";
 
 /** kept is the address of a page that the person or an agent put here: it is there again the next time. */
-export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; kept?: string }
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; width?: number; height?: number; kept?: string }
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
 /** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
 export interface Page { path: string; address: string }
@@ -166,9 +166,9 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   const targetKey = exactBoard ? exactKey : exactKey !== basePath && fromIsExact ? exactKey : basePath;
   const changed = targetKey !== frame.path;
   frame.address = address;
-  frame.path = targetKey;
 
   if (exactKey === from.path || (!fromIsExact && basePath === from.path && (!exactBoard || exactBoard.id === from.id))) {
+    frame.path = targetKey;
     from.address = address;
     if (title) from.title = title;
     return undefined;
@@ -179,6 +179,7 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   let to = exactBoard ?? c.artboards.find((a) => a.path === basePath);
   const destKey = to ? to.path : basePath;
   if (destKey === from.path) return undefined;
+  frame.path = targetKey;
   c.more = c.more.filter((p) => p.path !== destKey);
   if (!to) {
     to = place(c, basePath, address);

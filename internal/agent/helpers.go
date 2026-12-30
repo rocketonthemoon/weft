@@ -4,9 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
-
-	"crypto/rand"
 )
 
 // An agent can give work to other agents. Each gets a thread of its own, which belongs to the one that started it.
@@ -30,6 +27,9 @@ func (m *Manager) helpers(t *thread) []*thread {
 func (t *thread) works() bool {
 	if t.head.Status == Broken || t.head.Status == SignIn { // only the person can help it
 		return false
+	}
+	if t.h != nil && len(t.h.deps) > 0 { // it waits for others to start
+		return true
 	}
 	return t.inTurn || t.aims() || t.head.Status == Checking || t.head.Status == Starting || slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
 }
@@ -60,32 +60,8 @@ func (h *Hand) Room() error {
 
 // Begin starts another agent on a task, and gives the id of its thread.
 func (h *Hand) Begin(agent, title, text string) (string, error) {
-	if strings.TrimSpace(text) == "" {
-		return "", Refused("Say what the agent should do.")
-	}
-	if _, err := h.m.Agents.Get(agent); err != nil {
-		return "", err
-	}
-	_, name := h.Thread()
-	m := h.m
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return "", Refused("Another project is open now.")
-	}
-	if err := h.room(nil); err != nil {
-		return "", err
-	}
-	t := newThread(rand.Text(), agent)
-	t.loaded = true
-	t.head.Title, t.head.Parent, t.head.Access = short(title), h.t.head.ID, h.t.head.Access
-	t.head.Updated, t.head.Status = time.Now().UnixMilli(), Starting
-	t.wait(Request{Text: text, From: name}, false)
-	m.threads = append(m.threads, t)
-	m.headChanged(t)
-	m.save(t)
-	m.turns.Go(func() { m.start(t) })
-	return t.head.ID, nil
+	id, _, err := h.BeginPlan(agent, title, text, Plan{})
+	return id, err
 }
 
 // mine finds a thread that this one started. m.mu is held.
@@ -100,27 +76,8 @@ func (h *Hand) mine(id string) (*thread, error) {
 
 // Say sends a message to a thread that this one started.
 func (h *Hand) Say(id, text string) error {
-	_, name := h.Thread()
-	h.m.mu.Lock()
-	t, err := h.mine(id)
-	if err == nil {
-		err = h.room(t)
-	}
-	lowered := false
-	if err == nil && rank(t.head.Access) > rank(h.t.head.Access) { // it never does more than the one that sends it
-		t.head.Access = h.t.head.Access
-		lowered = t.head.Access == AskAlways && t.inTurn
-		h.m.headChanged(t)
-		h.m.save(t)
-	}
-	h.m.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if lowered {
-		_ = h.m.hold(t)
-	}
-	return h.m.Ask(id, Request{Text: text, From: name})
+	_, err := h.SayPlan(id, text, Plan{})
+	return err
 }
 
 // Mine is the head of a thread that this one started.
@@ -166,16 +123,80 @@ func waitsOn(start, target *thread) bool {
 				stack = append(stack, next)
 			}
 		}
+		if cur.h != nil {
+			for _, next := range cur.h.deps {
+				if !seen[next] {
+					stack = append(stack, next)
+				}
+			}
+		}
 	}
 	return false
+}
+
+// ChecksSummary summarizes the latest checks for a thread.
+type ChecksSummary struct {
+	Passed  int      `json:"passed"`
+	Failed  int      `json:"failed"`
+	Before  int      `json:"before,omitempty"`
+	Stopped int      `json:"stopped,omitempty"`
+	Running int      `json:"running,omitempty"`
+	Offered bool     `json:"offered,omitempty"`
+	Failing []string `json:"failing,omitempty"`
+}
+
+func (t *thread) checksSummary() *ChecksSummary {
+	var list []Check
+	if len(t.lastChecks) > 0 {
+		list = t.lastChecks
+	} else {
+		for _, e := range slices.Backward(t.entries) {
+			if e.Type == "checks" && len(e.Checks) > 0 {
+				list = e.Checks
+				break
+			}
+		}
+	}
+	if len(list) == 0 && len(t.head.Failing) == 0 {
+		return nil
+	}
+	cs := &ChecksSummary{}
+	for _, c := range list {
+		switch c.Status {
+		case CheckPassed:
+			cs.Passed++
+		case CheckFailed:
+			cs.Failed++
+			cs.Failing = append(cs.Failing, c.Name)
+		case CheckBefore:
+			cs.Before++
+		case CheckStopped:
+			cs.Stopped++
+		case CheckRuns:
+			cs.Running++
+		case CheckOffered:
+			cs.Offered = true
+		}
+	}
+	if len(cs.Failing) == 0 && len(t.head.Failing) > 0 {
+		cs.Failing = slices.Clone(t.head.Failing)
+		cs.Failed = len(cs.Failing)
+	}
+	return cs
 }
 
 // Told is what was said in a thread: all of it, or only since the last message to its agent. With wait it first waits
 // until the agent is done.
 func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, string, error) {
+	head, _, said, err := h.ToldSummary(ctx, id, all, wait)
+	return head, said, err
+}
+
+// ToldSummary is like Told, and also returns the latest checks summary for the thread.
+func (h *Hand) ToldSummary(ctx context.Context, id string, all, wait bool) (Head, *ChecksSummary, string, error) {
 	m := h.m
 	if err := m.ready(ctx, id); err != nil {
-		return Head{}, "", err
+		return Head{}, nil, "", err
 	}
 	var waitingOn *thread
 	release := func() {
@@ -199,21 +220,21 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 		t, err := m.find(id)
 		if err != nil {
 			m.mu.Unlock()
-			return Head{}, "", err
+			return Head{}, nil, "", err
 		}
 		if t == h.t {
 			m.mu.Unlock()
-			return Head{}, "", Refused("That is your own thread.")
+			return Head{}, nil, "", Refused("That is your own thread.")
 		}
 		if !wait || !t.works() {
-			head, said := t.copyHead(), t.told(all)
+			head, checks, said := t.copyHead(), t.checksSummary(), t.told(all)
 			m.mu.Unlock()
-			return head, said, nil
+			return head, checks, said, nil
 		}
 		if waitsOn(t, h.t) {
 			release()
 			m.mu.Unlock()
-			return Head{}, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
+			return Head{}, nil, "", Refused("That agent waits for you, so waiting for it would never end. Do your part and end your turn.")
 		}
 		if waitingOn != t {
 			release()
@@ -223,11 +244,10 @@ func (h *Hand) Told(ctx context.Context, id string, all, wait bool) (Head, strin
 			h.t.waitsFor[t]++
 			waitingOn = t
 		}
+		wake := m.wakeCh()
 		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Head{}, "", Refused("The person stopped this.")
-		case <-time.After(100 * time.Millisecond):
+		if err := m.sleep(ctx, wake); err != nil {
+			return Head{}, nil, "", err
 		}
 	}
 }

@@ -74,11 +74,11 @@ func (s *Server) webRoutes() {
 // webTools searches the web and reads its pages.
 func (s *Server) webTools() {
 	type looking struct {
-		Search string   `json:"search,omitempty" about:"what to find: describe the ideal page in words"`
-		Pages  []string `json:"pages,omitempty" about:"or addresses to read, at most 5"`
-		From   int      `json:"from,omitempty" about:"the character to go on from in a long page"`
+		Search string   `json:"search,omitempty" about:"query"`
+		Pages  []string `json:"pages,omitempty" about:"URLs to read (max 5)"`
+		From   int      `json:"from,omitempty" about:"char offset"`
 	}
-	h := add(s, "web", "Use the web", danger, "Searches the web, or reads pages of it, such as from a search. Pages open in a tab of weft, where the person sees them. For your running app use page_read. Never put secrets or code of the project into a search.",
+	h := add(s, "web", "Use the web", danger, "Search the web or read URLs in a tab (use page_read for your app). Never include secrets or code.",
 		func(_ context.Context, u use, in looking) (words, error) {
 			in.Search = strings.TrimSpace(in.Search)
 			if (in.Search == "") == (len(in.Pages) == 0) {

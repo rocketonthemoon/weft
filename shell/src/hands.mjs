@@ -7,6 +7,56 @@ import { originOf } from "./guard.mjs";
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
+const MAX_SLOTS = 200;
+
+/** Normalizes console/network levels to log|warn|error|info|debug|network. */
+export function normalizeLevel(raw) {
+  const l = String(raw ?? "").toLowerCase();
+  if (l === "warning") return "warn";
+  if (l === "verbose") return "debug";
+  if (l === "log" || l === "warn" || l === "error" || l === "info" || l === "debug" || l === "network") return l;
+  return l || "info";
+}
+
+/** Parses an ISO timestamp or millisecond epoch value. */
+export function parseSince(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const s = String(value).trim();
+  if (!s) return undefined;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Exact origin boundary comparison via URL.parse (so :8080 never matches :80801). */
+export function matchesOrigin(url, targetOrigin) {
+  if (!url || !targetOrigin) return false;
+  const u = URL.parse(url);
+  return Boolean(u && u.origin === targetOrigin);
+}
+
+const slotOf = (url) => {
+  const u = url ? URL.parse(url) : null;
+  return u && /^https?:$/.test(u.protocol) ? u.origin + u.pathname + u.search : "";
+};
+
+const formatEntryLine = (e) => {
+  const prefix = e.kind === "network" ? "failed request" : e.level;
+  const where = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
+  const inFrame = e.frame ? ` [frame: ${e.frame}]` : "";
+  return `${prefix}: ${e.text}${where}${inFrame}`;
+};
+
+const touchLru = (map, key, value, max = MAX_SLOTS) => {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+  return value;
+};
 
 const named = {
   Enter: [13, "\r"], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], Insert: [45],
@@ -78,69 +128,242 @@ export const plainAddress = (address) => {
  */
 export function hands({ win, app, tell, ask }) {
   const wc = win.webContents;
-  const logs = new Map(); // name of a frame -> lines
-  const log = (frame, line) => {
-    let name;
+  const logs = new Map(); // persistent slot key (origin+path+search or frame name) -> structured entries[]
+  const frameSlots = new Map(); // frame name -> last slot key
+  const came = new Map(); // slot key -> when what it shows began to load
+  const inRunCounts = new Map(); // frame name -> active page_run count
+  const isInRun = (name) => (inRunCounts.get(name) ?? 0) > 0;
+  async function markInRun(name, fn) {
+    inRunCounts.set(name, (inRunCounts.get(name) ?? 0) + 1);
     try {
-      if (frame?.parent !== wc.mainFrame) return;
-      name = frame.name;
-    } catch {
-      return; // the frame is gone
+      return await fn();
+    } finally {
+      const next = (inRunCounts.get(name) ?? 1) - 1;
+      if (next <= 0) inRunCounts.delete(name);
+      else inRunCounts.set(name, next);
     }
-    if (!/^weft-\d+$/.test(name)) return;
-    if (!logs.has(name)) logs.set(name, []);
-    const list = logs.get(name);
+  }
+  const resolveFrame = (frame) => {
+    try {
+      let cur = frame;
+      let nested = false;
+      while (cur?.parent && cur.parent !== wc.mainFrame) {
+        nested = true;
+        cur = cur.parent;
+      }
+      if (!cur || cur.parent !== wc.mainFrame) return null;
+      const name = cur.name;
+      if (!/^weft-\d+$/.test(name)) return null;
+      const topOrigin = cur.origin || originOf(cur.url ?? "") || app();
+      let nestedFrame = "";
+      if (nested) {
+        const innerOrigin = frame.origin || (frame.url ? originOf(frame.url) : "");
+        if (!topOrigin || topOrigin === "null" || !innerOrigin || innerOrigin !== topOrigin) return null;
+        nestedFrame = frame.name || (frame.url ? plainAddress(frame.url) : "iframe");
+      }
+      const key = slotOf(cur.url) || frameSlots.get(name) || name;
+      touchLru(frameSlots, name, key);
+      return { name, slot: key, frame: nestedFrame };
+    } catch {
+      return null; // the frame is gone
+    }
+  };
+  const slotForQuery = (name, hintSlot) => {
+    const live = wc.mainFrame?.frames?.find?.((f) => {
+      try { return f.name === name; } catch { return false; }
+    });
+    const liveUrl = (() => { try { return live?.url ?? ""; } catch { return ""; } })();
+    return slotOf(liveUrl) || slotOf(hintSlot) || frameSlots.get(name) || name;
+  };
+  const record = (frame, entry) => {
+    const resolved = resolveFrame(frame);
+    if (!resolved) return;
+    const { name, slot } = resolved;
+    if (entry.kind === "console" && entry.level === "error" && isInRun(name)) return;
+    const list = logs.get(slot) ?? [];
+    touchLru(logs, slot, list);
     const now = Date.now();
-    const prevIdx = list.findIndex((l) => l.line === line);
+    const item = {
+      at: now,
+      first: now,
+      last: now,
+      times: 1,
+      level: normalizeLevel(entry.level),
+      kind: entry.kind === "network" ? "network" : "console",
+      text: String(entry.text ?? "").slice(0, 1000),
+      source: entry.source ? plainAddress(entry.source) : "",
+      line: Number.isFinite(entry.line) && entry.line > 0 ? Math.floor(entry.line) : 0,
+      frame: resolved.frame,
+      url: entry.url ? plainAddress(entry.url) : "",
+      origin: entry.origin || "",
+    };
+    const prevIdx = list.findIndex((l) =>
+      l.kind === item.kind &&
+      l.level === item.level &&
+      l.frame === item.frame &&
+      l.source === item.source &&
+      l.line === item.line &&
+      l.text === item.text &&
+      l.origin === item.origin
+    );
     if (prevIdx >= 0) {
-      const [item] = list.splice(prevIdx, 1);
-      item.times++;
-      item.last = now;
-      list.push(item);
+      const [prev] = list.splice(prevIdx, 1);
+      prev.times++;
+      prev.last = now;
+      prev.at = now;
+      list.push(prev);
     } else {
-      list.push({ line, times: 1, first: now, last: now });
+      list.push(item);
     }
     if (list.length > MOST) list.shift();
-    if (logs.size > 200) logs.delete(logs.keys().next().value);
   };
-  const came = new Map(); // name of a frame -> when what it shows began to load
+  const filterEntries = (entries, opts = {}) => {
+    const wantLevel = opts.level ? normalizeLevel(opts.level) : "";
+    const wantKind = opts.kind ? String(opts.kind).toLowerCase() : "";
+    const sinceMs = parseSince(opts.since);
+    const needle = typeof opts.search === "string" ? opts.search.trim().toLowerCase() : "";
+    const matched = entries.filter((e) => {
+      if (sinceMs !== undefined && e.last < sinceMs) return false;
+      if (wantKind && e.kind !== wantKind) return false;
+      if (wantLevel) {
+        if (wantLevel === "network") {
+          if (e.kind !== "network" && e.level !== "network") return false;
+        } else if (wantLevel === "log") {
+          if (e.level !== "log" && e.level !== "info") return false;
+        } else if (e.level !== wantLevel) {
+          return false;
+        }
+      }
+      if (needle) {
+        const hay = `${e.level} ${e.kind} ${e.text} ${e.source} ${e.line || ""} ${e.frame}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+    const total = matched.length;
+    const limitNum = opts.limit !== undefined && opts.limit !== null && opts.limit !== "" ? Number(opts.limit) : undefined;
+    const sliced = Number.isFinite(limitNum) && limitNum > 0 ? matched.slice(-Math.floor(limitNum)) : matched;
+    return { entries: sliced, total };
+  };
+  const clearSlot = (slot) => {
+    const existing = logs.get(slot);
+    if (!existing) return 0;
+    const count = existing.length;
+    logs.delete(slot);
+    return count;
+  };
+  const isAppNetworkError = (entry) => {
+    const targetOrigin = app();
+    if (entry.kind !== "network" || !targetOrigin) return false;
+    return entry.origin ? entry.origin === targetOrigin : matchesOrigin(entry.url, targetOrigin);
+  };
   wc.on("did-start-navigation", (e) => {
     try {
-      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) came.set(e.frame.name, Date.now());
+      if (!e.isMainFrame && !e.isSameDocument && e.frame?.parent === wc.mainFrame && /^weft-\d+$/.test(e.frame.name)) {
+        const key = slotOf(e.url) || slotOf(e.frame.url) || frameSlots.get(e.frame.name) || e.frame.name;
+        touchLru(frameSlots, e.frame.name, key);
+        touchLru(came, key, Date.now());
+      }
     } catch { /* the frame is gone */ }
-    if (came.size > 200) came.delete(came.keys().next().value);
   });
-  wc.on("console-message", (e) => log(e.frame, `${e.level}: ${String(e.message).slice(0, 1000)}${e.level === "error" && e.sourceId ? ` (${plainAddress(e.sourceId)}:${e.lineNumber})` : ""}`));
+  wc.on("console-message", (e) => record(e.frame, {
+    kind: "console",
+    level: e.level,
+    text: String(e.message ?? "").slice(0, 1000),
+    source: e.sourceId || "",
+    line: e.lineNumber,
+  }));
   const { webRequest } = wc.session;
   const isCanvasReq = (d) => d.webContentsId === wc.id && d.resourceType !== "mainFrame" && d.frame !== wc.mainFrame;
-  webRequest.onCompleted((d) => { if (d.statusCode >= 400 && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`); });
+  webRequest.onCompleted((d) => {
+    if (d.statusCode >= 400 && isCanvasReq(d)) {
+      const origin = URL.parse(d.url)?.origin ?? "";
+      record(d.frame, {
+        kind: "network",
+        level: "error",
+        text: `${d.method} ${plainAddress(d.url)} answered ${d.statusCode}`,
+        url: d.url,
+        origin,
+      });
+    }
+  });
   // The browser itself stops loading a song or a film, when it is paused for example, and calls that a failure too.
-  webRequest.onErrorOccurred((d) => { if (d.error !== "net::ERR_ABORTED" && d.resourceType !== "media" && isCanvasReq(d)) log(d.frame, `failed request: ${d.method} ${plainAddress(d.url)} ${d.error}`); });
+  webRequest.onErrorOccurred((d) => {
+    if (d.error !== "net::ERR_ABORTED" && d.resourceType !== "media" && isCanvasReq(d)) {
+      const origin = URL.parse(d.url)?.origin ?? "";
+      record(d.frame, {
+        kind: "network",
+        level: "error",
+        text: `${d.method} ${plainAddress(d.url)} ${d.error}`,
+        url: d.url,
+        origin,
+      });
+    }
+  });
 
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
   const sessions = new Set();
+  const focusEmulatedSessions = new Set();
+  let mainFocusEmulated = false;
   control.on("message", (_, method, p) => {
     if (method === "Target.attachedToTarget") sessions.add(p.sessionId);
-    else if (method === "Target.detachedFromTarget") sessions.delete(p.sessionId);
+    else if (method === "Target.detachedFromTarget") {
+      sessions.delete(p.sessionId);
+      focusEmulatedSessions.delete(p.sessionId);
+    }
   });
-  control.on("detach", () => sessions.clear());
+  control.on("detach", () => {
+    sessions.clear();
+    focusEmulatedSessions.clear();
+    mainFocusEmulated = false;
+  });
   const within = (ms, p) => {
     let late;
     return Promise.race([p, new Promise((_, no) => { late = setTimeout(no, ms, new Error("That page does not answer.")); })]).finally(() => clearTimeout(late));
   };
-  const send = (session, method, params) => within(5000, control.sendCommand(method, params, session));
+  const send = (session, method, params, timeoutMs = 5000) => within(timeoutMs, control.sendCommand(method, params, session));
+  const disableFocusEmulation = async (sessionId) => {
+    if (sessionId) {
+      if (!focusEmulatedSessions.has(sessionId)) return;
+      focusEmulatedSessions.delete(sessionId);
+      if (control.isAttached()) await send(sessionId, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
+      return;
+    }
+    if (!mainFocusEmulated) return;
+    mainFocusEmulated = false;
+    if (control.isAttached()) await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
+  };
   async function sessionOf(name) {
     if (!control.isAttached()) {
       control.attach("1.3");
-      await control.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
       await control.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     }
-    for (let i = 0; i < 20; i++) {
-      for (const s of sessions) {
-        // A page inside the app's page can take the same name, so its place counts too.
-        const r = await send(s, "Runtime.evaluate", { expression: "window.parent === window.top && window !== window.top ? [window.name, location.origin].join('\\n') : ''", returnByValue: true }).catch(() => null);
-        if (r?.result?.value === `${name}\n${app()}`) return s;
+    const want = `${name}\n${app()}`;
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const list = [...sessions];
+      if (list.length) {
+        const probeMs = Math.min(500, Math.max(100, deadline - Date.now()));
+        const match = await new Promise((resolve) => {
+          let left = list.length;
+          let done = false;
+          for (const s of list) {
+            // A page inside the app's page can take the same name, so its place counts too.
+            send(s, "Runtime.evaluate", { expression: "window.parent === window.top && window !== window.top ? [window.name, location.origin].join('\\n') : ''", returnByValue: true }, probeMs)
+              .then((r) => {
+                if (!done && r?.result?.value === want) {
+                  done = true;
+                  resolve(s);
+                }
+              })
+              .catch(() => null)
+              .finally(() => {
+                if (--left === 0 && !done) resolve(null);
+              });
+          }
+        });
+        if (match) return match;
       }
       await sleep(100);
     }
@@ -167,10 +390,10 @@ export function hands({ win, app, tell, ask }) {
   let own = 0; // keys of the agent that are on their way
   let queue = [];
   let returning = false;
+  let returnTimer;
   let replaying = false;
   let typed = 0;
   let wanted = "";
-  const focused = () => { try { return wc.focusedFrame?.name ?? ""; } catch { return ""; } };
   /** The page on the canvas that has the focus, also if it is in a page inside of that one. "" for weft's own. */
   const place = () => {
     try {
@@ -238,7 +461,7 @@ export function hands({ win, app, tell, ask }) {
   /** Presses a key of the person that was held back. */
   async function strike(k) {
     const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
-    if (types && (focused() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
+    if (types && (place() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
     const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
     // Just after the focus has moved, a letter that comes next can get between the parts of this one. So that one waits until
     // this is there. Weft's page is silent if it took the key for something else.
@@ -264,12 +487,85 @@ export function hands({ win, app, tell, ask }) {
   function giveBack() {
     if (returning || !borrowed) return;
     returning = true;
+    clearTimeout(returnTimer);
+    returnTimer = setTimeout(() => {
+      if (!returning) return;
+      returning = false;
+      const pending = queue;
+      queue = [];
+      if (!acting) borrowed = "";
+      (async () => {
+        for (const k of pending) await strike(k);
+      })();
+    }, 2000);
+    returnTimer.unref?.();
     tell({ kind: "back", name: borrowed });
   }
+
+  const isFrameDirty = async (frame) => {
+    if (typeof frame?.executeJavaScript !== "function") return true;
+    try {
+      const dirty = await within(500, frame.executeJavaScript(`(() => {
+        const DIRTY_KEY = Symbol.for("weft.dirtyEditables");
+        const LISTEN_KEY = Symbol.for("weft.dirtyListening");
+        const dirtySet = (globalThis[DIRTY_KEY] ||= new WeakSet());
+        const listenSet = (globalThis[LISTEN_KEY] ||= new WeakSet());
+        const attach = (root) => {
+          if (!root || listenSet.has(root)) return;
+          listenSet.add(root);
+          root.addEventListener("input", (e) => {
+            const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+            for (const node of path) {
+              if (node && node.nodeType === 1 && node.isContentEditable) dirtySet.add(node);
+            }
+          }, { capture: true, passive: true });
+        };
+        const seenRoots = new Set();
+        const checkRoot = (root, doc) => {
+          if (!root || seenRoots.has(root)) return false;
+          seenRoots.add(root);
+          attach(root);
+          const active = root.activeElement ?? doc?.activeElement;
+          if (active?.isContentEditable || (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+          for (const el of root.querySelectorAll("input, textarea")) {
+            if (el.type === "checkbox" || el.type === "radio") {
+              if (el.checked !== el.defaultChecked) return true;
+            } else if (el.value !== el.defaultValue) {
+              return true;
+            }
+          }
+          for (const el of root.querySelectorAll("select")) {
+            for (const o of el.options) {
+              if (o.selected !== o.defaultSelected) return true;
+            }
+          }
+          for (const el of root.querySelectorAll("[contenteditable]")) {
+            if (el.isContentEditable && dirtySet.has(el)) return true;
+          }
+          for (const el of root.querySelectorAll("*")) {
+            if (el.shadowRoot && checkRoot(el.shadowRoot, doc)) return true;
+            if (el.localName === "iframe") {
+              try {
+                const sub = el.contentDocument;
+                if (sub && checkRoot(sub, sub)) return true;
+              } catch { /* cross-origin iframe */ }
+            }
+          }
+          return false;
+        };
+        if (checkRoot(document, document)) return true;
+        return Boolean(navigator.userActivation?.hasBeenActive);
+      })()`));
+      return Boolean(dirty);
+    } catch {
+      return true;
+    }
+  };
 
   return {
     mine,
     pressed,
+    markInRun,
     writes(on) { writing = on; },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
@@ -289,14 +585,15 @@ export function hands({ win, app, tell, ask }) {
     /** weft's page has put the focus back: what the person typed meanwhile goes there. to: the page it is in, or "" for weft's own. */
     async returned(to = "") {
       if (!returning) return;
+      clearTimeout(returnTimer);
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
-      for (let i = 0; i < 50 && focused() !== to; i++) await sleep(10);
+      for (let i = 0; i < 50 && place() !== to; i++) await sleep(10);
       // New keys wait in the queue until those before them are through.
       while (queue.length) await strike(queue.shift());
       if (!acting) borrowed = ""; // else the next step has it already
       returning = false;
     },
-    /** @param {{ kind: "click" | "text" | "keys", x?: number, y?: number, count?: number, element?: string, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */
+    /** @param {{ kind: "click" | "rightClick" | "hover" | "drag" | "wheel" | "text" | "keys", x?: number, y?: number, toX?: number, toY?: number, from?: { x: number, y: number }, to?: { x: number, y: number }, dx?: number, dy?: number, deltaX?: number, deltaY?: number, count?: number, element?: string | object, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */
     async act(name, m) {
       if (acting) return { no: "weft is still busy on another page." };
       // Somebody who is writing is not disturbed in the middle of a word.
@@ -305,11 +602,13 @@ export function hands({ win, app, tell, ask }) {
       if (m.kind === "keys" && !keys) return { no: "weft does not know these keys. Write them like Enter, ArrowDown or Control+a." };
       acting = name;
       wanted = "";
+      let usedFocusSession = null;
+      let failed = false;
       try {
         const s = await sessionOf(name);
         // The focus may still be on its way back to the person from the step before.
         for (let i = 0; i < 100 && returning; i++) await sleep(10);
-        if (m.borrow === true || focused() !== name) {
+        if (m.borrow === true || place() !== name) {
           // A key that was pressed just now is still on its way to where the person writes. It must arrive before the focus goes.
           for (let i = 0; i < 40 && Date.now() - typed < 50; i++) await sleep(5);
           borrowed = name;
@@ -318,18 +617,48 @@ export function hands({ win, app, tell, ask }) {
           // The helper in the page does it at one moment, so that no key of the person can come between.
           const r = await ask(name, "write", [m.element, m.add === true, String(m.text ?? "")]);
           await sleep(60);
+          if (!r || r.no) failed = true;
           return r ?? { no: "That page does not answer." };
         }
         if (m.kind === "keys") {
-          // Whoever writes elsewhere may have the focus back by now. From here on their keys wait, so it stays in the page.
+          // BlockingFocusWithoutUserActivation blocks script window.focus() without activation,
+          // so focus the iframe element from the top frame with userGesture=true and enable focus emulation on the main target and frame session.
+          if (!mainFocusEmulated && control.isAttached()) {
+            mainFocusEmulated = true;
+            await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => { mainFocusEmulated = false; });
+          }
+          const focusFrame = async () => {
+            const elFrame = wc.mainFrame;
+            if (elFrame && !elFrame.detached && typeof elFrame.executeJavaScript === "function") {
+              await within(1000, elFrame.executeJavaScript(
+                `(() => { const f = document.querySelector('iframe[name=${JSON.stringify(name)}]'); if (f) { f.focus({ preventScroll: true }); return true; } return false; })()`,
+                true,
+              )).catch(() => false);
+            }
+            usedFocusSession = s;
+            focusEmulatedSessions.add(s);
+            await send(s, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => { focusEmulatedSessions.delete(s); });
+            await send(s, "Runtime.evaluate", {
+              expression: "window.focus()",
+              userGesture: true,
+              returnByValue: true,
+            }).catch(() => null);
+          };
+          const hasFocus = () => place() === name;
           for (let i = 0; i < 25; i++) {
-            const there = focused() === name;
+            const there = hasFocus();
             const r = await ask(name, "aim", []);
-            if (!r) return { no: "That page does not answer." };
+            if (!r) { failed = true; return { no: "That page does not answer." }; }
             if (there) break; // the page had the focus already, so the field has it now
+            if (i === 0 || i === 4 || i === 10) await focusFrame();
             await sleep(20);
           }
-          if (focused() !== name) return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." };
+          if (!hasFocus()) {
+            await focusFrame();
+            await sleep(40);
+            await ask(name, "aim", []).catch(() => null);
+          }
+          if (!hasFocus()) { failed = true; return { no: "The page did not get the focus, so no key was pressed. weft's window may be hidden." }; }
         }
         const until = Date.now() + 3000;
         if (m.kind === "click") {
@@ -341,7 +670,38 @@ export function hands({ win, app, tell, ask }) {
             await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", clickCount: n });
             await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: n });
           }
-        } else {
+        } else if (m.kind === "rightClick") {
+          const at = { x: Math.round(Number(m.x)), y: Math.round(Number(m.y)) };
+          if (![at.x, at.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          expected.push({ name, key: false, ...at, until });
+          await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "right", clickCount: 1 });
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "right", clickCount: 1 });
+        } else if (m.kind === "hover") {
+          const at = { x: Math.round(Number(m.x)), y: Math.round(Number(m.y)) };
+          if (![at.x, at.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        } else if (m.kind === "drag") {
+          const from = { x: Math.round(Number(m.from?.x ?? m.x)), y: Math.round(Number(m.from?.y ?? m.y)) };
+          const to = { x: Math.round(Number(m.to?.x ?? m.toX)), y: Math.round(Number(m.to?.y ?? m.toY)) };
+          if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) return { no: "There is no such place." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
+          expected.push({ name, key: false, ...from, until });
+          await send(s, "Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", clickCount: 1, buttons: 1 });
+          const steps = 5;
+          for (let i = 1; i <= steps; i++) {
+            const x = Math.round(from.x + ((to.x - from.x) * i) / steps);
+            const y = Math.round(from.y + ((to.y - from.y) * i) / steps);
+            await send(s, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+          }
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", clickCount: 1, buttons: 0 });
+        } else if (m.kind === "wheel") {
+          const at = { x: Math.round(Number(m.x ?? 0)), y: Math.round(Number(m.y ?? 0)) };
+          const deltaX = Math.round(Number(m.deltaX ?? m.dx ?? 0));
+          const deltaY = Math.round(Number(m.deltaY ?? m.dy ?? 0));
+          if (![at.x, at.y, deltaX, deltaY].every(Number.isFinite)) return { no: "There is no such wheel delta." };
+          await send(s, "Input.dispatchMouseEvent", { type: "mouseWheel", ...at, deltaX, deltaY });
+        } else if (m.kind === "keys") {
           for (const k of keys) {
             expected.push({ name, key: true, until });
             own++;
@@ -352,39 +712,82 @@ export function hands({ win, app, tell, ask }) {
               own--;
             }
           }
+        } else {
+          return { no: `Unknown action kind: ${String(m.kind)}` };
         }
         await sleep(150); // what the click opens comes a little later
         return wanted ? { wanted, inside: originOf(wanted) === app() } : {};
       } catch (e) {
+        failed = true;
         return { no: e?.message === "That page does not answer." ? e.message : "The page went away in the middle." };
       } finally {
+        if (usedFocusSession) await disableFocusEmulation(usedFocusSession);
+        if (mainFocusEmulated) await disableFocusEmulation(undefined);
         acting = "";
         if (queue.length) giveBack();
+        else if (borrowed && (failed || place() !== name)) borrowed = "";
       }
     },
-    log: (name) => (logs.get(name) ?? []).map((l) => l.line + (l.times > 1 ? ` (${l.times} times)` : "")),
+    log(name, opts = {}) {
+      const slot = slotForQuery(name, opts?.slot);
+      const raw = logs.get(slot);
+      if (raw) touchLru(logs, slot, raw);
+      const { entries, total } = filterEntries(raw ?? [], opts ?? {});
+      const cleared = opts?.clear === true ? clearSlot(slot) : undefined;
+      return {
+        entries: entries.map((e) => ({ ...e })),
+        total,
+        ...(cleared !== undefined ? { cleared } : {}),
+      };
+    },
     /**
      * The errors that a page has had only since `began`, and still has after `since`, the last change. A page that loads while
      * files change can fail with half of them: what comes right after a change counts only if it comes again.
+     * Avoids destructive auto-reload if the frame has dirty state or user interaction.
      */
-    async errors(name, { began, since }) {
-      const has = (from) => (logs.get(name) ?? []).filter((l) => l.first >= began && l.last >= from && (l.line.startsWith("error:") || (l.line.startsWith("failed request:") && l.line.includes(` ${app()}`))));
-      let found = has(Math.max(since, came.get(name) ?? 0));
-      const frame = found.some((l) => l.last < since + SETTLES) && !acting && wc.mainFrame.frames.find((f) => f.name === name);
-      if (frame) {
+    async errors(name, opts = {}) {
+      const began = parseSince(opts?.began) ?? 0;
+      const since = parseSince(opts?.since) ?? 0;
+      const slot = slotForQuery(name, opts?.slot);
+      const raw = logs.get(slot);
+      if (raw) touchLru(logs, slot, raw);
+      const has = (from) => (logs.get(slot) ?? []).filter((l) =>
+        l.first >= began &&
+        l.last >= from &&
+        ((l.kind === "console" && l.level === "error") || isAppNetworkError(l))
+      );
+      let found = has(Math.max(since, came.get(slot) ?? 0));
+      const frame = opts?.reload !== false && !acting && !borrowed && found.some((l) => l.last < since + SETTLES)
+        ? wc.mainFrame?.frames?.find?.((f) => f.name === name)
+        : null;
+      if (frame && !(await isFrameDirty(frame))) {
         const at = Date.now();
         const later = found.filter((l) => l.last >= since + SETTLES);
-        if (frame.reload()) {
-          for (let i = 0; i < 80 && !(came.get(name) >= at); i++) await sleep(50);
+        if (frame.reload?.()) {
+          for (let i = 0; i < 80 && !(came.get(slot) >= at); i++) await sleep(50);
           await sleep(SETTLES / 2);
           found = [...later, ...has(at)];
         }
       }
-      return [...new Set(found.map((l) => l.line))].slice(0, 10);
+      const { entries } = filterEntries(found, {
+        level: opts?.level,
+        kind: opts?.kind,
+        search: opts?.search,
+        limit: opts?.limit,
+      });
+      if (opts?.clear === true) clearSlot(slot);
+      const lines = [...new Set(entries.map(formatEntryLine))];
+      return opts?.limit !== undefined && opts?.limit !== null && opts?.limit !== "" ? lines : lines.slice(0, 10);
     },
     /** No agent uses a page any more. */
     rest() {
-      if (!acting && control.isAttached()) control.detach();
+      if (!acting && control.isAttached()) {
+        const clean = [...focusEmulatedSessions].map((sid) => disableFocusEmulation(sid));
+        clean.push(disableFocusEmulation(undefined));
+        Promise.allSettled(clean).finally(() => {
+          if (!acting && control.isAttached()) control.detach();
+        });
+      }
     },
   };
 }

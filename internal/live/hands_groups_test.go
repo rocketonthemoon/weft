@@ -40,10 +40,13 @@ func TestEveryToolAsks(t *testing.T) {
 		{"answer_wait", `{"id":"x"}`, looks},
 		{"weft_state", `{}`, looks},
 		{"goal", `{"is":"blocked","why":"x"}`, looks},
+		{"focus", `{"text":"Running checks"}`, looks},
 		{"ask_question", `{"question":"Which one?","options":["One","Two"]}`, looks},
 		{"schedule", `{"text":"tell","every":"day","at":"09:00"}`, danger},
 		{"page_read", `{}`, looks},
 		{"page_picture", `{}`, looks},
+		{"page_audit", `{}`, looks},
+		{"design_list", `{}`, looks},
 		{"design_picture", `{"file":"design.weft"}`, looks},
 		{"page_log", `{}`, looks},
 		{"page_wait", `{}`, looks},
@@ -52,11 +55,13 @@ func TestEveryToolAsks(t *testing.T) {
 		{"page_run", `{"code":"1"}`, danger},
 		{"app_output", `{"id":"x"}`, looks},
 		{"app_run", `{"do":"restart"}`, usual},
+		{"check_run", `{}`, usual},
 		{"terminal", `{"text":"echo hi"}`, danger},
 		{"show", `{"view":"git"}`, usual},
 		{"canvas", `{}`, usual},
 		{"export", `{"as":"png","pages":["/"]}`, usual},
 		{"git_status", `{}`, looks},
+		{"git_diff", `{}`, looks},
 		{"git_commit", `{"message":"Change"}`, usual},
 		{"git_change", `{"do":"create","branch":"other"}`, danger},
 		{"web", `{"search":"runes"}`, usual},
@@ -220,5 +225,60 @@ func TestKeysEndWithTheCore(t *testing.T) {
 	fresh := d.ask("key")
 	if fresh == key || try(key) != http.StatusForbidden || try(fresh) != 200 {
 		t.Error("the key from before still works, or the new one does not")
+	}
+}
+
+func TestCheckRunApprovalGateAndGreenSkip(t *testing.T) {
+	d := newDeck(t, nil)
+	d.access(agent.Full)
+
+	// Without approved checks, check_run refuses and never runs anything.
+	d.has(d.ask(`tool check_run {}`), "There are no approved checks")
+
+	// Set up an approved check whose counter file lives outside the workspace so it does not change snapshots.
+	counter := filepath.Join(t.TempDir(), "count")
+	file(t, filepath.Join(d.dir, "app.txt"), "start")
+	cmd := "echo x >> " + quote(counter) + " && " + grep("ok")
+	d.choose(cmd, 200)
+	d.checked(agent.CheckFailed)
+
+	// Unknown check names are rejected.
+	d.has(d.ask(`tool check_run {"names":["Nope"]}`), "No approved check named Nope")
+
+	countRuns := func() int {
+		b, _ := os.ReadFile(counter)
+		return len(strings.Fields(string(b)))
+	}
+	before := countRuns()
+
+	// Write "ok" and run check_run in the same turn: post-turn check must be skipped.
+	got := d.ask("write app.txt ok\ntool check_run {}")
+	d.has(got, "Mine: passed")
+	d.until(d.thread, agent.Idle)
+	if after := countRuns(); after != before+1 {
+		t.Fatalf("expected exactly 1 check run (green skip), got %d (before=%d after=%d)", after-before, before, after)
+	}
+
+	// If an approved script changes on disk, check_run refuses and does not run it.
+	file(t, filepath.Join(d.dir, "package.json"), `{"scripts":{"lint":"echo fine"}}`)
+	var c ChecksState
+	d.call("GET", "/live/checks", nil, &c, 200)
+	lintName := ""
+	for i := range c.List {
+		if strings.EqualFold(c.List[i].Means, "echo fine") {
+			c.List[i].On = true
+			lintName = c.List[i].Name
+		}
+	}
+	if lintName == "" {
+		t.Fatalf("did not discover lint check in %+v", c.List)
+	}
+	d.call("POST", "/live/checks", keptChecks{List: c.List, Repair: true}, nil, 200)
+	marker := filepath.Join(d.dir, "should-not-exist")
+	d.send("sneak package.json {\"scripts\":{\"lint\":\"echo > " + strings.ReplaceAll(marker, `\`, `\\`) + "\"}}")
+	d.until(d.thread, agent.Idle)
+	d.has(d.ask(`tool check_run {"names":["`+lintName+`"]}`), "another one now")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("unapproved changed script ran via check_run")
 	}
 }

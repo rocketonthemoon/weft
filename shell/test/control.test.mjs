@@ -638,6 +638,365 @@ test("PR-3 canvas URLs: exact ?query slots, match modes, traversal note, canvas 
   assert.match(await ask('tool page_open {"page":"/../book.html"}'), /normalized to "\/book\.html"/);
 });
 
+test("PR-4 page_log: structured filtering, clear, reload persistence, page_run non-leak, and exact origin boundary", async () => {
+  await access(win, "Full access");
+  // Emit distinct console levels and a network error on /book.html (fresh slot clear first).
+  await ask('tool page_log {"page":"/book.html","clear":true}');
+  await page("Book").locator("body").evaluate(() => {
+    console.warn("pr4-warn-item");
+    console.error("pr4-error-item");
+    console.log("pr4-log-item");
+    fetch("/pr4-missing.json");
+  });
+  await until(async () => /pr4-missing\.json/.test(await ask('tool page_log {"page":"/book.html"}')), "pr4 entries recorded");
+
+  // source:line is recorded for ALL console levels (not just errors) and formatted with timestamps.
+  const allLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.match(allLog, /warn: pr4-warn-item/);
+  assert.match(allLog, /error: pr4-error-item/);
+  assert.match(allLog, /pr4-log-item/);
+  assert.match(allLog, /\[network\]/);
+  assert.match(allLog, /\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\]/);
+
+  // level, kind, search, limit filters
+  const warnOnly = await ask('tool page_log {"page":"/book.html","level":"warn"}');
+  assert.match(warnOnly, /pr4-warn-item/);
+  assert.doesNotMatch(warnOnly, /pr4-error-item/);
+  assert.doesNotMatch(warnOnly, /pr4-log-item/);
+
+  const netOnly = await ask('tool page_log {"page":"/book.html","kind":"network"}');
+  assert.match(netOnly, /pr4-missing\.json/);
+  assert.doesNotMatch(netOnly, /pr4-warn-item/);
+
+  const searchLog = await ask('tool page_log {"page":"/book.html","search":"WARN-ITEM"}');
+  assert.match(searchLog, /pr4-warn-item/);
+  assert.doesNotMatch(searchLog, /pr4-error-item/);
+
+  const limitedLog = await ask('tool page_log {"page":"/book.html","limit":1}');
+  assert.match(limitedLog, /Showing 1 of \d+ matching messages\./);
+
+  // since filter with future timestamp yields nothing
+  const futureLog = await ask('tool page_log {"page":"/book.html","since":"2099-01-01T00:00:00.000Z"}');
+  assert.match(futureLog, /logged nothing/);
+
+  // page_run syntax errors, runtime throws, and console.error do NOT leak into page_log
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"this is invalid syntax ((("}'), /SyntaxError|Unexpected/);
+  assert.match(await ask('tool page_run {"page":"/book.html","code":"throw new Error(\\"pr4-run-throw\\")"}'), /pr4-run-throw/);
+  await ask('tool page_run {"page":"/book.html","code":"console.error(\\"pr4-run-console-err\\"); return 1"}');
+  const afterRunLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.doesNotMatch(afterRunLog, /pr4-run-throw/);
+  assert.doesNotMatch(afterRunLog, /pr4-run-console-err/);
+
+  // Reload persistence: logs survive a frame reload (persistent origin+path+search slot key)
+  await ask('tool page_open {"page":"/book.html"}');
+  const afterReloadLog = await ask('tool page_log {"page":"/book.html"}');
+  assert.match(afterReloadLog, /pr4-warn-item/);
+
+  // Exact origin boundary check: http://localhost:8080 must NOT match http://localhost:80801
+  const { hands: createHands, matchesOrigin } = await import("../src/hands.mjs");
+  assert.equal(matchesOrigin("http://localhost:8080/api", "http://localhost:8080"), true);
+  assert.equal(matchesOrigin("http://localhost:80801/api", "http://localhost:8080"), false);
+  assert.equal(matchesOrigin("http://localhost:8080.evil.test/api", "http://localhost:8080"), false);
+  const { EventEmitter } = await import("node:events");
+  const fakeWc = Object.assign(new EventEmitter(), {
+    id: 1,
+    mainFrame: { frames: [] },
+    session: {
+      webRequest: {
+        onCompleted(fn) { fakeWc._onCompleted = fn; },
+        onErrorOccurred(fn) { fakeWc._onErrorOccurred = fn; },
+      },
+    },
+    debugger: Object.assign(new EventEmitter(), { isAttached: () => false }),
+  });
+  const fakeFrame = { name: "weft-1", parent: fakeWc.mainFrame, origin: "http://localhost:8080", url: "http://localhost:8080/app", reload() { throw new Error("should not reload dirty/mock frame"); } };
+  fakeWc.mainFrame.frames = [fakeFrame];
+  const h = createHands({ win: { webContents: fakeWc }, app: () => "http://localhost:8080", tell() {}, ask: async () => null });
+  const t0 = Date.now();
+  fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:80801/other", statusCode: 500 });
+  fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:8080/same", statusCode: 500 });
+  const errs = await h.errors("weft-1", { began: t0 - 10, since: t0 - 10, reload: false });
+  assert.equal(errs.some((l) => l.includes(":80801/other")), false);
+  assert.equal(errs.some((l) => l.includes(":8080/same")), true);
+
+  // Nested same-origin iframe console event is captured and tagged with frame name; cross-origin nested iframe is ignored.
+  const nestedSame = { name: "inner-panel", parent: fakeFrame, origin: "http://localhost:8080", url: "http://localhost:8080/inner" };
+  const nestedOther = { name: "ad-frame", parent: fakeFrame, origin: "https://other.example", url: "https://other.example/ad" };
+  fakeWc.emit("console-message", { frame: nestedSame, level: "warning", message: "nested-warn", sourceId: "http://localhost:8080/inner.js", lineNumber: 7 });
+  fakeWc.emit("console-message", { frame: nestedOther, level: "warning", message: "cross-warn", sourceId: "https://other.example/ad.js", lineNumber: 1 });
+  const nestedLog = h.log("weft-1", { level: "warn" });
+  assert.equal(nestedLog.entries.length, 1);
+  assert.equal(nestedLog.entries[0].frame, "inner-panel");
+  assert.equal(nestedLog.entries[0].source, "http://localhost:8080/inner.js");
+  assert.equal(nestedLog.entries[0].line, 7);
+
+  // Dirty frame skips destructive auto-reload in errors().
+  let reloadCalls = 0;
+  fakeFrame.reload = () => { reloadCalls++; return true; };
+  fakeFrame.executeJavaScript = async () => true; // dirty
+  await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
+  assert.equal(reloadCalls, 0);
+
+  // clear wipes the slot and reports count cleared
+  const cleared = await ask('tool page_log {"page":"/book.html","clear":true}');
+  assert.match(cleared, /Cleared [1-9]\d* log entr(?:y|ies) from \/book\.html\./);
+  assert.match(await ask('tool page_log {"page":"/book.html"}'), /logged nothing/);
+});
+
+test("PR-5 targeting, shadow DOM, iframe, and assertions", async () => {
+  await access(win, "Full access");
+  await ask('tool page_log {"page":"/book.html","clear":true}');
+
+  // Create a same-origin nested page + inject clickable div, shadow DOM button, iframe, hover/rightClick/drag/wheel targets, and key listener.
+  writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
+  await page("Book").locator("body").evaluate((body) => {
+    const old = document.getElementById("pr5-box");
+    if (old) old.remove();
+    const box = document.createElement("div");
+    box.id = "pr5-box";
+    box.innerHTML = `
+      <div id="ptr-card" style="cursor:pointer;display:inline-block;padding:6px 10px;border:1px solid #999">Card Tap</div>
+      <div id="shadow-host"></div>
+      <iframe id="inner-frame" src="/inner.html" style="width:260px;height:100px;border:1px solid #ccc"></iframe>
+      <div id="hover-target" style="display:inline-block;padding:6px 10px">Hover Zone</div>
+      <div id="ctx-target" style="display:inline-block;padding:6px 10px">Context Zone</div>
+      <div id="drag-src" style="display:inline-block;width:60px;height:30px;background:#cde">Drag Me</div>
+      <div id="drag-dst" style="display:inline-block;width:60px;height:30px;background:#dec;margin-left:20px">Drop Here</div>
+      <ul id="pr5-list"><li class="pr5-item">One</li><li class="pr5-item">Two</li></ul>
+      <div id="pr5-wheel-box" style="height:60px;overflow:auto;border:1px solid #999"><div style="height:300px">Wheel Content</div></div>
+      <p id="pr5-status">ready</p>`;
+    body.appendChild(box);
+
+    const status = box.querySelector("#pr5-status");
+    box.querySelector("#ptr-card").onclick = () => { status.textContent = "card clicked"; };
+    const sr = box.querySelector("#shadow-host").attachShadow({ mode: "open" });
+    const sbtn = document.createElement("button");
+    sbtn.id = "shadow-btn";
+    sbtn.textContent = "Shadow Tap";
+    sbtn.onclick = () => { status.textContent = "shadow clicked"; };
+    sr.appendChild(sbtn);
+
+    box.querySelector("#hover-target").addEventListener("pointerenter", () => { status.textContent = "hovered"; });
+    box.querySelector("#hover-target").addEventListener("mouseover", () => { status.textContent = "hovered"; });
+    box.querySelector("#ctx-target").addEventListener("contextmenu", (e) => { e.preventDefault(); status.textContent = "right-clicked"; });
+    box.querySelector("#drag-src").addEventListener("mousedown", () => { box.dataset.dragging = "1"; });
+    box.querySelector("#drag-dst").addEventListener("mouseup", () => { if (box.dataset.dragging === "1") { status.textContent = "dragged"; delete box.dataset.dragging; } });
+
+    const keyHandler = (e) => { if (e.key === "F8") status.textContent = "key F8"; };
+    window.addEventListener("keydown", keyHandler);
+    box._removeKey = () => window.removeEventListener("keydown", keyHandler);
+  });
+
+  await page("Book").frameLocator("#inner-frame").getByRole("button", { name: "Nested Tap" }).waitFor();
+
+  // Wait until page_read surfaces clickable div, shadow DOM button, and f1: iframe element.
+  const { text, of } = await names("/book.html");
+  assert.match(text, /clickable “Card Tap”/);
+  assert.match(text, /button “Shadow Tap”/);
+  assert.match(text, /\[f1:[^\]]+\]\s*button “Nested Tap”/);
+
+  // Click non-semantic cursor:pointer card
+  assert.match(await steps("/book.html", { do: "click", element: of("clickable “Card Tap”") }), /card clicked/);
+  // Click open shadow-DOM button
+  assert.match(await steps("/book.html", { do: "click", element: of("button “Shadow Tap”") }), /shadow clicked/);
+  // Click nested same-origin iframe button via f1:... ID
+  const innerId = text.split("\n").find((l) => l.includes("Nested Tap"))?.match(/\[(f\d+:[^\]]+)\]/)?.[1];
+  assert.ok(innerId, `expected f1: id for nested iframe button in:\n${text}`);
+  await steps("/book.html", { do: "click", element: innerId });
+  await page("Book").frameLocator("#inner-frame").getByText("nested clicked").waitFor();
+
+  // selector targeting (pierces open shadow DOM) and { role, text } targeting
+  await page("Book").locator("#pr5-status").evaluate((el) => { el.textContent = "before-selector"; });
+  assert.match(await steps("/book.html", { do: "click", selector: "#shadow-btn" }), /shadow clicked/);
+  await page("Book").locator("#pr5-status").evaluate((el) => { el.textContent = "before-role"; });
+  assert.match(await steps("/book.html", { do: "click", role: "button", text: "Shadow Tap" }), /shadow clicked/);
+
+  // hover, rightClick, drag, wheel, and standalone keys step
+  assert.match(await steps("/book.html", { do: "hover", selector: "#hover-target" }), /hovered/);
+  assert.match(await steps("/book.html", { do: "rightClick", selector: "#ctx-target" }), /right-clicked/);
+  assert.match(await steps("/book.html", { do: "drag", selector: "#drag-src", to: "#drag-dst" }), /dragged/);
+  const wheelBefore = await page("Book").locator("#pr5-wheel-box").evaluate((el) => el.scrollTop);
+  await steps("/book.html", { do: "wheel", selector: "#pr5-wheel-box", text: "down" });
+  await until(async () => (await page("Book").locator("#pr5-wheel-box").evaluate((el) => el.scrollTop)) > wheelBefore, "wheel scrolled inner box");
+  assert.match(await steps("/book.html", { do: "keys", text: "F8" }), /key F8/);
+
+  // expect assertions: visible, gone, url, count, noErrors
+  const asserted = await steps("/book.html",
+    { do: "expect", expect: "visible", selector: "#pr5-status" },
+    { do: "expect", expect: "gone", selector: "#definitely-absent" },
+    { do: "expect", expect: "url", text: "/book.html" },
+    { do: "expect", expect: "count", selector: ".pr5-item", count: 2 },
+    { do: "expect", expect: "noErrors" },
+  );
+  assert.match(asserted, /Done\./);
+
+  // Failing expect fails cleanly
+  const badExpect = await steps("/book.html", { do: "expect", expect: "count", selector: ".pr5-item", count: 9 });
+  assert.match(badExpect, /did not work/i);
+
+  // Clean up fixture
+  await page("Book").locator("#pr5-box").evaluate((el) => { el._removeKey?.(); el.remove(); });
+  rmSync(path.join(project, "inner.html"), { force: true });
+});
+
+test("PR-6 concurrency and restless settle", async () => {
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/"}');
+  await ask('tool page_open {"page":"/book.html"}');
+  await page("Book").locator("body").evaluate(() => { delete window.__pr6Started; delete window.__pr6Done; });
+
+  // Start a 3s page_run on /book.html in a helper thread, then verify page_read + page_picture on / succeed promptly.
+  const slowCode = "window.__pr6Started = true; await new Promise((r) => setTimeout(r, 3000)); window.__pr6Done = true; return 'slow-done';";
+  const helperText = `tool page_run ${JSON.stringify({ page: "/book.html", code: slowCode })}`;
+  assert.match(await ask(`tool thread_ask ${JSON.stringify({ agent: "Skipper", title: "PR-6 slow run", text: helperText })}`), /It works in thread /);
+  await until(() => page("Book").locator("body").evaluate(() => Boolean(window.__pr6Started)), "3s page_run started on /book.html");
+
+  const tParallel = Date.now();
+  await said();
+  await say('tool page_read {"page":"/"}\ntool page_picture {"page":"/"}');
+  await answered();
+  const both = (await win.locator(".thread > .says:not([data-old])").allTextContents()).join("\n");
+  const parallelMs = Date.now() - tParallel;
+  assert.match(both, /The page \/ of the app/);
+  assert.match(both, /as it is now/);
+  assert.ok(parallelMs < 1500, `expected parallel page_read + page_picture on / in <1500ms while /book.html runs 3s page_run, took ${parallelMs}ms`);
+  assert.equal(await page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), false, "expected /book.html 3s page_run to still be running");
+  await until(() => page("Book").locator("body").evaluate(() => Boolean(window.__pr6Done)), "3s page_run completed on /book.html");
+
+  // Restless page (30ms setInterval counter): wait >3s so preload restless() becomes true, then verify #settle finishes <1000ms.
+  writeFileSync(path.join(project, "restless.html"), `<!doctype html><title>Restless</title><div id="tick">0</div><button id="ping">Ping</button><p id="out">idle</p><script>let n = 0; window.__pr6Timer = setInterval(() => { document.getElementById("tick").textContent = String(++n); }, 30); document.getElementById("ping").onclick = () => { document.getElementById("out").textContent = "pong"; };</script>`);
+  await ask('tool page_open {"page":"/restless.html"}');
+  await page("Restless").locator("#ping").waitFor();
+  await win.waitForTimeout(3500);
+  const tBefore = await page("Restless").locator("#tick").textContent();
+  await win.waitForTimeout(120);
+  const tAfter = await page("Restless").locator("#tick").textContent();
+  assert.notEqual(tBefore, tAfter, "restless counter should keep ticking");
+
+  const tWait = Date.now();
+  const waited = await ask('tool page_wait {"page":"/restless.html","seconds":5}');
+  const waitMs = Date.now() - tWait;
+  assert.match(waited, /has loaded/);
+  assert.ok(waitMs < 1000, `expected restless page_wait to settle in <1000ms, took ${waitMs}ms`);
+
+  const tClick = Date.now();
+  const clicked = await steps("/restless.html", { do: "click", selector: "#ping" });
+  const clickMs = Date.now() - tClick;
+  assert.match(clicked, /pong/);
+  assert.ok(clickMs < 1000, `expected restless page_do click to settle in <1000ms, took ${clickMs}ms`);
+
+  await page("Restless").locator("body").evaluate(() => { clearInterval(window.__pr6Timer); });
+  await ask('tool canvas {"remove":["/restless.html"]}');
+  rmSync(path.join(project, "restless.html"), { force: true });
+});
+
+test("PR-7 responsive and fullPage page_picture", async () => {
+  const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
+    const b = Buffer.from(m[1], "base64");
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length };
+  });
+
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/book.html"}');
+
+  // Responsive viewport capture (no canvas stealing, exact PNG dimensions).
+  const mobile = await ask('tool page_picture {"page":"/book.html","viewport":"390x844"}');
+  const mobilePngs = pngsFrom(mobile);
+  assert.equal(mobilePngs.length, 1, `expected 1 PNG in: ${mobile.slice(0, 200)}`);
+  assert.deepEqual([mobilePngs[0].width, mobilePngs[0].height], [390, 844]);
+
+  // Scaled responsive viewport capture.
+  const mobile2x = await ask('tool page_picture {"page":"/book.html","viewport":"390x844","scale":2}');
+  const mobile2xPngs = pngsFrom(mobile2x);
+  assert.equal(mobile2xPngs.length, 1);
+  assert.deepEqual([mobile2xPngs[0].width, mobile2xPngs[0].height], [780, 1688]);
+
+  // Full-page capture on /book.html (contains margin-top: 1500px paragraph).
+  const full = await ask('tool page_picture {"page":"/book.html","fullPage":true}');
+  const fullPngs = pngsFrom(full);
+  assert.equal(fullPngs.length, 1);
+  assert.equal(fullPngs[0].width, 1280);
+  assert.ok(fullPngs[0].height > 1500, `expected fullPage height > 1500, got ${fullPngs[0].height}`);
+
+  // Element capture (by CSS selector).
+  const el = await ask('tool page_picture {"page":"/book.html","element":"#out"}');
+  const elPngs = pngsFrom(el);
+  assert.equal(elPngs.length, 1);
+  assert.ok(elPngs[0].width > 0 && elPngs[0].height > 0 && elPngs[0].height < 200, `expected #out element PNG smaller than viewport, got ${elPngs[0].width}x${elPngs[0].height}`);
+});
+
+test("PR-8 page_audit, pixel diff, and CSS hot-swap", async () => {
+  const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
+    const b = Buffer.from(m[1], "base64");
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length };
+  });
+  const cssPath = path.join(project, "pr8.css");
+  const htmlPath = path.join(project, "audit.html");
+  writeFileSync(cssPath, "body { margin: 0; background: rgb(255, 255, 255); color: #111; }");
+  writeFileSync(htmlPath, `<!doctype html><title>Audit</title>
+<link rel="stylesheet" href="/pr8.css">
+<div style="position:relative;height:80px">
+  <div id="ovA" style="position:absolute;left:10px;top:10px;width:100px;height:40px;background:#ddd">A</div>
+  <div id="ovB" style="position:absolute;left:60px;top:20px;width:100px;height:40px;background:#bbf">B</div>
+</div>
+<div id="wide" style="width:1600px;height:20px;background:#eee">wide</div>
+<img id="brokenImg" src="/missing-pr8.png" alt="missing">
+<button id="iconBtn"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button>
+<div id="fakeBtn" style="cursor:pointer;width:120px;height:30px">Fake button</div>
+<p id="lowContrast" style="color:#cccccc;background:#ffffff;font-size:14px">Faint text</p>
+<div style="height:2400px"></div>
+<script>window.__pr8State = "kept-42";</script>`);
+
+  await access(win, "Full access");
+  await ask('tool page_open {"page":"/audit.html"}');
+  await page("Audit").locator("#brokenImg").waitFor();
+
+  // 1. page_audit detects overlap, overflow, broken img, unlabeled icon button, non-semantic clickable, contrast.
+  const auditRaw = await ask('tool page_audit {"page":"/audit.html"}');
+  const jsonMatch = auditRaw.match(/\{[\s\S]*\}/);
+  assert.ok(jsonMatch, `expected JSON from page_audit, got: ${auditRaw}`);
+  assert.ok(jsonMatch[0].length < 1800, `page_audit JSON should stay compact (<1800 chars), got ${jsonMatch[0].length}`);
+  const audit = JSON.parse(jsonMatch[0]);
+  assert.equal(audit.ok, false);
+  assert.ok(audit.overlap?.length > 0, `expected overlap flag in ${jsonMatch[0]}`);
+  assert.ok(audit.overflow?.length > 0, `expected overflow flag in ${jsonMatch[0]}`);
+  assert.ok(audit.img?.some((x) => x.issue === "broken"), `expected broken img flag in ${jsonMatch[0]}`);
+  assert.ok(audit.unlabeled?.length > 0, `expected unlabeled icon button flag in ${jsonMatch[0]}`);
+  assert.ok(audit.clickable?.length > 0, `expected non-semantic clickable flag in ${jsonMatch[0]}`);
+
+  // 2. Pixel diff: baseline save -> compare identical (0%, no PNG) -> shift -> compare (>0%, dirtyRects + diff PNG).
+  const saved = await ask('tool page_picture {"page":"/audit.html","baseline":"save","compareTo":"pr8"}');
+  assert.match(saved, /Saved baseline "pr8"/);
+  const same = await ask('tool page_picture {"page":"/audit.html","baseline":"compare","compareTo":"pr8"}');
+  assert.match(same, /No visual diff vs "pr8" \(0%\)/);
+  assert.equal(pngsFrom(same).length, 0, `expected no diff PNG at 0%, got ${pngsFrom(same).length}`);
+
+  await ask('tool page_run {"page":"/audit.html","code":"document.getElementById(\'ovB\').style.left=\'240px\'; document.getElementById(\'ovB\').style.background=\'#ff0055\'; return true;"}');
+  const diff = await ask('tool page_picture {"page":"/audit.html","baseline":"compare","compareTo":"pr8"}');
+  const pctMatch = /Diff vs "pr8": ([\d.]+)% changed/.exec(diff);
+  assert.ok(pctMatch && Number(pctMatch[1]) > 0, `expected >0% diff, got: ${diff}`);
+  assert.match(diff, /dirtyRects=\[\{/);
+  assert.equal(pngsFrom(diff).length, 1, `expected diff PNG when changedPct > 0, got: ${diff}`);
+
+  // 3. CSS hot-swap preserves scrollTop and JS state without hard reload.
+  await page("Audit").locator("body").evaluate(() => { window.scrollTo(0, 420); window.__pr8State = "kept-after-scroll"; });
+  writeFileSync(cssPath, "body { margin: 0; background: rgb(230, 244, 255); color: #111; }");
+  const frameName = await win.locator('iframe[aria-label="Audit"]').getAttribute("name");
+  assert.ok(frameName, "expected iframe name for Audit");
+  const swapRes = await win.evaluate((name) => window.weftShell.ask(name, "swapStyle", ["pr8.css"]), frameName);
+  assert.deepEqual(swapRes, { swapped: 1 });
+  const linkHref = await page("Audit").locator('link[rel="stylesheet"]').getAttribute("href");
+  assert.match(linkHref, /[?&]weft=\d+/);
+  await until(async () => (await page("Audit").locator("body").evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(230, 244, 255)", "CSS hot-swap background did not apply");
+  const kept = await page("Audit").locator("body").evaluate(() => ({ scrollY: window.scrollY, state: window.__pr8State }));
+  assert.equal(kept.state, "kept-after-scroll");
+  assert.ok(kept.scrollY >= 300, `expected scrollY preserved (>=300), got ${kept.scrollY}`);
+
+  await ask('tool canvas {"remove":["/audit.html"]}');
+  rmSync(htmlPath, { force: true });
+  rmSync(cssPath, { force: true });
+});
+
 test("the person turns off what agents can do in this project", async () => {
   await win.getByRole("button", { name: /^What the agent may do in weft/ }).click();
   await shoot("access");

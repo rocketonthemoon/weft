@@ -30,21 +30,25 @@ const (
 
 // Schedule is a request that weft sends by itself.
 type Schedule struct {
-	ID     int64  `json:"id"`
-	Text   string `json:"text"`
-	Agent  string `json:"agent"`
-	By     string `json:"by,omitempty"`     // the agent that proposed it; "" for the person
-	Access string `json:"access,omitempty"` // how much it may do, if that is less than usual
-	Every  string `json:"every"`            // once, hour, day, weekdays or week
-	At     string `json:"at"`               // "09:00"; of an hour only the minutes count
-	Day    int    `json:"day"`              // of the week, 0 is Sunday
-	Date   string `json:"date,omitempty"`   // of once: "2026-12-31"
-	On     bool   `json:"on"`
-	Why    string `json:"why,omitempty"`   // it is off, and not because the person wanted that
-	Last   int64  `json:"last"`            // up to when it is done, in ms
-	Next   int64  `json:"next,omitempty"`  // 0: never
-	Waits  string `json:"waits,omitempty"` // it is due, and this other task is still going
-	Runs   []Run  `json:"runs"`            // the latest first
+	ID       int64  `json:"id"`
+	Text     string `json:"text"`
+	Agent    string `json:"agent"`
+	By       string `json:"by,omitempty"`       // the agent that proposed it; "" for the person
+	Access   string `json:"access,omitempty"`   // how much it may do, if that is less than usual
+	Every    string `json:"every"`              // once, hour, day, weekdays, week or cron
+	At       string `json:"at"`                 // "09:00"; of an hour only the minutes count
+	Day      int    `json:"day"`                // of the week, 0 is Sunday
+	Date     string `json:"date,omitempty"`     // of once: "2026-12-31"
+	Cron     string `json:"cron,omitempty"`     // 5-field cron expression when Every == "cron"
+	MaxRuns  int    `json:"maxRuns,omitempty"`  // stop after N runs (0 = unlimited)
+	RunsDone int    `json:"runsDone,omitempty"` // executed (non-skipped) runs so far
+	Target   string `json:"target,omitempty"`   // optional thread id guarded against concurrent runs
+	On       bool   `json:"on"`
+	Why      string `json:"why,omitempty"`   // it is off, and not because the person wanted that
+	Last     int64  `json:"last"`            // up to when it is done, in ms
+	Next     int64  `json:"next,omitempty"`  // 0: never
+	Waits    string `json:"waits,omitempty"` // it is due, and this other task is still going
+	Runs     []Run  `json:"runs"`            // the latest first
 }
 
 // Run is one time that it was due.
@@ -68,8 +72,164 @@ func clock(at string) (hour, minute int, ok bool) {
 	return t.Hour(), t.Minute(), err == nil && len(at) == 5
 }
 
+// cronExpr is a minimal 5-field cron schedule: minute hour dom month dow.
+type cronExpr struct {
+	fields  [5]map[int]bool
+	domStar bool
+	dowStar bool
+}
+
+var cronBounds = [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 6}}
+
+func parseCron(expr string) (cronExpr, error) {
+	var c cronExpr
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return c, fmt.Errorf("cron needs 5 fields (min hour dom month dow)")
+	}
+	c.domStar = fields[2] == "*"
+	c.dowStar = fields[4] == "*"
+	for i, f := range fields {
+		lo, hi := cronBounds[i][0], cronBounds[i][1]
+		maxHi := hi
+		if i == 4 {
+			maxHi = 7
+		}
+		set := map[int]bool{}
+		for _, part := range strings.Split(f, ",") {
+			if part == "" {
+				return c, fmt.Errorf("empty cron item in %q", f)
+			}
+			rng, stepStr, hasStep := strings.Cut(part, "/")
+			step := 1
+			if hasStep {
+				var err error
+				step, err = strconv.Atoi(stepStr)
+				if err != nil || step <= 0 {
+					return c, fmt.Errorf("invalid cron step %q", stepStr)
+				}
+			}
+			a, b := lo, hi
+			isRange := false
+			if rng != "*" {
+				var left, right string
+				if left, right, isRange = strings.Cut(rng, "-"); isRange {
+					var err error
+					if a, err = strconv.Atoi(left); err != nil {
+						return c, fmt.Errorf("invalid cron value %q", left)
+					}
+					if b, err = strconv.Atoi(right); err != nil {
+						return c, fmt.Errorf("invalid cron value %q", right)
+					}
+				} else {
+					n, err := strconv.Atoi(rng)
+					if err != nil {
+						return c, fmt.Errorf("invalid cron value %q", rng)
+					}
+					a, b = n, n
+					if hasStep {
+						b = hi
+						if i == 4 && a == 7 {
+							b = 7
+						}
+					}
+				}
+			}
+			if a < lo || b > maxHi || a > b {
+				return c, fmt.Errorf("cron value out of range in %q", part)
+			}
+			for v := a; v <= b; v += step {
+				if i == 4 && v == 7 {
+					set[0] = true
+				} else {
+					set[v] = true
+				}
+			}
+		}
+		if len(set) == 0 {
+			return c, fmt.Errorf("empty cron field %q", f)
+		}
+		c.fields[i] = set
+	}
+	return c, nil
+}
+
+func (c cronExpr) next(after time.Time) (time.Time, bool) {
+	loc := after.Location()
+	years := 4
+	if c.fields[3][2] && c.fields[2][29] {
+		years = 8
+	}
+	limit := after.AddDate(years, 0, 1)
+	hours := make([]int, 0, len(c.fields[1]))
+	for h := 0; h <= 23; h++ {
+		if c.fields[1][h] {
+			hours = append(hours, h)
+		}
+	}
+	mins := make([]int, 0, len(c.fields[0]))
+	for m := 0; m <= 59; m++ {
+		if c.fields[0][m] {
+			mins = append(mins, m)
+		}
+	}
+	startY, startM, startD := after.Date()
+	endY := limit.Year()
+	for y := startY; y <= endY; y++ {
+		m0 := time.January
+		if y == startY {
+			m0 = startM
+		}
+		for m := m0; m <= time.December; m++ {
+			if !c.fields[3][int(m)] {
+				continue
+			}
+			d0 := 1
+			if y == startY && m == startM {
+				d0 = startD
+			}
+			for d := d0; d <= 31; d++ {
+				dayStart := time.Date(y, m, d, 0, 0, 0, 0, loc)
+				if dayStart.Month() != m || dayStart.Day() != d {
+					break
+				}
+				if dayStart.After(limit) {
+					return after, false
+				}
+				domMatch := c.fields[2][d]
+				dowMatch := c.fields[4][int(dayStart.Weekday())]
+				var dayMatch bool
+				if !c.domStar && !c.dowStar {
+					dayMatch = domMatch || dowMatch
+				} else {
+					dayMatch = domMatch && dowMatch
+				}
+				if !dayMatch {
+					continue
+				}
+				for _, h := range hours {
+					for _, min := range mins {
+						cand := time.Date(y, m, d, h, min, 0, 0, loc)
+						if cand.After(after) && !cand.After(limit) {
+							return cand, true
+						}
+					}
+				}
+			}
+		}
+	}
+	return after, false
+}
+
 // after is the first time after t that it is due.
 func (x Schedule) after(t time.Time) (time.Time, bool) {
+	if x.Every == "cron" {
+		c, err := parseCron(x.Cron)
+		if err != nil {
+			return t, false
+		}
+		return c.next(t)
+	}
 	h, m, ok := clock(x.At)
 	if !ok {
 		return t, false
@@ -132,11 +292,20 @@ func (x Schedule) says() string {
 		d, _ := time.Parse(time.DateOnly, x.Date)
 		return "once, on " + d.Format("2 January 2006") + " at " + x.At
 	case "hour":
-		return "each hour, " + strings.TrimPrefix(x.At[3:], "0") + " minutes past"
+		m := strings.TrimPrefix(x.At[3:], "0")
+		if m == "0" || m == "" {
+			return "each hour, on the hour"
+		}
+		if m == "1" {
+			return "each hour, 1 minute past"
+		}
+		return "each hour, " + m + " minutes past"
 	case "day":
 		return "each day at " + x.At
 	case "weekdays":
 		return "each day from Monday to Friday at " + x.At
+	case "cron":
+		return "on cron " + x.Cron
 	}
 	return "each " + time.Weekday(x.Day).String() + " at " + x.At
 }
@@ -150,14 +319,43 @@ func (x *Schedule) check(now time.Time) error {
 	if len(x.Text) > 100_000 {
 		return agent.Refused("That is too long.")
 	}
-	if _, _, ok := clock(x.At); !ok {
+	if x.MaxRuns < 0 {
+		return agent.Refused("maxRuns must be 0 or greater.")
+	}
+	if !slices.Contains([]string{"once", "hour", "day", "weekdays", "week", "cron"}, x.Every) || x.Day < 0 || x.Day > 6 {
+		return agent.Refused("Choose how often it should run.")
+	}
+	if x.Every == "cron" {
+		x.Cron = strings.TrimSpace(x.Cron)
+		x.Date = ""
+		if x.Cron == "" {
+			return agent.Refused("Give a cron expression, such as 0 9 * * 1-5.")
+		}
+		if _, err := parseCron(x.Cron); err != nil {
+			return agent.Refused("Invalid cron expression: " + err.Error() + ".")
+		}
+		if _, ok := x.after(now); !ok {
+			return agent.Refused("That cron schedule never matches.")
+		}
+		return nil
+	}
+	x.Cron = ""
+	if strings.TrimSpace(x.At) == "" {
 		return agent.Refused("Choose a time, such as 09:00.")
 	}
-	if !slices.Contains([]string{"once", "hour", "day", "weekdays", "week"}, x.Every) || x.Day < 0 || x.Day > 6 {
-		return agent.Refused("Choose how often it should run.")
+	if _, _, ok := clock(x.At); !ok {
+		return agent.Refused("Invalid time; use 24-hour HH:MM such as 09:00.")
 	}
 	if x.Every != "once" {
 		x.Date = ""
+	} else {
+		x.Date = strings.TrimSpace(x.Date)
+		if x.Date == "" {
+			return agent.Refused("Choose a date, such as 2026-12-31.")
+		}
+		if _, err := time.ParseInLocation(time.DateOnly, x.Date, now.Location()); err != nil {
+			return agent.Refused("Invalid date; use YYYY-MM-DD such as 2026-12-31.")
+		}
 	}
 	if _, ok := x.after(now); !ok {
 		return agent.Refused("That time is over. Choose a later one.")
@@ -252,6 +450,13 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 		if !x.On {
 			continue
 		}
+		if x.MaxRuns > 0 && x.RunsDone >= x.MaxRuns {
+			x.On, x.Why, x.Waits = false, fmt.Sprintf("Reached max runs (%d).", x.MaxRuns), ""
+			if err := s.keep(ctx, ss, &x); err != nil {
+				log.Printf("[weft] a schedule: %v", err)
+			}
+			continue
+		}
 		if x.Last > now.UnixMilli() { // the clock was ahead then, and would silence this until it is there again
 			x.Last = now.UnixMilli()
 			if err := s.keep(ctx, ss, &x); err != nil {
@@ -271,7 +476,7 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 			}
 			continue
 		}
-		own, other := s.working(ss, x.ID)
+		own, other := s.working(ss, x.ID, x.Target)
 		if !own && other != "" { // one after the other: it is its turn after that
 			if x.Waits != other {
 				x.Waits = other
@@ -297,12 +502,18 @@ func (s *Server) runDue(ctx context.Context, ss *session) {
 	}
 }
 
-// working says whether a run of this schedule still goes on, or one of another. One that waits for the person holds up
+// working says whether a run of this schedule still goes on, or one of another (or target thread is busy). One that waits for the person holds up
 // only its own.
-func (s *Server) working(ss *session, id int64) (own bool, other string) {
+func (s *Server) working(ss *session, id int64, target string) (own bool, other string) {
 	heads := map[string]string{}
 	for _, h := range ss.threads.List() {
 		heads[h.ID] = h.Status
+	}
+	if target != "" {
+		switch heads[target] {
+		case agent.Working, agent.Checking, agent.Starting:
+			other = "Target thread is busy."
+		}
 	}
 	for _, x := range s.planned(ss) {
 		for _, r := range x.Runs {
@@ -352,6 +563,12 @@ func (s *Server) runSchedule(ctx context.Context, ss *session, x Schedule, r Run
 	if err != nil {
 		text, _ := said(err)
 		x.Runs[0].Skipped = text
+	} else {
+		x.RunsDone++
+		if x.MaxRuns > 0 && x.RunsDone >= x.MaxRuns {
+			x.On = false
+			x.Why = fmt.Sprintf("Reached max runs (%d).", x.MaxRuns)
+		}
 	}
 	if err := s.keep(ctx, ss, &x); err != nil {
 		log.Printf("[weft] a schedule: %v", err)
@@ -367,6 +584,10 @@ func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, 
 	}
 	if _, err := s.agents.Get(in.Agent); err != nil {
 		return in, err
+	}
+	in.Target = strings.TrimSpace(in.Target)
+	if in.Target != "" && !slices.ContainsFunc(ss.threads.List(), func(h agent.Head) bool { return h.ID == in.Target }) {
+		return in, agent.Refused("Target thread was not found.")
 	}
 	ss.planned.do.Lock()
 	defer ss.planned.do.Unlock()
@@ -384,7 +605,11 @@ func (s *Server) plan(ctx context.Context, ss *session, in Schedule) (Schedule, 
 	_, more := x.after(now)
 	paused := in.ID != 0 && !x.On && x.Why == "" && more // by the person: a change does not start it
 	x.Text, x.Agent, x.Every, x.At, x.Day, x.Date = in.Text, in.Agent, in.Every, in.At, in.Day, in.Date
+	x.Cron, x.MaxRuns, x.Target = in.Cron, in.MaxRuns, in.Target
 	x.On, x.Why, x.Last = !paused, "", now.UnixMilli()
+	if x.MaxRuns > 0 && x.RunsDone >= x.MaxRuns {
+		x.On, x.Why = false, fmt.Sprintf("Reached max runs (%d).", x.MaxRuns)
+	}
 	x.By, x.Access = in.By, in.Access
 	err := s.keep(ctx, ss, &x)
 	return x, err
@@ -404,12 +629,20 @@ func (s *Server) changeSchedule(ctx context.Context, ss *session, id int64, do s
 		if _, err := s.agents.Get(x.Agent); err != nil {
 			return "", err
 		}
-		last, on := x.Last, x.On
+		last, on, why := x.Last, x.On, x.Why
 		thread := s.runSchedule(ctx, ss, x, Run{Due: now.UnixMilli()}, now)
-		// Its own times stay as they are.
+		// Its own times stay as they are, unless this run hit maxRuns.
 		for _, y := range s.planned(ss) {
 			if y.ID == id {
-				y.Last, y.On = last, on
+				y.Last = last
+				if y.MaxRuns > 0 && y.RunsDone >= y.MaxRuns {
+					y.On = false
+					if y.Why == "" {
+						y.Why = fmt.Sprintf("Reached max runs (%d).", y.MaxRuns)
+					}
+				} else if y.Why == "" {
+					y.On, y.Why = on, why
+				}
 				return thread, s.keep(ctx, ss, &y)
 			}
 		}
@@ -464,22 +697,32 @@ var weekdays = []string{"sunday", "monday", "tuesday", "wednesday", "thursday", 
 // without them.
 func (s *Server) scheduleTool() {
 	type planning struct {
-		Text  string `json:"text" about:"the whole request: it is sent in a new thread, which knows nothing of this one"`
-		Every string `json:"every" one:"once|hour|day|weekdays|week"`
-		At    string `json:"at" about:"local time, such as 09:00; for hour only its minutes count"`
-		Day   string `json:"day,omitempty" about:"for week: monday, …"`
-		Date  string `json:"date,omitempty" about:"for once: 2026-12-31"`
+		Text    string `json:"text" about:"full prompt (new thread)"`
+		Every   string `json:"every" one:"once|hour|day|weekdays|week|cron"`
+		At      string `json:"at,omitempty" about:"local HH:MM; hour uses MM"`
+		Day     string `json:"day,omitempty" about:"week: monday..sunday"`
+		Date    string `json:"date,omitempty" about:"once: YYYY-MM-DD"`
+		Cron    string `json:"cron,omitempty" about:"cron: 5 fields"`
+		MaxRuns int    `json:"maxRuns,omitempty" about:"stop after N"`
+		Target  string `json:"target,omitempty" about:"skip while thread runs"`
 	}
 	read := func(u use, in planning) (Schedule, error) {
-		x := Schedule{Text: in.Text, Agent: u.Agent(), Every: in.Every, At: in.At, Date: in.Date}
+		target := strings.TrimSpace(in.Target)
+		x := Schedule{Text: in.Text, Agent: u.Agent(), Every: in.Every, At: in.At, Date: in.Date, Cron: in.Cron, MaxRuns: in.MaxRuns, Target: target}
 		if in.Every == "week" {
 			if x.Day = slices.Index(weekdays, strings.ToLower(in.Day)); x.Day < 0 {
 				return x, tools.Mistake("For week, give the day, such as monday.")
 			}
 		}
-		return x, x.check(s.now())
+		if err := x.check(s.now()); err != nil {
+			return x, err
+		}
+		if target != "" && !slices.ContainsFunc(u.ss.threads.List(), func(h agent.Head) bool { return h.ID == target }) {
+			return x, tools.Mistake("Target thread was not found.")
+		}
+		return x, nil
 	}
-	add(s, "schedule", "Schedule a task", danger, "Makes a task that weft sends to you by itself at set times, while the project is open. The person has to agree. Only if they want something done later or again and again.",
+	add(s, "schedule", "Schedule a task", danger, "Schedules a request while project is open (always asks).",
 		func(_ context.Context, u use, in planning) (words, error) {
 			x, err := read(u, in)
 			if err != nil {
@@ -489,12 +732,16 @@ func (s *Server) scheduleTool() {
 		},
 		func(ctx context.Context, u use, in planning) (tools.Result, error) {
 			x, err := read(u, in)
-			if err == nil {
-				if _, x.By = u.Thread(); u.Access() == agent.AskAlways {
-					x.Access = agent.AskAlways
-				}
-				x, err = s.plan(ctx, u.ss, x)
+			if err != nil {
+				return tools.Result{}, err
 			}
-			return tools.Result{Text: "The person agreed. Scheduled " + x.says() + ". The person can change it with /schedule."}, err
+			if _, x.By = u.Thread(); u.Access() == agent.AskAlways {
+				x.Access = agent.AskAlways
+			}
+			x, err = s.plan(ctx, u.ss, x)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			return tools.Result{Text: "The person agreed. Scheduled " + x.says() + ". The person can change it with /schedule."}, nil
 		})
 }

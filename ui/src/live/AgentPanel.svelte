@@ -59,6 +59,9 @@
   let openThought = $state<Record<number, boolean>>({});
   const thoughtOpen = (id: number) => openThought[id] ?? agents.details;
   let edits = $state(false);
+  let teamOpen = $state(false);
+  let allowEditsTurn = $state<number | null>(null);
+  const autoAnswered = new Set<number>();
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
   let high = $state(0);
@@ -76,7 +79,7 @@
   const sought = $derived(agents.details && (wrong || !!words.trim()));
   $effect(() => { if (!agents.details) { words = ""; wrong = false; } });
   $effect(() => { void agents.details; void words; void wrong; since = null; });
-  $effect(() => { void agents.open; openThought = {}; edits = false; plan = null; menu = ""; words = ""; wrong = false; });
+  $effect(() => { void agents.open; openThought = {}; edits = false; teamOpen = false; allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
   const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
@@ -237,7 +240,34 @@
   const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
   const aside = $derived(room < 720 && !!agents.question); // what it asks needs the room
-  const helpers = $derived(t ? agents.threads.filter((x) => x.parent === t.id && (works(x) || agents.busy)) : []);
+  const teamRank = (s: Thread["status"]) => (s === "asking" || s === "signin" ? 0 : s === "working" || s === "starting" || s === "checking" ? 1 : s === "broken" ? 2 : 3);
+  const team = $derived(t ? agents.threads.filter((x) => x.parent === t.id).sort((a, b) => teamRank(a.status) - teamRank(b.status) || b.updated - a.updated) : []);
+  const teamAsks = $derived(team.filter((x) => x.status === "asking" || x.status === "signin").length);
+  const teamWorking = $derived(team.filter((x) => x.status === "working" || x.status === "starting" || x.status === "checking").length);
+  const currentTurnId = $derived(agents.entries.findLast((e) => e.type === "user")?.id ?? 0);
+  const threadLoom = (s: Thread["status"]) => (s === "asking" || s === "signin" ? "asks" : s === "working" || s === "starting" || s === "checking" ? "working" : s === "broken" ? "failed" : "done");
+  function safeEditAllowChoice(e: Entry) {
+    const tool = e.tool;
+    if (!tool?.choices?.length || tool.outside || tool.command) return null;
+    const isEdit = tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete");
+    if (!isEdit) return null;
+    return tool.choices.find((c) => c.kind === "allow_once") ?? null;
+  }
+  $effect(() => {
+    const status = t?.status;
+    if (allowEditsTurn !== null && (currentTurnId !== allowEditsTurn || status === "idle" || status === "broken")) {
+      allowEditsTurn = null;
+    }
+  });
+  $effect(() => {
+    if (allowEditsTurn === null || allowEditsTurn !== currentTurnId || !t || t.stopping || (t.status !== "asking" && t.status !== "working")) return;
+    const pending = agents.entries.find((e) => e.id > allowEditsTurn! && !autoAnswered.has(e.id) && !!safeEditAllowChoice(e));
+    if (!pending) return;
+    const choice = safeEditAllowChoice(pending);
+    if (!choice) return;
+    autoAnswered.add(pending.id);
+    untrack(() => { act("answer", { entry: pending.id, choice: choice.id }); });
+  });
   // Offered once there is something to check, until the person has chosen.
   const offer = $derived.by(() => {
     if (!checks || checks.set || t?.files.length || agents.busy || !agents.entries.some((e) => e.tool?.kind === "edit" || e.tool?.diffs?.length)) return "";
@@ -304,7 +334,8 @@
 
   const alone = (left: string[]) => (left.length ? `${left.join(", ")} changed after the agent was done, so weft left ${left.length === 1 ? "it" : "them"} alone. Review the changes one by one.` : "");
   const look: Bar["acts"] = [{ name: "Review", go: () => onreview() }];
-  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); }).catch(onerror);
+  let cancelingSignIn = $state(false);
+  const act = (what: string, body?: object) => agents.act(what, body).then((r) => { if (r.left?.length) onnote(alone(r.left), false, look); return true; }, (e) => { onerror(e); return false; });
 
   async function rejectAll() {
     if (busyReview) return;
@@ -330,6 +361,10 @@
     }
   }
 
+  const safeSignInUrl = (s?: string) => {
+    const u = s ? URL.parse(s) : null;
+    return u && (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+  };
   const signIn = (way: string) => (/^(sign|log)[ -]?in\b/i.test(way) ? way : `Sign in: ${way}`);
   let sure = $state(""); // the thread whose bin was pressed
   const open = (x: Thread) => (x.files.length === 1 ? "1 file" : `${x.files.length} files`);
@@ -416,7 +451,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={away} onkeydown={(e) => e.key === "Escape" && (menu = "")} />
+<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (teamOpen) teamOpen = false; }} />
 
 {#snippet entry(e: Entry)}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
@@ -469,7 +504,7 @@
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} />
+          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -535,6 +570,12 @@
 
     {#if parent}<button class="from" onclick={() => agents.read(parent.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-arrow-left"></i><span>Started by {agentName(parent.agent)} in “{parent.title}”</span></button>{/if}
     {#if planned}<button class="from" onclick={() => onschedule()}><i aria-hidden="true" class="codicon codicon-calendar"></i><span>Scheduled. {often(planned)}</span></button>{/if}
+    {#if t?.focus?.trim()}
+      <div class="focus-line" role="status" aria-live="polite" title={t.focus.trim()}>
+        <State is={threadLoom(t.status)} />
+        <span class="focus-text">{t.focus.trim()}</span>
+      </div>
+    {/if}
     {#if agents.details}
       <div class="look"><input type="search" aria-label="Find a step" placeholder="Find a step" spellcheck="false" bind:value={words} /><button class="choose" aria-pressed={wrong} onclick={() => (wrong = !wrong)}>Failed</button><button class="icon" aria-label="Hide the details" title="Hide the details" onclick={ondetails}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
     {/if}
@@ -549,12 +590,13 @@
       {:else}{#if sought}<p class="note">{wrong && !words.trim() ? "No step failed." : "No step has that in it."}</p>{/if}
       {/each}
       {#if t?.signing}
-        <div class="trouble"><strong>Sign in to {agentName(t.agent)}</strong>
-          {#if t.signing === "browser"}<span>The page is open in your browser. When you are done there, weft goes on by itself.</span>
+        {@const authUrl = safeSignInUrl(t.signInUrl)}
+        <div class="trouble"><strong>Sign in to {agentName(t.agent)}{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>
+          {#if t.signing === "browser"}<span>{authUrl ? "A sign-in page was detected. Open it in your browser; when you are done there, weft goes on by itself." : "No sign-in link was returned yet. Finish sign-in in the browser window if one opened, or sign in in the terminal below."}</span>
             <div class="chips">
-              {#if t.signInUrl}<button class="go" onclick={() => shell?.openWeb?.(t.signInUrl!).catch(onerror)}>Open sign-in page</button>{/if}
+              {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
-              {#if onterminal}<button class="choose" onclick={async () => { await act("signin", { way: "" }); onterminal?.(); }}>Sign in in terminal</button>{/if}
+              {#if onterminal}<button class="choose" disabled={cancelingSignIn} onclick={async () => { cancelingSignIn = true; try { const ok = await act("signin", { way: "" }); if (ok) onterminal?.(); } finally { cancelingSignIn = false; } }}>Sign in in terminal</button>{/if}
               <button class="choose" onclick={() => act("signin", { way: "" })}>Cancel</button>
             </div>
           {:else}<span>Finish it on the page that opens in your browser. Did none open, or do you get a code? Then use the terminal below: click its link, or paste the code there. To give up, stop it in the terminal.</span>
@@ -589,9 +631,11 @@
             <button class="choose" onclick={onsettings}>Agent settings</button>
           </div></div>
       {:else if t?.status === "signin"}
-        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+        {@const authUrl = safeSignInUrl(t.signInUrl)}
+        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+          {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
-          {#if !t.ways?.length}<span>Sign in using the terminal below, then retry.</span>{/if}
+          {#if !t.ways?.length && !authUrl}<span>No sign-in link was provided. Sign in using the terminal below, then retry.</span>{/if}
           <div class="chips">
             <button class="choose" onclick={() => act("signin", { way: "retry" })}>I've signed in, retry</button>
             {#if onterminal}<button class="choose" onclick={onterminal}>Open terminal to sign in</button>{/if}
@@ -624,10 +668,44 @@
     <div class="dock">
     {#if call && menu !== "list"}<button class="jump asks" onclick={() => show(call.id)}><i aria-hidden="true" class="codicon codicon-bell-dot"></i><span>{agents.nameOf(call)} {call.status === "signin" ? "wants you to sign in" : "asks you something"}</span></button>
     {:else if !atEnd}<button class="jump" onclick={() => scroller?.scrollTo(0, scroller.scrollHeight)}><i aria-hidden="true" class="codicon codicon-arrow-down"></i><span>Go to the end</span></button>{/if}
-    {#each helpers as x (x.id)}
-      <div class="helper"><i aria-hidden="true" class="codicon codicon-hubot"></i><button class="pick" title="Open its thread" onclick={() => agents.read(x.id).catch(onerror)}><span>{agentName(x.agent)}: {x.title}</span><small class:calls={x.status === "asking" || x.status === "signin"}>{waits[x.status] || "Done"}</small></button>
-        {#if x.status === "working" || x.status === "asking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}</div>
-    {/each}
+    {#if allowEditsTurn !== null && allowEditsTurn === currentTurnId && agents.busy}
+      <div class="turn-allow" role="status">
+        <i aria-hidden="true" class="codicon codicon-check-all"></i>
+        <span>Allowing similar edits this turn</span>
+        <button class="link" aria-label="Stop allowing edits automatically" onclick={() => (allowEditsTurn = null)}>Stop</button>
+      </div>
+    {/if}
+    {#if team.length}
+      <section class="team" aria-label="Team">
+        <button class="team-sum" aria-expanded={teamOpen} onclick={() => (teamOpen = !teamOpen)}>
+          <i aria-hidden="true" class="codicon codicon-chevron-{teamOpen ? 'down' : 'right'}"></i>
+          {#if teamAsks}<State is="asks" />{:else if teamWorking}<State is="working" />{/if}
+          <strong>Team</strong>
+          <small>{team.length}{#if teamAsks} · <span class="calls">{teamAsks} asking</span>{:else if teamWorking} · {teamWorking} working{/if}</small>
+        </button>
+        {#if teamOpen}
+          <ul class="team-list">
+            {#each team as x (x.id)}
+              {@const snippet = (x.lastMessage ?? x.focus ?? "").trim()}
+              <li class="team-row">
+                <button class="team-pick" title="Open {x.title || agentName(x.agent)}" onclick={() => agents.read(x.id).catch(onerror)}>
+                  <State is={threadLoom(x.status)} />
+                  <span class="team-meta">
+                    <span class="team-title">
+                      <b>{x.title || agentName(x.agent)}</b>
+                      {#if x.scope?.trim()}<small class="team-scope" title={x.scope.trim()}>{x.scope.trim()}</small>{/if}
+                    </span>
+                    {#if snippet}<small class="team-snip" title={snippet}>{snippet}</small>{/if}
+                  </span>
+                  <small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || "Done"}</small>
+                </button>
+                {#if x.status === "working" || x.status === "asking" || x.status === "starting" || x.status === "checking"}<button class="icon" aria-label="Stop {agentName(x.agent)}: {x.title}" title="Stop" disabled={x.stopping} onclick={() => agents.stop(x.id).catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>{/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
     {#if t || activePlan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!activePlan} asking={!!activePlan?.asking} untold={!!activePlan?.untold} wrong={activePlan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={(restoreFocus = true) => { plan = null; if (restoreFocus) void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal && !aside}<GoalStrip goal={t.goal} thread={agents.open} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
     {#if offer && !aside}
@@ -718,10 +796,30 @@
   .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focus-line { display: flex; align-items: center; gap: 8px; flex: none; min-height: 26px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font-size: 12px; }
+  .focus-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-allow { display: flex; align-items: center; gap: 6px; flex: none; margin: 6px 8px 0; padding: 5px 10px; background: var(--raised); color: var(--ink-2); font-size: 12px; }
+  .turn-allow i { color: var(--lichen); font-size: 14px; }
+  .turn-allow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender { display: flex; align-items: center; gap: 5px; }
   .sender i { font-size: 14px; }
-  .helper { display: flex; align-items: center; gap: 4px; flex: none; margin: 6px 8px 0; padding: 0 4px 0 10px; background: var(--raised); }
-  .helper > i { color: var(--ink-3); }
+  .team { display: flex; flex-direction: column; flex: none; margin: 6px 8px 0; background: var(--raised); }
+  .team-sum { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 10px 0 8px; text-align: left; color: var(--ink-2); }
+  .team-sum:hover { background: var(--hover); color: var(--ink-hi); }
+  .team-sum i { flex: none; font-size: 13px; color: var(--ink-3); }
+  .team-sum strong { color: var(--ink-hi); font-weight: 600; }
+  .team-sum small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .team-sum .calls { color: var(--weld); }
+  .team-list { display: flex; flex-direction: column; margin: 0; padding: 2px 4px 4px; list-style: none; border-top: 1px solid var(--line); max-height: 180px; overflow-y: auto; }
+  .team-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .team-pick { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: 2px; text-align: left; }
+  .team-pick:hover { background: var(--hover-2); }
+  .team-meta { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .team-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .team-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink-hi); }
+  .team-scope { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 2px; font: 11px/16px var(--mono); color: var(--ink-3); }
+  .team-snip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 11.5px; }
+  .team-pick > small { flex: none; white-space: nowrap; }
   .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
   /* The thread always keeps room: what lies below it scrolls if it is too much. */
   .dock { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; overflow: hidden auto; }
@@ -799,7 +897,8 @@
   .quick-opt .qnum { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: -1px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font: 600 11px/18px var(--mono); }
   .quick-opt span:last-child { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
   .trouble { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px -8px 6px -23px; padding: 12px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .trouble strong { color: var(--ink-hi); font-weight: 600; }
+  .trouble strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-hi); font-weight: 600; }
+  .auth-badge { padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel); color: var(--ink-2); font-size: 11px; font-weight: 500; line-height: 16px; }
   .choose { min-height: 28px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .choose:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .link { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }

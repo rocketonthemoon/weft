@@ -402,6 +402,8 @@ func (s *Server) handTools() {
 				gitCached = &cp
 				gitAt = u.ss.git.summaryAt
 			}
+			designsCached := slices.Clone(u.ss.designs)
+			designsAt := u.ss.designsAt
 			s.mu.Unlock()
 
 			// Slow / filesystem / git work happens strictly outside s.mu.
@@ -409,9 +411,18 @@ func (s *Server) handTools() {
 			if real, err := filepath.EvalSymlinks(rawFolder); err == nil {
 				folder = real
 			}
-			dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			designs := listDesigns(dctx, rawFolder)
-			dcancel()
+			var designs []string
+			if !designsAt.IsZero() && time.Since(designsAt) < designsTTL {
+				designs = designsCached
+			} else {
+				dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				designs = listDesigns(dctx, rawFolder)
+				dcancel()
+				s.mu.Lock()
+				u.ss.designs = slices.Clone(designs)
+				u.ss.designsAt = time.Now()
+				s.mu.Unlock()
+			}
 
 			var activeGoal *goalInfo
 			busyThreads := 0
@@ -471,7 +482,7 @@ func (s *Server) handTools() {
 	aim := add(s, "goal", "Say how the goal stands", looks, "Says that the goal the person set is reached, or that you can't go on without them.", nil,
 		func(_ context.Context, u use, in struct {
 			Is  string `json:"is" about:"reached or blocked"`
-			Why string `json:"why" about:"in one or two sentences: how you know that it works, or what you need"`
+			Why string `json:"why" about:"1-2 sentences: proof or need"`
 		}) (tools.Result, error) {
 			if in.Is != "reached" && in.Is != "blocked" || strings.TrimSpace(in.Why) == "" {
 				return tools.Result{}, tools.Mistake("Give is as reached or blocked, and why.")
@@ -480,11 +491,22 @@ func (s *Server) handTools() {
 			return tools.Result{Text: text}, err
 		})
 	aim.Looks = false // nobody is asked, but it does change the goal
-	ask := add(s, "ask_question", "Ask the person a question", looks, "Asks the person a clarifying question with clickable options (and an Other text box). Use this whenever you need the person to choose between options or clarify an ambiguous target.", nil,
+	focus := add(s, "focus", "Set live focus", looks, "Set phase.", nil,
+		func(_ context.Context, u use, in struct {
+			Text string `json:"text,omitempty"`
+		}) (tools.Result, error) {
+			if text := u.SetFocus(in.Text); text == "" {
+				return tools.Result{Text: "Focus cleared."}, nil
+			} else {
+				return tools.Result{Text: "Focus: " + text}, nil
+			}
+		})
+	focus.Looks = false // nobody is asked, but it updates thread display state
+	ask := add(s, "ask_question", "Ask the person a question", looks, "Ask the person to choose between options (plus an Other box).", nil,
 		func(ctx context.Context, u use, in struct {
-			Question string   `json:"question" about:"clear, concise question for the person"`
-			Options  []string `json:"options" about:"2 to 8 short options for the person to choose from"`
-			Multi    bool     `json:"multi,omitempty" about:"true if the person may select more than one option"`
+			Question string   `json:"question"`
+			Options  []string `json:"options" about:"2-8 short options"`
+			Multi    bool     `json:"multi,omitempty" about:"allow multiple"`
 		}) (tools.Result, error) {
 			qText := strings.TrimSpace(in.Question)
 			if qText == "" {
@@ -525,7 +547,7 @@ var groups = []struct {
 	add             func(*Server)
 }{
 	{"pages", "Your app's pages", "Open pages, click, type and take pictures", (*Server).pageTools},
-	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.terminalTools() }},
+	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.checkTools(); s.terminalTools() }},
 	{"weft", "Showing", "Show files, arrange the canvas, export", (*Server).windowTools},
 	{"git", "Git", "Commit, push, switch branches", (*Server).gitTools},
 	{"web", "The web", "Search, and read pages", (*Server).webTools},
@@ -590,7 +612,10 @@ func listDesigns(ctx context.Context, folder string) []string {
 	return out
 }
 
-const gitSummaryTTL = 5 * time.Second
+const (
+	designsTTL    = 5 * time.Second
+	gitSummaryTTL = 5 * time.Second
+)
 
 // cachedGitSummary returns a cached git summary without holding s.mu.
 // On a stale cache hit it refreshes in the background; on first miss it tries briefly inline.
@@ -609,11 +634,18 @@ func (s *Server) cachedGitSummary(ctx context.Context, ss *session, trusted bool
 				ss.git.summary = nil
 				ss.git.summaryAt = time.Now()
 				s.mu.Unlock()
+			} else if !errors.Is(err, errNoTrust) {
+				s.mu.Lock()
+				ss.git.summaryAt = time.Now()
+				s.mu.Unlock()
 			}
 			return nil
 		}
 		st, err := r.Status(rctx)
 		if err != nil {
+			s.mu.Lock()
+			ss.git.summaryAt = time.Now()
+			s.mu.Unlock()
 			return nil
 		}
 		gs := &gitSummary{
@@ -631,11 +663,18 @@ func (s *Server) cachedGitSummary(ctx context.Context, ss *session, trusted bool
 		s.mu.Unlock()
 		return gs
 	}
+	baseCtx := ss.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	if cached != nil {
+		if baseCtx.Err() != nil {
+			return cached
+		}
 		if ss.git.summaryBusy.CompareAndSwap(false, true) {
 			go func() {
 				defer ss.git.summaryBusy.Store(false)
-				rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				rctx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
 				defer cancel()
 				refresh(rctx)
 			}()

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Front = "canvas" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `web ${string}`; // the last with the thread that opened it
+  export type Front = "canvas" | "artifact" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `web ${string}`; // the last with the thread that opened it
 </script>
 
 <script lang="ts">
@@ -9,7 +9,7 @@
   import { tabRow } from "./tabs.ts";
   import State from "./State.svelte";
   import { nameOf, type WebTab } from "./webs.svelte.ts";
-  let { home, code, files, front, canvas, others, webs, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; others: Front[]; webs: WebTab[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
+  let { home, code, files, front, canvas, artifact, others, webs, onfront, onfile, onclose }: { home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string }; artifact?: { count: number; needsFeedback: boolean }; others: Front[]; webs: WebTab[]; onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void } = $props();
 
   const webOf = (o: Front) => webs.find((x) => `web ${x.id}` === o);
   const how = (t: WebTab) => (t.check ? "asks" : t.taken ? "loose" : t.busy ? "working" : null);
@@ -38,6 +38,13 @@
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div class="files" role="tablist" aria-label="Open tabs" use:tabRow={`${front} ${code.path} ${files.length}`} onkeydown={nav}>
   <div class="tab first" role="presentation" class:on={front === "canvas"} style:--front={front !== "canvas" ? undefined : home ? "var(--panel)" : "var(--canvas, var(--table))"}><button class="name" role="tab" aria-selected={front === "canvas"} tabindex={front === "canvas" ? 0 : -1} onclick={() => onfront("canvas")}><i aria-hidden="true" class="codicon codicon-{canvas.icon}"></i>{canvas.name}</button></div>
+  {#if artifact && !home}
+    <div class="tab" role="presentation" class:on={front === "artifact"} title={artifact.needsFeedback ? "Artifact awaiting feedback" : artifact.count ? `${artifact.count} artifact${artifact.count === 1 ? "" : "s"}` : "Artifact"}>
+      <button class="name" role="tab" aria-selected={front === "artifact"} tabindex={front === "artifact" ? 0 : -1} onclick={() => onfront("artifact")}>
+        <i aria-hidden="true" class="codicon codicon-book"></i><span>Artifact</span>{#if artifact.needsFeedback}<span class="badge" aria-hidden="true"></span><span class="sr"> (awaiting feedback)</span>{:else if artifact.count}<small>{artifact.count}</small>{/if}
+      </button>
+    </div>
+  {/if}
   {#each files as f (f.path)}{@const on = front === "code" && f.path === code.path}
     <div class="tab" role="presentation" class:on title={f.path} onauxclick={(e) => e.button === 1 && shut(f.path)}>
       <button class="name file" role="tab" aria-selected={on} tabindex={on ? 0 : -1} class:gone={f.state === "gone"} onclick={() => onfile(f.path)}><i aria-hidden="true" class="codicon codicon-{fileIcon(f.path)}"></i><span>{short(f.path)}</span>{#if where(f.path)}<small>{where(f.path)}</small>{/if}</button>
@@ -66,6 +73,7 @@
 
   .gone { text-decoration: line-through; }
   small { font-size: 12px; color: var(--ink-3); }
+  .badge { flex: none; width: 6px; height: 6px; border-radius: 2px; background: var(--weld); }
   .icon { position: absolute; right: 0; top: 4px; display: grid; opacity: 0; place-items: center; width: 24px; height: 24px; border-radius: 2px; background: var(--panel); }
   .tab.on > .icon { position: static; opacity: 1; margin: 0 10px 0 -11px; background: none; }
   .tab:not(.on) .name:has(+ .icon) { padding-right: 26px; }

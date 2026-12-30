@@ -34,7 +34,9 @@ type git struct {
 	summary     *gitSummary // lightweight cached summary for weft_state; guarded by Server.mu
 	summaryAt   time.Time
 	summaryBusy atomic.Bool
-	thrown      []discarded  // since the last commit; the last one comes back first
+	hooksDir    string            // repo dir hooksBase was captured for; guarded by Server.mu
+	hooksBase   map[string]string // baseline hook signatures; guarded by Server.mu
+	thrown      []discarded       // since the last commit; the last one comes back first
 	gone        atomic.Int32 // how many files that was; 0 if there is none
 }
 
@@ -151,7 +153,17 @@ func (s *Server) openGit(ctx context.Context, ss *session, change bool) (r *gitc
 		r.Own(filepath.Join(s.cfg.State, "look", strconv.FormatInt(ss.project.ID, 10)))
 		s.mu.Lock()
 		ss.git.repo, ss.git.found = *r, time.Now()
+		needHooks := ss.git.hooksBase == nil || ss.git.hooksDir != r.Dir
 		s.mu.Unlock()
+		if needHooks && ctx.Err() == nil {
+			base := r.HookState(ctx)
+			s.mu.Lock()
+			if ss.git.hooksBase == nil || ss.git.hooksDir != r.Dir {
+				ss.git.hooksDir = r.Dir
+				ss.git.hooksBase = base
+			}
+			s.mu.Unlock()
+		}
 	}
 	if errors.Is(err, gitcli.ErrNoGit) || errors.Is(err, gitcli.ErrNoRepo) {
 		err = errNoHistory

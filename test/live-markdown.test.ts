@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkBlock, checkName, extractQuickChoices, fileLink, growing, highlightCode, inline, markdown, runBlock } from "../ui/src/live/markdown.ts";
+import { checkBlock, checkName, extractQuickChoices, fileLink, growing, highlightCode, inline, markdown, parseCarousel, parseMermaid, runBlock } from "../ui/src/live/markdown.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -97,4 +97,172 @@ test("non-http links stay structured AST nodes and block validators cap size and
   assert.equal(checkBlock(tooMany), null);
   assert.equal(runBlock('[{"command":" "}]'), null);
   assert.equal(checkBlock('[{"command":123}]'), null);
+});
+
+test("GitHub-style alerts parse semantically and never allow raw HTML", () => {
+  const input = [
+    "> [!NOTE]",
+    "> Plain note with **bold** and <script>alert(1)</script>",
+    "",
+    "> [!TIP] Inline tip",
+    "",
+    "> [!IMPORTANT]\n> \n> Key requirement",
+    "",
+    "> [!WARNING]\n> Watch out",
+    "",
+    "> [!CAUTION]\n> <img src=x onerror=alert(1)>",
+  ].join("\n");
+  const blocks = markdown(input);
+  assert.deepEqual(
+    blocks.map((b) => (b.kind === "alert" ? b.alert : b.kind)),
+    ["note", "tip", "important", "warning", "caution"],
+  );
+  const note = blocks[0];
+  assert.equal(note.kind, "alert");
+  if (note.kind === "alert") {
+    assert.ok(note.parts.some((p) => p.kind === "text" && p.text.includes("<script>alert(1)</script>")));
+  }
+  const caution = blocks[4];
+  if (caution.kind === "alert") {
+    assert.deepEqual(caution.parts, [{ kind: "text", text: "<img src=x onerror=alert(1)>" }]);
+  }
+  assert.equal(markdown("> [!UNKNOWN] nope")[0].kind, "quote");
+});
+
+test("carousel blocks split slides safely, ignore markers in inner fences, and escape HTML", () => {
+  const src = [
+    "````carousel",
+    "# Slide One",
+    "Hello <script>x</script>",
+    "```html",
+    "<!-- slide -->",
+    "```",
+    "<!-- slide -->",
+    "Slide Two with **strong**",
+    "````",
+  ].join("\n");
+  const blocks = markdown(src);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].kind, "carousel");
+  if (blocks[0].kind === "carousel") {
+    assert.equal(blocks[0].slides.length, 2);
+    assert.equal(blocks[0].slides[0][0].kind, "heading");
+    assert.equal(blocks[0].slides[0][2].kind, "code");
+    const slideText = blocks[0].slides[0][1];
+    assert.ok(slideText.kind === "text" && slideText.parts.some((p) => p.kind === "text" && p.text.includes("<script>x</script>")));
+    assert.equal(blocks[0].slides[1][0].kind, "text");
+  }
+  assert.equal(parseCarousel("only one slide").length, 1);
+});
+
+test("mermaid parser produces safe structured flowcharts, state, and sequence diagrams", () => {
+  const flow = parseMermaid('flowchart LR\n  A["Start <img onerror=1>"] --> B{Check}\n  B -->|yes| C((Done))');
+  assert.ok(flow && flow.kind === "flowchart");
+  if (flow && flow.kind === "flowchart") {
+    assert.equal(flow.direction, "LR");
+    assert.equal(flow.nodes.length, 3);
+    assert.equal(flow.edges.length, 2);
+    assert.equal(flow.nodes[0].label, "Start <img onerror=1>");
+    assert.equal(flow.nodes[1].shape, "diamond");
+    assert.equal(flow.nodes[2].shape, "circle");
+    assert.equal(flow.edges[1].label, "yes");
+  }
+
+  const seq = parseMermaid("sequenceDiagram\n  participant U as User\n  participant A as Agent\n  U->>A: Plan\n  A-->>U: <script>hi</script>");
+  assert.ok(seq && seq.kind === "sequence");
+  if (seq && seq.kind === "sequence") {
+    assert.equal(seq.participants.length, 2);
+    assert.deepEqual(seq.participants.map((p) => p.id), ["U", "A"]);
+    assert.equal(seq.messages.length, 2);
+    assert.equal(seq.messages[1].dashed, true);
+    assert.equal(seq.messages[1].label, "<script>hi</script>");
+  }
+
+  const st = parseMermaid("stateDiagram-v2\n  [*] --> Idle\n  Idle --> Working : start");
+  assert.ok(st && st.kind === "flowchart");
+  if (st && st.kind === "flowchart") {
+    assert.equal(st.nodes.length, 3);
+    assert.equal(st.edges[1].label, "start");
+  }
+
+  assert.equal(parseMermaid("erDiagram\n  A ||--o{ B : has"), null);
+  assert.equal(parseMermaid(""), null);
+
+  const long = parseMermaid('flowchart TD\n  A["This node label is definitely longer than thirty four characters"]');
+  assert.ok(long && long.kind === "flowchart" && long.nodes[0].label.endsWith("…") && long.nodes[0].label.length === 34);
+});
+
+test("GFM task list items parse checked state safely", () => {
+  const blocks = markdown("- [x] Done item\n- [ ] Open item\n- Plain item");
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].kind, "list");
+  if (blocks[0].kind === "list") {
+    assert.deepEqual(
+      blocks[0].items.map((it) => ({ checked: it.checked, text: it.parts[0].text })),
+      [
+        { checked: true, text: "Done item" },
+        { checked: false, text: "Open item" },
+        { checked: undefined, text: "Plain item" },
+      ],
+    );
+  }
+});
+
+test("streaming alerts, carousels, and mermaid match full markdown parse", () => {
+  const doc = [
+    "> [!NOTE]",
+    "> First line",
+    "> Second line",
+    "",
+    "````carousel",
+    "One",
+    "<!-- slide -->",
+    "Two",
+    "````",
+    "",
+    "```mermaid",
+    "flowchart TD",
+    "  A --> B",
+    "```",
+  ].join("\n");
+  const read = growing();
+  for (let at = 1; at <= doc.length; at += 3) {
+    assert.deepEqual(read(doc.slice(0, at)), markdown(doc.slice(0, at)));
+  }
+  assert.deepEqual(read(doc), markdown(doc));
+});
+
+test("3-backtick carousel with nested code fences stays whole in markdown() and growing()", () => {
+  const doc = [
+    "```carousel",
+    "# Slide One",
+    "```js",
+    "const x = 1;",
+    "```",
+    "<!-- slide -->",
+    "# Slide Two",
+    "```",
+    "",
+    "After carousel",
+  ].join("\n");
+  const full = markdown(doc);
+  assert.deepEqual(full.map((b) => b.kind), ["carousel", "text"]);
+  if (full[0].kind === "carousel") {
+    assert.equal(full[0].slides.length, 2);
+    assert.equal(full[0].slides[0][1].kind, "code");
+    assert.equal(full[0].slides[1][0].kind, "heading");
+  }
+  const read = growing();
+  for (let at = 1; at <= doc.length; at++) {
+    assert.deepEqual(read(doc.slice(0, at)), markdown(doc.slice(0, at)), `mismatch at ${at}`);
+  }
+});
+
+test("mermaid caps oversized diagrams above 60 nodes", () => {
+  const chain = ["flowchart LR", ...Array.from({ length: 61 }, (_, i) => `N${i} --> N${i + 1}`)].join("\n");
+  assert.equal(parseMermaid(chain), null);
+  const seq = ["sequenceDiagram", ...Array.from({ length: 61 }, (_, i) => `participant P${i}`)].join("\n");
+  assert.equal(parseMermaid(seq), null);
+  const self = parseMermaid("flowchart TD\n  A --> A");
+  assert.ok(self && self.kind === "flowchart" && self.edges[0].from === "A" && self.edges[0].to === "A");
 });
