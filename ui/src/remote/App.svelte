@@ -93,8 +93,10 @@
   let folderState = $state<RemoteFolderList | null>(null);
   let folderLoading = $state(false);
   let folderError = $state("");
+  let createFolderError = $state("");
   let newFolderName = $state("");
   let creatingFolder = $state(false);
+  let updateReady = $state(false);
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
@@ -415,6 +417,7 @@
     showFolderBrowse = false;
     folderState = null;
     folderError = "";
+    createFolderError = "";
     newFolderName = "";
     showLockConfirm = false;
     showLogoutConfirm = false;
@@ -718,34 +721,48 @@
     }, 1500);
   }
 
-  async function boot() {
-    screen = "loading";
+  async function boot(keepLocked = false) {
+    if (keepLocked) {
+      pairBusy = true;
+    } else {
+      screen = "loading";
+    }
     pairError = "";
     try {
       const health = await getHealth();
       pairingOpen = !!health.pairingOpen;
       conn = "live";
       if (health.locked) {
+        if (keepLocked) {
+          pairBusy = false;
+          return;
+        }
         wipeSessionState("locked");
         return;
       }
     } catch {
       conn = "offline";
-      screen = "pair";
+      pairBusy = false;
+      if (!keepLocked) screen = "pair";
       return;
     }
 
     try {
       const device = await getMe();
       clearPending();
+      pairBusy = false;
       await enterAuthedSession(device);
       return;
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
+        pairBusy = false;
+        if (keepLocked) return;
         wipeSessionState("locked");
         return;
       }
     }
+
+    pairBusy = false;
 
     const saved = loadPending();
     if (saved) {
@@ -830,11 +847,16 @@
       hiddenAt = 0;
       void resyncOnResume(longHidden);
     };
+    const onSwUpdate = () => {
+      updateReady = true;
+    };
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("weft-sw-update", onSwUpdate);
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("weft-sw-update", onSwUpdate);
       document.removeEventListener("visibilitychange", onVisibility);
       clearResumeFallback();
       stopSocket();
@@ -982,6 +1004,7 @@
     showFolderBrowse = true;
     folderLoading = true;
     folderError = "";
+    createFolderError = "";
     try {
       folderState = await listFolders(dir);
     } catch (err) {
@@ -1011,7 +1034,7 @@
     const name = newFolderName.trim();
     if (!canPrompt || !folderState?.current || !name || creatingFolder) return;
     creatingFolder = true;
-    folderError = "";
+    createFolderError = "";
     try {
       const next = await createProject(folderState.current, name);
       loadThreadSeq++;
@@ -1046,7 +1069,7 @@
       if (err instanceof ApiError && err.status === 409) {
         void refreshState();
       }
-      folderError = err instanceof Error ? err.message : "Could not create project folder.";
+      createFolderError = err instanceof Error ? err.message : "Could not create project folder.";
     } finally {
       creatingFolder = false;
     }
@@ -1096,6 +1119,13 @@
 
 <svelte:window onkeydown={handleGlobalKey} />
 
+{#if updateReady}
+  <div class="update-bar" role="status">
+    <span>Update ready</span>
+    <button class="update-reload" type="button" onclick={() => location.reload()}>Reload</button>
+  </div>
+{/if}
+
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -1112,7 +1142,7 @@
     initialCode={initialPairCode}
     onpair={handlePair}
     oncancel={handleCancelWaiting}
-    onretry={boot}
+    onretry={() => void boot(screen === "locked")}
   />
 {:else if screen === "diffs" && activeThreadId}
   <DiffView
@@ -1513,8 +1543,14 @@
         showProjects = false;
         showFolderBrowse = false;
         pendingSwitch = null;
+        homeError = "";
+        folderError = "";
+        createFolderError = "";
       }}
     >
+      {#if homeError}
+        <p class="sheet-err" role="alert">{homeError}</p>
+      {/if}
       {#if showFolderBrowse}
         <div class="folder-browser">
           <div class="folder-bar">
@@ -1589,8 +1625,8 @@
                   {creatingFolder ? "Creating…" : "Create"}
                 </button>
               </div>
-              {#if folderError}
-                <p class="sheet-err" role="alert">{folderError}</p>
+              {#if createFolderError}
+                <p class="sheet-err" role="alert">{createFolderError}</p>
               {/if}
             </form>
           {/if}
@@ -1760,6 +1796,34 @@
   {/if}
 
 <style>
+  .update-bar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: var(--safe-t) max(12px, var(--safe-r)) 0 max(16px, var(--safe-l));
+    background: var(--raised);
+    border-bottom: 1px solid var(--edge);
+    color: var(--ink-hi);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .update-reload {
+    min-height: 44px;
+    padding: 0 12px;
+    color: var(--ink-hi);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
   .boot-screen {
     display: flex;
     flex-direction: column;
@@ -1935,6 +1999,7 @@
   .thread-list-wrap {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 

@@ -165,6 +165,8 @@
   let failedImages = $state<Record<string, boolean>>({});
   let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
   let lightboxZoom = $state(false);
+  let lightboxError = $state("");
+  let lightboxDownloadUrl = $state("");
   interface DocSheetState {
     kind: "md" | "pdf" | "docx" | "image" | "file";
     name: string;
@@ -172,6 +174,7 @@
     apiPath: string;
     threadId?: string;
     loading?: boolean;
+    probing?: boolean;
     error?: string;
     text?: string;
     size?: number;
@@ -419,16 +422,21 @@
           path: cleaned,
           apiPath: target.apiPath,
           threadId: target.threadId,
+          probing: true,
           downloadUrl: dlUrl,
         };
         void probeFileTooLarge(viewUrl).then((res) => {
-          if (!res) return;
           if (docSheet?.kind === "pdf" && docSheet.path === cleaned) {
             docSheet = {
               ...docSheet,
-              tooLarge: true,
-              size: res.size,
-              downloadUrl: res.downloadUrl || dlUrl,
+              probing: false,
+              ...(res
+                ? {
+                    tooLarge: true,
+                    size: res.size,
+                    downloadUrl: res.downloadUrl || dlUrl,
+                  }
+                : {}),
             };
           }
         });
@@ -484,36 +492,46 @@
 
   function openLightbox(url: string, name: string, fallbackPath?: string) {
     lightboxZoom = false;
+    lightboxError = "";
+    lightboxDownloadUrl = "";
     lightbox = { url, name, fallbackPath };
   }
 
   function closeLightbox() {
     lightbox = null;
     lightboxZoom = false;
+    lightboxError = "";
+    lightboxDownloadUrl = "";
   }
 
   async function handleLightboxError() {
     const url = lightbox?.url;
     const fb = lightbox?.fallbackPath;
-    if (!fb || !url) return;
+    if (!url) return;
     const tooLarge = await probeFileTooLarge(url);
+    if (lightbox?.url !== url) return;
     if (tooLarge) {
       const dlUrl =
         tooLarge.downloadUrl || `${url}${url.includes("?") ? "&" : "?"}download=1`;
-      closeLightbox();
-      docSheet = {
-        kind: "image",
-        name: baseName(fb),
-        path: fb,
-        apiPath: fb,
-        size: tooLarge.size,
-        tooLarge: true,
-        downloadUrl: dlUrl,
-      };
+      if (fb) {
+        closeLightbox();
+        docSheet = {
+          kind: "image",
+          name: baseName(fb),
+          path: fb,
+          apiPath: fb,
+          size: tooLarge.size,
+          tooLarge: true,
+          downloadUrl: dlUrl,
+        };
+        return;
+      }
+      lightboxError = "This image is larger than 10 MB — download it to view on your device.";
+      lightboxDownloadUrl = dlUrl;
       return;
     }
-    closeLightbox();
-    void copyPathWithNotice(fb, `Could not preview — copied ${baseName(fb)}`);
+    lightboxError = "Could not load this image.";
+    lightboxDownloadUrl = `${url}${url.includes("?") ? "&" : "?"}download=1`;
   }
 
   function setupLightbox(node: HTMLDialogElement) {
@@ -555,6 +573,23 @@
   let subagentsOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
+  let lastGateCount = 0;
+  let streamNearBottom = $state(true);
+
+  function updateStreamNearBottom() {
+    if (!streamEl) return;
+    streamNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
+  }
+
+  function scrollStreamToBottom(smooth = false) {
+    if (!streamEl) return;
+    if (smooth) {
+      streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
+    } else {
+      streamEl.scrollTop = streamEl.scrollHeight;
+    }
+    streamNearBottom = true;
+  }
 
   const isStarting = $derived(thread.status === "starting");
   const isWorking = $derived(
@@ -1181,6 +1216,8 @@
         clearAtFetch();
         failedImages = {};
         lightbox = null;
+        lightboxError = "";
+        lightboxDownloadUrl = "";
         closeDocSheet();
         copyNotice = "";
         queueExpanded = false;
@@ -1188,6 +1225,8 @@
         closeFilePicker();
         subagentsOpen = false;
         lastCount = 0;
+        lastGateCount = 0;
+        streamNearBottom = true;
       });
     }
     prevThreadId = id;
@@ -1205,18 +1244,24 @@
     }
   });
 
-  // Auto-scroll when new entries or gates arrive and user is already near bottom.
+  // Auto-scroll when a new gate arrives, or when new entries arrive near the bottom.
   $effect(() => {
-    const count = entries.length + gates.length;
-    if (streamEl && count > lastCount) {
-      const nearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
-      if (lastCount === 0 || nearBottom) {
-        queueMicrotask(() => {
-          if (streamEl) streamEl.scrollTop = streamEl.scrollHeight;
-        });
+    const gateCount = gates.length;
+    const count = entries.length + gateCount;
+    if (streamEl) {
+      if (gateCount > lastGateCount) {
+        queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
+      } else if (count > lastCount) {
+        const nearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
+        if (lastCount === 0 || nearBottom) {
+          queueMicrotask(() => scrollStreamToBottom(false));
+        } else {
+          streamNearBottom = false;
+        }
       }
     }
     lastCount = count;
+    lastGateCount = gateCount;
   });
 
   // Fallback auto-grow for browsers without CSS field-sizing: content.
@@ -1459,7 +1504,9 @@
           sendFailed = false;
         }
       }
-      if (errors.length && thread.id === targetId) attachError = errors[0];
+      if (errors.length && thread.id === targetId) {
+        attachError = errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`;
+      }
     } finally {
       if (thread.id === targetId) attachBusy = false;
     }
@@ -1479,6 +1526,7 @@
     showFilePicker = true;
     fileQuery = "";
     fileError = "";
+    fileResults = [];
     void fetchFileResults("");
   }
 
@@ -1632,7 +1680,9 @@
           fileInputEl.dispatchEvent(new Event("change"));
         }
       }
-      if (errors.length && thread.id === targetId) attachError = errors[0];
+      if (errors.length && thread.id === targetId) {
+        attachError = errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`;
+      }
     } finally {
       if (thread.id === targetId) uploadBusy = false;
     }
@@ -1736,6 +1786,10 @@
         selected: payload.selected,
       });
       if (thread.id === targetId) {
+        const { [key]: _sel, ...restSel } = gateSelected;
+        const { [key]: _txt, ...restTxt } = gateText;
+        gateSelected = restSel;
+        gateText = restTxt;
         gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
       }
       onrefresh();
@@ -2362,7 +2416,7 @@
     </button>
   {/if}
 
-  <main class="stream" bind:this={streamEl}>
+  <main class="stream" bind:this={streamEl} onscroll={updateStreamNearBottom}>
     {#if threadError}
       <div class="thread-err-card" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -2868,6 +2922,18 @@
         </ul>
       {/if}
     </section>
+  {/if}
+
+  {#if gates.length > 0 && !streamNearBottom}
+    <button
+      class="gate-jump"
+      type="button"
+      onclick={() => scrollStreamToBottom(true)}
+    >
+      <StatusDot status={gates.some((g) => g.outside) ? "broken" : "asking"} label="Pending" />
+      <span>Needs your answer</span>
+      <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
+    </button>
   {/if}
 
   {#if copyNotice}
@@ -3639,7 +3705,20 @@
         </button>
       </div>
       <div class="lightbox-frame" class:zoomed={lightboxZoom}>
-        <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
+        {#if lightboxError}
+          <div class="lightbox-err" role="alert">
+            <i aria-hidden="true" class="codicon codicon-error"></i>
+            <p>{lightboxError}</p>
+            <div class="lightbox-err-actions">
+              {#if lightboxDownloadUrl}
+                <a class="btn btn-primary" href={lightboxDownloadUrl} download={lightbox.name}>Download</a>
+              {/if}
+              <button class="btn" type="button" onclick={closeLightbox}>Close</button>
+            </div>
+          </div>
+        {:else}
+          <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
+        {/if}
       </div>
     </div>
   </dialog>
@@ -3766,14 +3845,18 @@
       {:else if !fileResults.length}
         <p class="file-empty">No matching files.</p>
       {:else}
+        {@const filesFull = files.length >= MAX_FILES}
         <ul class="file-list">
           {#each fileResults as item (item.path)}
             {@const picked = files.includes(item.path)}
+            {@const lockedOut = !picked && filesFull}
             <li>
               <button
                 class="file-row"
                 class:picked
+                class:dimmed={lockedOut}
                 type="button"
+                aria-disabled={lockedOut || undefined}
                 onclick={() => togglePickedFile(item.path)}
               >
                 <i aria-hidden="true" class="codicon codicon-{picked ? 'check' : 'file-code'}"></i>
@@ -3895,6 +3978,15 @@
         <div class="doc-actions stack">
           {#if docSheet.tooLarge}
             <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
+              <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
+              <span>Download</span>
+            </a>
+          {:else if docSheet.probing}
+            <button class="btn btn-primary doc-act-btn" type="button" disabled>
+              <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
+              <span>Checking…</span>
+            </button>
+            <a class="btn doc-act-btn" href={dlUrl} download={docSheet.name}>
               <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
               <span>Download</span>
             </a>
@@ -4179,6 +4271,10 @@
   .file-row.picked {
     background: var(--raised);
     color: var(--ink-hi);
+  }
+
+  .file-row.dimmed {
+    opacity: 0.45;
   }
 
   .file-row i {
@@ -4718,6 +4814,59 @@
   .lightbox-frame.zoomed img {
     max-width: none;
     max-height: none;
+  }
+
+  .lightbox-err {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 320px;
+    padding: 20px;
+    background: var(--panel);
+    border: 1px solid var(--line-2);
+    color: var(--ink-2);
+    text-align: center;
+    font-size: 13px;
+    line-height: 19px;
+  }
+
+  .lightbox-err i {
+    color: var(--madder);
+    font-size: 18px;
+  }
+
+  .lightbox-err p {
+    margin: 0;
+  }
+
+  .lightbox-err-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .gate-jump {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    margin: 4px 8px 0;
+    padding: 0 14px;
+    border: 1px solid var(--weld);
+    border-radius: 2px;
+    background: var(--warn);
+    color: var(--ink-hi);
+    font-size: 13px;
+    font-weight: 600;
+    flex: none;
+  }
+
+  .gate-jump i {
+    font-size: 14px;
+    color: var(--weld);
   }
 
   .parent-bar {
@@ -6642,7 +6791,14 @@
     color: var(--ink-hi);
   }
 
-  /* Keep landscape menu caps after base popover rules so they win the cascade. */
+  /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */
+  @media (max-height: 560px) {
+    .pop-menu {
+      max-height: calc(100dvh - 220px - var(--safe-t) - var(--safe-b));
+      padding: 2px 4px;
+    }
+  }
+
   @media (max-height: 500px) {
     .plus-menu {
       max-height: calc(100dvh - 210px - var(--safe-t) - var(--safe-b));
@@ -6656,7 +6812,7 @@
     }
 
     .pop-menu {
-      max-height: calc(100dvh - 208px - var(--safe-t) - var(--safe-b));
+      max-height: calc(100dvh - 220px - var(--safe-t) - var(--safe-b));
       padding: 2px 4px;
     }
   }
