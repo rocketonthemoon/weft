@@ -3025,7 +3025,7 @@
           <div class="composer-right">
             {#if isWorking && isComposerEmpty}
               <button
-                class="btn btn-danger composer-stop-btn"
+                class="btn composer-stop-btn"
                 type="button"
                 onclick={handleStop}
                 disabled={stopping || thread.stopping || !canApprove}
@@ -3231,7 +3231,7 @@
         <div class="scope-actions">
           {#if isWorking}
             <button
-              class="btn btn-danger composer-stop-btn"
+              class="btn composer-stop-btn"
               type="button"
               onclick={handleStop}
               disabled={stopping || thread.stopping}
@@ -3983,6 +3983,21 @@
     height: 44px;
     padding: 0;
     flex: none;
+    background: var(--field);
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    color: var(--ink-hi);
+  }
+
+  .composer-stop-btn:hover:enabled,
+  .composer-stop-btn:active:enabled {
+    background: var(--hover-2);
+    border-color: var(--ink-hi);
+  }
+
+  .composer-stop-btn:disabled {
+    border-color: var(--edge-off);
+    color: var(--off);
   }
 
   .queue-send-btn,
