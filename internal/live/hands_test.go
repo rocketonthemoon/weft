@@ -6,12 +6,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
@@ -406,4 +410,246 @@ func TestAskQuestionGuardrails(t *testing.T) {
 	if !found {
 		t.Fatal("ask_question missing from tools/list")
 	}
+}
+
+func TestWeftStateV2(t *testing.T) {
+	d := newDeck(t, nil)
+	file(t, filepath.Join(d.dir, "app.weft"), "<div/>")
+	file(t, filepath.Join(d.dir, "designs", "home.weft"), "<div/>")
+	file(t, filepath.Join(d.dir, "node_modules", "ignored.weft"), "<div/>")
+
+	var got struct {
+		Folder      string            `json:"folder"`
+		KnownRoutes []string          `json:"knownRoutes"`
+		Pages       []string          `json:"pages"`
+		WindowOn    bool              `json:"windowOnline"`
+		Designs     []string          `json:"designs"`
+		BusyThreads int               `json:"busyThreads"`
+		ChecksState map[string]any    `json:"checksState"`
+		ActiveGoal  *struct {
+			Text string `json:"text"`
+		} `json:"activeGoal"`
+		Programs []struct {
+			ID       string `json:"id"`
+			Kind     string `json:"kind"`
+			Status   string `json:"status"`
+			ExitCode *int   `json:"exitCode"`
+		} `json:"programs"`
+		Terminals []struct {
+			ID string `json:"id"`
+		} `json:"terminals"`
+		Git *struct {
+			Branch string `json:"branch"`
+			Dirty  bool   `json:"dirty"`
+		} `json:"git"`
+	}
+	raw := d.ask("tool weft_state")
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("bad weft_state JSON: %v\n%s", err, raw)
+	}
+	if got.WindowOn {
+		t.Error("expected windowOnline=false without websocket window")
+	}
+	if !slices.Equal(got.KnownRoutes, got.Pages) {
+		t.Errorf("knownRoutes %v != pages alias %v", got.KnownRoutes, got.Pages)
+	}
+	wantDesigns := []string{"app.weft", "designs/home.weft"}
+	if !slices.Equal(got.Designs, wantDesigns) {
+		t.Errorf("designs = %v, want %v", got.Designs, wantDesigns)
+	}
+	if got.BusyThreads < 1 {
+		t.Errorf("expected busyThreads >= 1, got %d", got.BusyThreads)
+	}
+	if got.ChecksState == nil {
+		t.Error("missing checksState")
+	}
+	if got.ActiveGoal != nil {
+		t.Errorf("expected no activeGoal, got %+v", got.ActiveGoal)
+	}
+
+	// Verify windowOnline flips true when a window connects.
+	d.fakeWindow(func(what string, _ json.RawMessage) string {
+		if what == "open_pages" {
+			return `{"is":{"names":["/"]}}`
+		}
+		return `{"is":{}}`
+	})
+	raw = d.ask("tool weft_state")
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.WindowOn {
+		t.Error("expected windowOnline=true with websocket window connected")
+	}
+
+	// Verify exitCode: 0 is explicitly emitted for ended processes and kind is "program".
+	okCmd := "echo done; exit 0"
+	if runtime.GOOS == "windows" {
+		okCmd = "echo done & exit /b 0"
+	}
+	var st State
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Once", Command: okCmd, Pages: true},
+	}}, &st, 200)
+	until(t, d.s, "process ended", func(s State) bool { return len(s.Processes) == 1 && s.Processes[0].Status == ended })
+	raw = d.ask("tool weft_state")
+	d.has(raw, `"kind":"program"`, `"exitCode":0`)
+
+	// Verify cached git summary when a trusted git repo exists.
+	if _, err := exec.LookPath("git"); err == nil {
+		run := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = d.dir
+			cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		run("init", "-b", "main")
+		run("add", "notes.txt")
+		run("commit", "-m", "init")
+		file(t, filepath.Join(d.dir, "notes.txt"), "changed")
+		d.s.mu.Lock()
+		d.s.session.git.summary = nil
+		d.s.session.git.summaryAt = time.Time{}
+		d.s.mu.Unlock()
+		raw = d.ask("tool weft_state")
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Git == nil || !got.Git.Dirty || got.Git.Branch != "main" {
+			t.Errorf("unexpected git summary: %+v (raw: %s)", got.Git, raw)
+		}
+	}
+}
+
+func TestLastLinesAndAppOutput(t *testing.T) {
+	// >60 KiB must NOT silently drop the beginning (aligned with 256 KiB keepOutput).
+	startMark := "START_OF_100K_BUFFER"
+	buf100k := []byte(startMark + "\n" + strings.Repeat("x", 100<<10) + "\nEND_OF_100K_BUFFER\n")
+	got100k := lastLines(buf100k, 100)
+	if !strings.Contains(got100k, startMark) || !strings.Contains(got100k, "END_OF_100K_BUFFER") {
+		t.Errorf("lastLines dropped part of 100 KiB buffer (len=%d)", len(got100k))
+	}
+	if strings.Contains(got100k, "[truncated:") {
+		t.Errorf("unexpected truncation header for buffer <= 256 KiB")
+	}
+
+	// >256 KiB with multi-byte UTF-8 and ANSI escape sequences straddling the cut boundary.
+	var big strings.Builder
+	chunk := "\x1b[38;2;255;128;0mhéllo\x1b[0m \x1b]0;title\x07\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ 🚀\n"
+	for big.Len() < keepOutput+4096 {
+		big.WriteString(chunk)
+	}
+	for shift := range 48 {
+		padded := append(bytesRepeat('a', shift), []byte(big.String())...)
+		out := lastLines(padded, 200)
+		if !utf8.ValidString(out) {
+			t.Fatalf("shift %d produced invalid UTF-8", shift)
+		}
+		if !strings.HasPrefix(out, "[truncated: ") {
+			t.Fatalf("shift %d missing truncation header: %.60q", shift, out)
+		}
+		for _, bad := range []string{"38;2;", "255;128;0m", "]0;title", "]8;;", "https://example.com"} {
+			if strings.Contains(out, bad) {
+				t.Fatalf("shift %d leaked ANSI fragment %q", shift, bad)
+			}
+		}
+	}
+
+	// Test app_output grep, sinceBytes cursor, and noProgram listing both programs and terminals.
+	d := newDeck(t, nil)
+	d.access(agent.Full)
+	exe, _ := os.Executable()
+	var st State
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Web", Command: quote(exe) + " an-app", Pages: true},
+	}}, &st, 200)
+	progID := st.Processes[0].ID
+	until(t, d.s, "web runs", func(s State) bool { return s.App != "" })
+
+	// Open an agent terminal so noProgram should list both progID and termID.
+	termOut := d.ask(`tool terminal {"text":"echo term-ok"}`)
+	termID := regexp.MustCompile(`Terminal (\w+)\.`).FindStringSubmatch(termOut)[1]
+	d.has(d.ask(`tool app_output {"id":"missing-id"}`), "There is no such program", progID, termID)
+
+	// Seed deterministic output to test grep and sinceBytes cursor.
+	d.s.mu.Lock()
+	p := d.s.session.procs[0]
+	p.past = []byte("line one\nERROR alpha\ninfo beta\nwarning gamma\n")
+	p.printed = len(p.past)
+	d.s.mu.Unlock()
+
+	first := d.ask(`tool app_output {"id":"` + progID + `","grep":"error"}`)
+	d.has(first, "ERROR alpha", "nextBytes=")
+	if strings.Contains(first, "info beta") {
+		t.Errorf("grep did not filter out non-matching line: %q", first)
+	}
+	m := regexp.MustCompile(`nextBytes=(\d+)`).FindStringSubmatch(first)
+	if m == nil {
+		t.Fatalf("missing nextBytes in %q", first)
+	}
+	cursor := m[1]
+
+	// Append new lines and fetch incrementally with sinceBytes.
+	d.s.mu.Lock()
+	extra := []byte("fresh line\nERROR second\n")
+	p.past = append(p.past, extra...)
+	p.printed += len(extra)
+	d.s.mu.Unlock()
+
+	inc := d.ask(`tool app_output {"id":"` + progID + `","sinceBytes":` + cursor + `}`)
+	d.has(inc, "fresh line", "ERROR second")
+	if strings.Contains(inc, "ERROR alpha") {
+		t.Errorf("sinceBytes returned old output: %q", inc)
+	}
+
+	// If cursor is behind evicted ring buffer base, report omitted bytes.
+	d.s.mu.Lock()
+	p.printed += 500
+	d.s.mu.Unlock()
+	evicted := d.ask(`tool app_output {"id":"` + progID + `","sinceBytes":10}`)
+	d.has(evicted, "bytes omitted since offset 10")
+}
+
+func bytesRepeat(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
+}
+
+func TestAppRunTimeoutAndFastFail(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell timing test")
+	}
+	oldWait, oldPoll := settledWait, settledPoll
+	settledWait = 600 * time.Millisecond
+	settledPoll = 25 * time.Millisecond
+	t.Cleanup(func() { settledWait, settledPoll = oldWait, oldPoll })
+
+	d := newDeck(t, nil)
+	d.access(agent.Full)
+
+	// Timeout includes recent log tail of the still-starting process.
+	var st State
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Slow", Command: "echo BOOTING_SLOWLY; sleep 30", Pages: true},
+	}}, &st, 200)
+	out := d.ask(`tool app_run {"do":"restart"}`)
+	d.has(out, "It is still starting", "BOOTING_SLOWLY")
+
+	// Fast-fail when one process exits nonzero while another is still starting.
+	d.call("POST", "/live/run", map[string]any{"project": json.Number(d.project), "processes": []runplan.Process{
+		{Name: "Slow", Command: "echo STILL_WAITING; sleep 30", Pages: true},
+		{Name: "Crash", Command: "echo EARLY_BOOM; exit 7", Pages: true},
+	}}, &st, 200)
+	settledWait = 10 * time.Second
+	start := time.Now()
+	out = d.ask(`tool app_run {"do":"restart"}`)
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("app_run did not fast-fail on early exit (took %v)", took)
+	}
+	d.has(out, "no: ", "exit 7", "EARLY_BOOM")
 }

@@ -27,12 +27,26 @@ type git struct {
 	seen   bool
 	repo   gitcli.Repo // as it was found last; guarded by Server.mu
 	found  time.Time
-	asked  string // what canAsk and remote were worked out for
-	when   time.Time
-	remote string
-	canAsk bool
-	thrown []discarded  // since the last commit; the last one comes back first
-	gone   atomic.Int32 // how many files that was; 0 if there is none
+	asked       string // what canAsk and remote were worked out for
+	when        time.Time
+	remote      string
+	canAsk      bool
+	summary     *gitSummary // lightweight cached summary for weft_state; guarded by Server.mu
+	summaryAt   time.Time
+	summaryBusy atomic.Bool
+	thrown      []discarded  // since the last commit; the last one comes back first
+	gone        atomic.Int32 // how many files that was; 0 if there is none
+}
+
+// gitSummary is a lightweight snapshot of repository state for weft_state.
+type gitSummary struct {
+	Branch    string `json:"branch"`
+	Dirty     bool   `json:"dirty"`
+	Staged    int    `json:"staged,omitempty"`
+	Changed   int    `json:"changed,omitempty"`
+	Conflicts int    `json:"conflicts,omitempty"`
+	Ahead     int    `json:"ahead,omitempty"`
+	Behind    int    `json:"behind,omitempty"`
 }
 
 type discarded struct {
@@ -117,7 +131,7 @@ func (s *Server) openGit(ctx context.Context, ss *session, change bool) (r *gitc
 		}
 		done = func() {
 			s.mu.Lock()
-			ss.git.asked, ss.git.found = "", time.Time{} // the next look asks anew
+			ss.git.asked, ss.git.found, ss.git.summaryAt = "", time.Time{}, time.Time{} // the next look asks anew
 			s.mu.Unlock()
 			ss.git.mu.Unlock()
 		}
