@@ -39,6 +39,7 @@
   import { nameOf, Webs } from "./webs.svelte.ts";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
+  import TrashView from "./TrashView.svelte";
   import Images from "./Images.svelte";
   import RunView from "./RunView.svelte";
   import type { Chosen } from "./ChecksList.svelte";
@@ -505,8 +506,10 @@
   const shown = (name: string) => canvas.frames.find((f) => f.name === name)?.path ?? "";
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
-  let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git">("canvas"); // the view beside the canvas
+  let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git" | "trash">("canvas"); // the view beside the canvas
   type Left = typeof left;
+  let trashCount = $state(0);
+  let trashTurn = 0;
 
   let saves = $state(0);
   let follow = $state(false);
@@ -825,7 +828,7 @@
     left = what;
     showPane("left", true);
   }
-  const names = $derived<Record<Left, string>>({ files: "Files", search: "Search", images: "Images", run: "Run", git: "Source Control", canvas: home ? "No folder open" : "Pages" });
+  const names = $derived<Record<Left, string>>({ files: "Files", search: "Search", images: "Images", run: "Run", git: "Source Control", trash: "Trash", canvas: home ? "No folder open" : "Pages" });
   /** What each view says while no project is open. */
   const nothing: Record<Left, string> = {
     canvas: "Open a project folder. weft reads how it starts, and your agent helps where it can't tell.",
@@ -834,7 +837,20 @@
     images: "Open a project folder to see its images and where they are used.",
     run: "Open a project folder to see what it runs, and to start or stop it.",
     git: "Open a project folder to see its branch and what changed.",
+    trash: "Open a project folder to see and restore deleted files.",
   };
+  $effect(() => {
+    void [project?.id, saves, git.thrown, agents.busy];
+    untrack(() => {
+      const id = project?.id;
+      if (!id) { trashCount = 0; return; }
+      const n = ++trashTurn;
+      code.past<{ path: string; sum: string }[]>("history/gone", {}).then(
+        (l) => { if (project?.id === id && n === trashTurn) trashCount = l.length; },
+        () => {},
+      );
+    });
+  });
   /** Like in other editors: the view that is open already shuts. */
   const writing = $derived(!!draft.text.trim());
   $effect(() => { if (writing && checks?.set && project?.id) core.readyChecks(project.id).catch(() => {}); });
@@ -2684,6 +2700,7 @@
     can(project, "Bottom pane", "layout-panel", toggleTerminal);
     can(!home, "Right pane", "layout-sidebar-right", () => showPane("right", !agentShown));
     for (const [to, icon] of [["canvas", "browser"], ["files", "files"], ["images", "file-media"], ["run", "run-all"], ["git", "source-control"]] as [Left, string][]) can(inFiles, `Show ${names[to]}`, icon, () => openLeft(to), true);
+    can(inFiles, "Open Trash", "trash", () => openLeft("trash"));
     for (const a of pages ? canvas.artboards : []) can(true, `Show the page ${a.path}`, "browser", () => { byHand = true; toCanvas(); show(a); }, true);
     for (const p of recent) can(true, `Open ${p.name}`, "folder", () => openProject(p.folder), true);
     for (const t of webs.tabs) can(true, `Show the web page ${nameOf(t)}`, "globe", () => bring(`web ${t.id}`), true);
@@ -2979,12 +2996,13 @@
     <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
     <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control{git.count ? `, ${git.count} changed` : ''}" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i></button>
+    <button aria-label="Trash{trashCount ? `, ${trashCount} ${trashCount === 1 ? 'item' : 'items'}` : ''}" title="Trash{trashCount ? ` (${trashCount})` : ''}" aria-pressed={leftShown && left === "trash"} disabled={!project && !home} onclick={() => rail("trash")}><i aria-hidden="true" class="codicon codicon-trash"></i>{#if trashCount}<span class="badge">{trashCount > 99 ? "99+" : trashCount}</span>{/if}</button>
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
   <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
-      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} />{/key}
+      {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} ongone={(n) => (trashCount = n)} />{/key}
     {:else if left === "search" && project}
       {#key project.id}<SearchView {search} focus={searches} fresh={[built, saves, agents.look, agents.busy]} onopen={openFile} onpage={(f, id) => showOnPage(f, id).catch(fail)} onerror={fail} onnote={say} />{/key}
     {:else if left === "images" && project}
@@ -2996,6 +3014,8 @@
     {:else if left === "git" && project}
       {#key project.id}<SourceControl {git} agent={agents.agent?.id ?? ""} unsaved={code.dirty.map((t) => t.path)} shown={shownDiff} onshow={(d) => { diffTab = d; bring("changes"); }} onopen={openChanged}
         onrequest={() => (asking = true)} onsolve={askToSolve} typing={committing} onagent={() => openSettings("agents")} onerror={fail} onnote={say} />{/key}
+    {:else if left === "trash" && project}
+      {#key project.id}<TrashView {code} project={project.name} fresh={[saves, git.thrown, agents.look, agents.busy]} onwrote={wrote} onerror={fail} onnote={say} oncount={(n) => (trashCount = n)} />{/key}
     {:else}
     {#if home}
     <h2>{names[left]}</h2>

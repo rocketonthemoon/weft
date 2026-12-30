@@ -114,12 +114,13 @@ test("a file that was discarded comes back", async () => {
   await win.locator(".row", { hasText: "new.txt" }).hover();
   await win.getByRole("button", { name: "Discard the changes to web/new.txt" }).click();
   await until(() => !existsSync(full("web/new.txt")), "it is gone");
-  await button("Files").click();
-  await win.getByText("Deleted in weft").waitFor();
+  await win.getByRole("button", { name: /^Trash/ }).click();
+  await win.getByText("web/new.txt").waitFor();
   await shoot("deleted");
   await button("Bring web/new.txt back").click();
   await until(() => read("web/new.txt") === "never committed\n", "it is back");
-  await win.getByText("Deleted in weft").waitFor({ state: "detached" });
+  await win.getByText("Trash is empty").waitFor();
+  await win.getByRole("button", { name: /^Files/ }).click();
 });
 
 test("a file that is protected stays as it is, and weft says why", { skip: process.getuid?.() === 0 && "root may write everything" }, async () => {
