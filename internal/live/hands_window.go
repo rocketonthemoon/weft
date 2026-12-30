@@ -12,7 +12,7 @@ import (
 // The canvas, its pages and the panes live in the window. So the core asks the window to do what an agent wants there.
 
 // takes is how long the window has to say that it heard.
-// errandExecTimeout is the hard deadline after the window acknowledges an errand so a stalled WebView never hangs forever.
+// errandExecTimeout bounds remote errands (e.g. screenshots) after ack without cutting off multi-step agent page actions.
 var (
 	takes             = 10 * time.Second
 	errandExecTimeout = 25 * time.Second
@@ -89,7 +89,9 @@ func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what st
 				default:
 				}
 			}
-			late.Reset(errandExecTimeout)
+			if by == "remote" {
+				late.Reset(errandExecTimeout)
+			}
 		case <-late.C:
 			return noWindow
 		case <-ctx.Done():
