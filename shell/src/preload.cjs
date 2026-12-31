@@ -34,6 +34,13 @@ const { contextBridge, ipcRenderer } = require("electron");
       keepDraftNow: (folder, text) => ipcRenderer.sendSync("keep-draft-now", folder, text),
       readDraft: (folder) => ipcRenderer.invoke("read-draft", folder),
       chooseFolder: () => ipcRenderer.invoke("choose-folder"),
+      takeLaunchFolder: () => ipcRenderer.invoke("take-launch-folder"),
+      onOpenFolder(fn) {
+        ipcRenderer.on("open-folder", (_, folder) => fn(folder));
+      },
+      cliStatus: () => ipcRenderer.invoke("cli-status"),
+      installCli: () => ipcRenderer.invoke("install-cli"),
+      uninstallCli: () => ipcRenderer.invoke("uninstall-cli"),
       newer: () => ipcRenderer.invoke("newer"),
       getNewer: () => ipcRenderer.invoke("get-newer"),
       openPage: (address) => ipcRenderer.invoke("open-page", address),

@@ -6,6 +6,7 @@ import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/pro
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getCliStatus, installCli, resolveLaunchFolder, uninstallCli } from "./cli-install.mjs";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
 import { capturePage, film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
@@ -277,7 +278,9 @@ async function start() {
   });
   // weft's own page ran out of memory or broke. The core still has the project and what runs.
   let broke = 0;
+  win.webContents.on("did-start-loading", () => { rendererReady = false; });
   win.webContents.on("render-process-gone", (_, { reason }) => {
+    rendererReady = false;
     if (reason === "clean-exit") return;
     say(`the window broke: ${reason}`);
     if (Date.now() - broke > 30_000) win.reload();
@@ -1267,6 +1270,28 @@ function hurry() {
   setTimeout(() => { ending = false; }, 60_000); // another program can stop a shutdown
 }
 
+let pendingFolder = resolveLaunchFolder(process.argv, { cwd: process.cwd(), isPackaged: app.isPackaged });
+let rendererReady = false;
+ipcMain.handle("take-launch-folder", (e) => {
+  if (!fromWeft(e)) return "";
+  rendererReady = true;
+  const folder = pendingFolder;
+  pendingFolder = "";
+  return folder;
+});
+ipcMain.handle("cli-status", (e) => (fromWeft(e) ? getCliStatus() : null));
+ipcMain.handle("install-cli", (e) => (fromWeft(e) ? installCli() : null));
+ipcMain.handle("uninstall-cli", (e) => (fromWeft(e) ? uninstallCli() : null));
+
+async function installCliFromMenu() {
+  try {
+    const res = await installCli();
+    await dialog.showMessageBox(win, { type: "info", message: "Installed 'weft' command", detail: res.message, buttons: ["OK"] });
+  } catch (err) {
+    dialog.showErrorBox("Could not install 'weft' command", String(err?.message ?? err));
+  }
+}
+
 ipcMain.handle("choose-folder", async (e) => {
   if (!fromWeft(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: "Choose the folder of the project", properties: ["openDirectory", "createDirectory"] });
@@ -1308,10 +1333,21 @@ else {
       { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
     { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
-    { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+    { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Install 'weft' Command…", click: () => { installCliFromMenu().catch((e) => say(`cli: ${e?.message ?? e}`)); } }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
   ]));
   protocol.registerSchemesAsPrivileged([film]);
-  app.on("second-instance", () => { win?.show(); win?.focus(); });
+  app.on("second-instance", (_, commandLine, workingDirectory) => {
+    const folder = resolveLaunchFolder(commandLine, { cwd: workingDirectory || process.cwd(), isPackaged: app.isPackaged });
+    if (folder) {
+      if (rendererReady && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.mainFrame.send("open-folder", folder);
+      } else {
+        pendingFolder = folder;
+      }
+    }
+    win?.show();
+    win?.focus();
+  });
   app.whenReady().then(() => {
     log.writeAsync("weft", `ready after ${Math.round(performance.now())} ms`);
     // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.
