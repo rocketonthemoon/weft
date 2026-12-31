@@ -296,7 +296,7 @@ func plural(n int) string {
 }
 
 func (s *Server) motionTools() {
-	add(s, "page_motion", "Capture page motion", looks, "Motion sheet & CSS/WAAPI timeline (frames 2-12, <=5000ms, slow 1-10x).", nil,
+	add(s, "page_motion", "Capture page motion", looks, "Motion sheet & timeline.", nil,
 		func(ctx context.Context, u use, in motionInput) (tools.Result, error) {
 			plan, err := planMotion(in)
 			if err != nil {

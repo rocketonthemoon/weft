@@ -54,6 +54,7 @@ func TestEveryToolAsks(t *testing.T) {
 		{"page_do", `{"steps":[{"do":"click","element":"a"}]}`, usual},
 		{"page_run", `{"code":"1"}`, danger},
 		{"page_variations", `{"action":"list"}`, usual},
+		{"page_motion", `{}`, looks},
 		{"app_output", `{"id":"x"}`, looks},
 		{"app_run", `{"do":"restart"}`, usual},
 		{"check_run", `{}`, usual},

@@ -23,19 +23,19 @@ type seen struct {
 }
 
 type onPage struct {
-	Page string `json:"page,omitempty" about:"path; default: last"`
+	Page string `json:"page,omitempty" about:"path"`
 }
 
 // step is one thing that an agent does on a page.
 type step struct {
-	Do       string `json:"do" one:"click|double|hover|rightClick|drag|wheel|type|add|keys|choose|scroll|expect" about:"type replaces, add appends"`
-	Element  string `json:"element,omitempty" about:"id from page_read"`
-	Selector string `json:"selector,omitempty" about:"CSS selector"`
-	Role     string `json:"role,omitempty" about:"with text: target role"`
-	Text     string `json:"text,omitempty" about:"value, keys, option, dir, or assert text"`
-	To       string `json:"to,omitempty" about:"drag target"`
+	Do       string `json:"do" one:"click|double|hover|rightClick|drag|wheel|type|add|keys|choose|scroll|expect"`
+	Element  string `json:"element,omitempty" about:"id"`
+	Selector string `json:"selector,omitempty" about:"CSS"`
+	Role     string `json:"role,omitempty" about:"role"`
+	Text     string `json:"text,omitempty"`
+	To       string `json:"to,omitempty" about:"target"`
 	Expect   string `json:"expect,omitempty" one:"visible|gone|url|count|noErrors"`
-	Count    *int   `json:"count,omitempty" about:"for expect:count"`
+	Count    *int   `json:"count,omitempty"`
 }
 
 const mostSteps = 30
