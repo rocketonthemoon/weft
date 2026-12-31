@@ -375,7 +375,8 @@ function followFrames() {
     } else if (m?.kind === "hover") {
       if (agentHands.acts(k.name)) return;
       const b = where(m.box);
-      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
+      const pb = where(m.parentBox);
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, parentBox: pb, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
     } else if (m?.kind === "pins" && Array.isArray(m.pins)) {

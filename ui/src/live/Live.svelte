@@ -20,6 +20,8 @@
   import DrawLayers from "./DrawLayers.svelte";
   import DrawPanel from "./DrawPanel.svelte";
   import { Design, type Shown as OnlyShown } from "./design.svelte.ts";
+  import { measureSpacing, referenceRect } from "./measure.ts";
+  import SpacingGuides from "./SpacingGuides.svelte";
   import Layers from "./Layers.svelte";
   import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
@@ -1954,7 +1956,7 @@
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
     const told = performance.now();
-    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, place: m.place } : null;
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, parentBox: m.parentBox, place: m.place } : null;
     if (!design.over && next) design.over = next;
     // After a page loads again, a name can still count as pointed at. What the page itself felt since then is right.
     else hoverTimer = window.setTimeout(() => { if (!onTag() || (next && entered < told)) design.over = next; }, next ? 90 : 300);
@@ -1998,7 +2000,7 @@
         hoverDue = 0;
         const m = hoverLast;
         hoverLast = null;
-        if (!m || (!choosing && !commenting) || taking || mark) return;
+        if (!m || (!choosing && !commenting && !measuring) || taking || mark) return;
         hoverBusy = true;
         try { await underHover(m); } finally { hoverBusy = false; if (hoverLast) void under(hoverLast, false); }
       });
@@ -2022,8 +2024,8 @@
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return void (design.over = null);
-    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
-    if (!o || !choosing && !commenting || taking || mark) return;
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; parentBox?: core.Rect; place: number[] } | null;
+    if (!o || !choosing && !commenting && !measuring || taking || mark) return;
     design.over = { frame: frame.name, ...o };
   }
   $effect(() => () => cancelAnimationFrame(hoverDue));
@@ -2888,6 +2890,15 @@
   // With many pages, the small ones rest: a picture is in their place.
   let pointed = $state(""); // the page that the pointer went to
   const everyone = $derived(taking || closeUp || choosing || altHeld || commenting); // any page may be needed
+  const canMeasure = $derived(choosing || commenting || (side === "design" && agentShown));
+  const measuring = $derived(altHeld && !taking && !mark && canMeasure);
+  const spacing = $derived.by(() => {
+    if (!measuring || !design.over) return null;
+    const o = design.over;
+    const selected = design.id && design.frame === o.frame ? design.boxes.find((b) => b.id === design.id) ?? null : null;
+    const target = referenceRect(o.box, selected, o.parentBox);
+    return target ? measureSpacing(o.box, target, 1) : null;
+  });
   const seen = () => {
     const v = view?.getBoundingClientRect();
     const workedSet = new Set(worked);
@@ -3184,30 +3195,38 @@
             {/if}
           {/if}
         {/each}
-        {#if design.id && design.boxes.length && !altHeld && !taking}
+        {#if design.id && design.boxes.length && (!altHeld || measuring) && !taking}
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
               {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} class:others={design.touched.includes(b.id)} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
             </div>
             {@const b = design.boxes.find((x) => x.id === design.id)}
-            {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
+            {#if b && !measuring && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark && (choosing || commenting || (side === "design" && agentShown))}
+        {#if design.over && design.over.id !== design.id && (!altHeld || measuring) && !taking && !mark && canMeasure}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small while using the app, neither the box nor the tag should get in the way. -->
-            {#if !choosing && !commenting}
-              <!-- Each name is its own button: one that jumps to another place would say that the pointer left it. -->
-              {#key `${o.frame} ${o.id}`}
-                <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (entered = performance.now())} onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{calledOf(o)}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
-              {/key}
-            {:else}
-              <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{calledOf(o)}</span>
+            {#if !measuring}
+              {#if !choosing && !commenting}
+                <!-- Each name is its own button: one that jumps to another place would say that the pointer left it. -->
+                {#key `${o.frame} ${o.id}`}
+                  <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (entered = performance.now())} onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{calledOf(o)}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+                {/key}
+              {:else}
+                <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{calledOf(o)}</span>
+              {/if}
             {/if}
+          {/if}
+        {/if}
+        {#if spacing && design.over}
+          {@const a = place(design.over.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><SpacingGuides measurement={spacing} /></div>
           {/if}
         {/if}
         {#if !taking && turnShots.on && turnShots.pair}
@@ -3245,9 +3264,9 @@
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
       </div>
-      {#if altHeld && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
-      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
-      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
+      {#if altHeld && !choosing && !commenting && canvas.artboards.length}<div class="layer" onpointermove={measuring ? (e) => under(e).catch(fail) : undefined} onpointerleave={measuring ? () => (design.over = null) : undefined} onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
+      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
+      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />

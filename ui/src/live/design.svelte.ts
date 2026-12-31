@@ -32,7 +32,7 @@ export class Design {
   scope = $state<"all" | "one">("all");
   look = $state.raw<Look | null>(null);
   boxes = $state.raw<Box[]>([]);
-  over = $state.raw<{ frame: string; id: number; label: string; box: Rect; place?: number[] } | null>(null);
+  over = $state.raw<{ frame: string; id: number; label: string; box: Rect; parentBox?: Rect; place?: number[] } | null>(null);
   colours = $state.raw<Colour[]>([]);
   saving = $state.raw<Saving | null>(null);
   waiting = $state.raw<Shown[]>([]); // changes of the chosen element that are only on the page

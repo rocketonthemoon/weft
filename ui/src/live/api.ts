@@ -25,7 +25,7 @@ export type PageMessage =
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "fullscreen"; name: ""; on: boolean }
-  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; place?: number[] }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; parentBox?: Rect; place?: number[] }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name?: ""; done: number; total: number }
