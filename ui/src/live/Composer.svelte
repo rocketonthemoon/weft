@@ -9,6 +9,7 @@
   import Marks from "./Marks.svelte";
 
   import { many } from "./usage.ts";
+  import { AIM_GUARD_MS, LateStop, toAimRect, type AimRect } from "./aim.ts";
 
   let { agents, draft = $bindable(), pages, activePage = "", onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
     agents: Agents; draft: Request; pages: string[]; activePage?: string;
@@ -308,7 +309,7 @@
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
       if (!yes) return;
       e.preventDefault();
-      if (e.repeat || Date.now() - came < 500) return; // it was meant for the question before, or for none
+      if (e.repeat || Date.now() - came < AIM_GUARD_MS) return; // it was meant for the question before, or for none
       onanswer(yes.id).catch(onerror);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -394,6 +395,49 @@
   }
 
   const starts = $derived(t?.status === "starting" && !!t.queue.length);
+  const stopShown = $derived(
+    (no || free) && hasReply
+      ? isQuestion && (agents.busy || agents.checking || starts)
+      : (agents.busy || agents.checking || starts) && empty,
+  );
+  const lateStop = new LateStop();
+  let stopBtn = $state<HTMLButtonElement | undefined>();
+  let lastStopRect: AimRect | null = null;
+  let wasStopShown = false;
+  $effect.pre(() => {
+    const shown = stopShown;
+    if (wasStopShown && !shown) {
+      const r = stopBtn?.isConnected ? stopBtn.getBoundingClientRect() : lastStopRect;
+      lateStop.noteStopGone(r ? toAimRect(r) : null, Date.now());
+      lastStopRect = null;
+    } else if (!wasStopShown && shown) {
+      lateStop.clear();
+    }
+    wasStopShown = shown;
+  });
+  $effect(() => {
+    const el = stopBtn;
+    if (!el) return;
+    const record = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) lastStopRect = toAimRect(r);
+    };
+    record();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(record) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", record, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", record);
+    };
+  });
+  function sendClick(e: MouseEvent, now = false) {
+    if (lateStop.shouldIgnoreEvent(e, Date.now())) {
+      e.preventDefault();
+      return;
+    }
+    void send(now);
+  }
   // The agent's own settings: how it asks goes with when weft asks, the rest is for the model.
   const offered = $derived((t?.options ?? []).filter((o) => o.values?.length > 1));
   const mode = $derived(offered.find((o) => o.category === "mode"));
@@ -424,7 +468,7 @@
   let preloadKey = "";
   let preloadState = $state<"idle" | "loading" | "failed">("idle");
   let preloadSeq = 0;
-  $effect(() => { void agents.open; void agents.project; clearHint(); opened = ""; });
+  $effect(() => { void agents.open; void agents.project; clearHint(); opened = ""; lateStop.clear(); lastStopRect = null; });
   $effect(() => {
     const key = agents.project && agents.agent ? `${agents.project}:${agents.agent.id}` : "";
     if (key !== preloadKey) {
@@ -565,16 +609,16 @@
     <span class="space"></span>
     {#if (no || free) && hasReply}
       {#if isQuestion && (agents.busy || agents.checking || starts)}
-        <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+        <button bind:this={stopBtn} class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
       {/if}
       <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
-      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+      <button bind:this={stopBtn} class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else if agents.busy && !empty && !asks.length}
       <button class="words" disabled={sending} title={`Wait for ${name} to finish (Enter)`} onclick={() => send(false)}>Queue</button>
-      <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
+      <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={(e) => sendClick(e, true)}>Interrupt &amp; send</button>
     {:else}
-      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={() => send()}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
+      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={(e) => sendClick(e)}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}
   </div>
   </div>

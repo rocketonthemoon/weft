@@ -7,6 +7,7 @@
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
+  import { AimGuard } from "./aim.ts";
 
   let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string) => void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
@@ -62,6 +63,70 @@
   const opens = $derived(!tool.choices && (!!tool.output || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
+
+  // Guard approve/allow buttons against accidental pointer clicks right after mount or layout shift.
+  const aimGuard = new AimGuard();
+  let askEl = $state<HTMLElement | undefined>();
+  let settled = $state(false);
+  let settleTimer = 0;
+  const guardKey = $derived(tool.choices?.length && !tool.question ? `${tool.id}:${tool.choices.map((c) => c.id).join(",")}` : "");
+  function clearSettleTimer() {
+    if (settleTimer) {
+      window.clearTimeout(settleTimer);
+      settleTimer = 0;
+    }
+  }
+  function scheduleSettle(ms: number) {
+    clearSettleTimer();
+    settled = ms <= 0;
+    if (ms > 0) {
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        const left = aimGuard.remainingMs(Date.now());
+        if (left > 0) scheduleSettle(left);
+        else settled = true;
+      }, ms);
+    }
+  }
+  function guardApprove(e: MouseEvent, fn: () => void) {
+    const now = Date.now();
+    const rect = askEl?.getBoundingClientRect() ?? null;
+    if (aimGuard.shouldBlockEvent(e, now, rect)) {
+      e.preventDefault();
+      e.stopPropagation();
+      scheduleSettle(aimGuard.remainingMs(now));
+      return;
+    }
+    fn();
+  }
+  $effect(() => {
+    const el = askEl;
+    const key = guardKey;
+    if (!el || !key) {
+      clearSettleTimer();
+      settled = true;
+      return;
+    }
+    const readRect = () => el.getBoundingClientRect();
+    aimGuard.mount(readRect(), Date.now());
+    scheduleSettle(aimGuard.remainingMs());
+    const checkShift = () => {
+      const now = Date.now();
+      if (aimGuard.noteRect(readRect(), now)) scheduleSettle(aimGuard.remainingMs(now));
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(checkShift) : null;
+    ro?.observe(el);
+    if (el.parentElement) ro?.observe(el.parentElement);
+    const scroller = el.closest(".thread");
+    scroller?.addEventListener("scroll", checkShift, { passive: true });
+    window.addEventListener("resize", checkShift, { passive: true });
+    return () => {
+      clearSettleTimer();
+      ro?.disconnect();
+      scroller?.removeEventListener("scroll", checkShift);
+      window.removeEventListener("resize", checkShift);
+    };
+  });
 </script>
 
 {#if tool.questionFallback}
@@ -115,7 +180,7 @@
   </div>
 {:else if tool.choices?.length}
   <!-- What the agent asks lies over everything around it. -->
-  <div class="cards asks">
+  <div class="cards asks" bind:this={askEl} data-settled={settled ? "true" : "false"}>
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
     {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
@@ -131,11 +196,12 @@
     {#if tool.outside || tool.why}<p class="why">{#if tool.outside}<strong>This leaves the agent's own sandbox.</strong>{" "}{/if}{#if tool.why}It says: “{tool.why}”{/if}</p>{/if}
     <div class="ask" role="group" aria-label="The agent asks">
       {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
-        <button title={c.name + keys(c.kind)} onclick={() => onanswer(c.id)}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
+        {@const guarded = !c.kind.startsWith("reject")}
+        <button class:settling={guarded && !settled} title={c.name + keys(c.kind)} onclick={(e) => (guarded ? guardApprove(e, () => onanswer(c.id)) : onanswer(c.id))}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
       {/each}
     </div>
-    {#if always}<p><button class="always" title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={() => onanswer(always.id)}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
-    {#if canAllowTurn}<p><button class="always" title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={() => onallowturn?.(allowOnceChoice!.id)}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
+    {#if always}<p><button class="always" class:settling={!settled} title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={(e) => guardApprove(e, () => onanswer(always.id))}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if canAllowTurn}<p><button class="always" class:settling={!settled} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}
@@ -220,8 +286,10 @@
   .asks .more { border-top: 1px solid var(--line-2); }
   .ask { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 20px; }
   .ask:has(kbd) { row-gap: 26px; }
-  .ask button { position: relative; flex: 1 1 130px; min-height: 32px; padding: 3px 11px; border: 1px solid var(--ink-hi); border-radius: 2px; color: var(--ink-hi); font-weight: 600; white-space: normal; }
+  .ask button { position: relative; flex: 1 1 130px; min-height: 32px; padding: 3px 11px; border: 1px solid var(--ink-hi); border-radius: 2px; color: var(--ink-hi); font-weight: 600; white-space: normal; transition: opacity 150ms ease-out; }
   .ask button:hover { background: var(--blue); color: var(--on); }
+  .ask button.settling, .always.settling { opacity: 0.65; }
+  @media (prefers-reduced-motion: reduce) { .ask button, .always { transition: none; } }
   kbd { position: absolute; left: 0; right: 0; top: calc(100% + 5px); font: 11px/19px var(--mono); color: var(--ink-2); pointer-events: none; }
   .ask:not(:has(kbd)) { margin-bottom: 6px; }
   :global(.low) .ask { margin-block: 4px 0; }
@@ -229,7 +297,7 @@
   :global(.low) .ask kbd { display: none; }
   :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
-  .always { white-space: normal; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; }
+  .always { white-space: normal; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; transition: opacity 150ms ease-out; }
   code { font: 12px var(--mono); color: var(--ink); }
   .line.subtle { opacity: 0.72; }
   .qhint { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
