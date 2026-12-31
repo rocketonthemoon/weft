@@ -160,12 +160,54 @@ func checkCSRF(r *http.Request, trustedTailscaleHost string) bool {
 	return checkSameOrigin(r, trustedTailscaleHost)
 }
 
+// ExtractBearer reads only an Authorization: Bearer <token> credential (never a cookie), or "" if there is none.
+func ExtractBearer(r *http.Request) string {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return ""
+}
+
+// HostAllowed reports whether a request's Host header (host or host:port) names this listener and nothing else:
+// a loopback name or IP on the bound port, or the one configured Tailscale DNS name (bare, on the bound port, or on 443
+// as Tailscale Serve sends it). It defeats DNS rebinding: an attacker's hostname never matches.
+func HostAllowed(hostport string, boundPort int, tailscaleHost string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostport))
+	if h == "" {
+		return false
+	}
+	name, port := h, ""
+	if n, p, err := net.SplitHostPort(h); err == nil {
+		name, port = n, p
+	} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		name = h[1 : len(h)-1]
+	} else if strings.Contains(h, ":") && net.ParseIP(h) == nil {
+		return false // a malformed host:port
+	}
+	if ts := strings.TrimSuffix(strings.TrimSpace(strings.ToLower(tailscaleHost)), "."); ts != "" && strings.TrimSuffix(name, ".") == ts {
+		return port == "" || port == "443" || port == strconv.Itoa(boundPort)
+	}
+	if port != strconv.Itoa(boundPort) {
+		return false
+	}
+	if name == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(name)
+	return ip != nil && ip.IsLoopback() && !ip.IsUnspecified()
+}
+
+// IsTailscaleFunnel reports whether the request came through Tailscale Funnel (the public internet) rather than
+// through Tailscale Serve (the tailnet only). Funnel marks every request with Tailscale-Funnel-Request.
+func IsTailscaleFunnel(r *http.Request) bool {
+	_, ok := r.Header[http.CanonicalHeaderKey("Tailscale-Funnel-Request")]
+	return ok
+}
+
 // extractToken reads a device token from Authorization: Bearer <token> or the weft_remote_session cookie.
 func extractToken(r *http.Request) string {
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		if tok := strings.TrimSpace(auth[7:]); tok != "" {
-			return tok
-		}
+	if tok := ExtractBearer(r); tok != "" {
+		return tok
 	}
 	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
 		return c.Value

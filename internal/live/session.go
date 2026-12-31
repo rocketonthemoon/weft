@@ -402,6 +402,7 @@ func (s *Server) stop(r *http.Request) (any, error) {
 
 // Close stops everything that runs.
 func (s *Server) Close() {
+	s.closeExternalMCP()
 	if s.remote != nil {
 		s.remote.Close()
 	}
