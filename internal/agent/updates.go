@@ -241,6 +241,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
+			if words := t.said(name); words != "" {
+				x.Words, x.Weft = words, name
+			}
 		}
 	} else {
 		x.weft, x.Words = "", ""
