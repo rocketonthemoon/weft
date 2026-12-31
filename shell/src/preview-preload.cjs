@@ -139,6 +139,7 @@ contextBridge.executeInMainWorld({ func: () => {
     }
   }, { capture: true, passive: true });
   addEventListener("keyup", (e) => { if (e.isTrusted && e.key === "Alt") hold(false); }, { capture: true, passive: true });
+  addEventListener("blur", () => hold(false), { passive: true });
   // The page scrolls first. What it can't use moves the canvas; with Ctrl or Command it zooms.
   const wheel = (e) => {
     if (!e.isTrusted || e.defaultPrevented) return;
@@ -1578,6 +1579,10 @@ function editor(say) {
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   };
+  const parentBox = (el) => {
+    const p = el?.parentElement;
+    return p && p !== document.documentElement ? box(p) : undefined;
+  };
   const place = (el) => {
     const way = [];
     for (let e = el; e.parentElement; e = e.parentElement) {
@@ -1602,7 +1607,7 @@ function editor(say) {
     const n = el && el !== document.documentElement && el !== document.body ? number(el) : 0;
     if (n === over) return;
     over = n;
-    say("hover", n ? { id: n, label: label(el), box: box(el), place: place(el) } : { id: 0 });
+    say("hover", n ? { id: n, label: label(el), box: box(el), parentBox: parentBox(el), place: place(el) } : { id: 0 });
   };
   const outer = (el) => el?.closest?.("svg") ?? el;
   let hoverRaf = 0;
@@ -1830,7 +1835,7 @@ function editor(say) {
     forget() { over = 0; },
     under(x, y) {
       const el = outer(document.elementFromPoint(x, y));
-      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), text: own(el).slice(0, 60), box: box(el), place: place(el) } : null;
+      return el && el !== document.documentElement && el !== document.body ? { id: number(el), label: label(el), text: own(el).slice(0, 60), box: box(el), parentBox: parentBox(el), place: place(el) } : null;
     },
     // What is at a point, said so that it can be found again after the page changed. px, py: the point to keep, seen from there.
     spot(x, y, px = x, py = y) {
