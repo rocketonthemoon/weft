@@ -3,7 +3,7 @@
   import { onMount, tick } from "svelte";
   import type { Process } from "./api.ts";
 
-  let { name, plan, busy, from = "weft", onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
+  let { name, plan, busy, from = "weft", changedScripts = [], onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; changedScripts?: string[]; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
 
   const blank = (): Process => ({ id: "", name: "App", command: "", dir: "", pages: true });
   // svelte-ignore state_referenced_locally
@@ -35,6 +35,7 @@
 <form class="card" bind:this={form} onsubmit={submit} aria-label="Run {name}">
   <h2>{from === "you" ? `What ${name} runs` : known ? `Run ${name}` : `How does ${name} start?`}</h2>
   <p>{known ? from === "agent" ? "Your agent proposes this. Read it before you run it." : from === "you" ? "What runs now stops first." : `weft ${!files.length ? "read the project and found this" : `found this in ${files.length > 3 ? `${files.length} files` : files.join(", ")}`}. Change it if it is wrong.` : "The files of the project don't say it. Type the command that starts it, as in a terminal, or let your agent read the project and propose one."}</p>
+  {#if from === "weft" && changedScripts.length}<p class="note">Approval needed again because lifecycle script changed: <code>{changedScripts.join(", ")}</code></p>{/if}
   {#each list as p, i (p)}
     <div class="process">
       <div class="top">

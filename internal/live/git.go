@@ -776,9 +776,11 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 		return err
 	}
 	now := found
+	var changedScripts []string
 	if approved {
 		if now = refresh(ss.project.Folder, plan, found); !plan.Covers(now) {
 			// The same words would now run something else: the person looks at it first.
+			changedScripts = plan.ChangedScripts(now)
 			s.stopAll(ss, false)
 			approved = false
 			s.setApp("")
@@ -794,7 +796,7 @@ func (s *Server) checkPlan(ctx context.Context, ss *session) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ss.plan, ss.approved, ss.routes, ss.sources = now, approved, routes, sources
+	ss.plan, ss.changedScripts, ss.approved, ss.routes, ss.sources = now, changedScripts, approved, routes, sources
 	s.changed()
 	return nil
 }
