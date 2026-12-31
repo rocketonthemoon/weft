@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import type { Agents, Mark, Option, Request, Picture } from "./agents.svelte.ts";
   import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
   import { key as onKey } from "./shortcuts.ts";
@@ -10,8 +10,8 @@
 
   import { many } from "./usage.ts";
 
-  let { agents, draft = $bindable(), pages, activePage = "", onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[]; activePage?: string;
+  let { agents, draft = $bindable(), pages, activePage = "", sketching = null, onsketch, onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; activePage?: string; sketching?: number | null; onsketch?: (m: Mark) => void;
     onpage: (page: string) => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
@@ -526,7 +526,7 @@
       {/each}
     </div>
   {/if}
-  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} />{/if}
+  {#if draft.marks.length}<Marks list={draft.marks} {onsketch} {sketching} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} />{/if}
   {#if draft.images.length}
     <ul class="pictures" aria-label="Attached pictures">
       {#each draft.images as p, i (i)}

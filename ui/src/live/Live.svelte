@@ -69,6 +69,8 @@
   import { Search, type OnPage } from "./search.svelte.ts";
   import TurnOverlay from "./TurnOverlay.svelte";
   import { modes as turnModes, TurnShots } from "./turnshots.svelte.ts";
+  import SketchOverlay from "./SketchOverlay.svelte";
+  import { compositeSketchOnPng, type SketchStroke } from "./sketch.ts";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
@@ -505,6 +507,68 @@
   };
   let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
   let altHeld = $state(false);
+  let sketchingKey = $state<number | null>(null);
+  const sketchSeq = new Map<number, number>();
+  $effect(() => {
+    if (sketchingKey === null) return;
+    if (covered || !draft.marks.some((m) => m.key === sketchingKey && m.at)) sketchingKey = null;
+  });
+  function setMarkCapture(key: number, here: number | undefined, data: string) {
+    const m = project?.id === here ? markOf(key) : undefined;
+    if (!m) return;
+    const base = { data, mime: "image/png" };
+    m.baseImage = base;
+    const strokes = m.sketch;
+    if (!strokes?.length) {
+      m.image = { ...base };
+      if (!draft.marks.includes(m)) others = { ...others };
+      return;
+    }
+    const seq = (sketchSeq.get(key) ?? 0) + 1;
+    sketchSeq.set(key, seq);
+    compositeSketchOnPng(base.data, strokes, base.mime).then((composited) => {
+      const cur = project?.id === here ? markOf(key) : undefined;
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base, mime: "image/png", data: composited };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    }, () => {
+      const cur = project?.id === here ? markOf(key) : undefined;
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    });
+  }
+  function updateMarkSketch(key: number, strokes: SketchStroke[]) {
+    const m = markOf(key);
+    if (!m) return;
+    m.sketch = strokes.length ? strokes : undefined;
+    if (!draft.marks.includes(m)) others = { ...others };
+    const seq = (sketchSeq.get(key) ?? 0) + 1;
+    sketchSeq.set(key, seq);
+    const base = m.baseImage;
+    if (!base) return;
+    if (!strokes.length) {
+      m.image = { ...base };
+      if (!draft.marks.includes(m)) others = { ...others };
+      return;
+    }
+    compositeSketchOnPng(base.data, strokes, base.mime).then((composited) => {
+      const cur = markOf(key);
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base, mime: "image/png", data: composited };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    }, () => {});
+  }
+  function toggleSketch(m: { key?: number; at?: { path: string } }) {
+    if (!m.key || !m.at) return;
+    if (sketchingKey === m.key) { sketchingKey = null; return; }
+    toCanvas();
+    setWay("use");
+    const frame = canvas.frames.find((f) => f.path === m.at?.path);
+    const a = frame && place(frame.name);
+    if (a && active !== a.id) void show(a);
+    sketchingKey = m.key;
+  }
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // being drawn, on its page
 
   let side = $state<"agent" | "design">("agent"); // what the right column shows
@@ -665,7 +729,7 @@
   // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
   const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
   $effect(() => {
-    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image]), others, agents.open];
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image, m.sketch?.length ?? 0]), others, agents.open];
     untrack(() => drafts.touch());
   });
   let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read
@@ -2106,10 +2170,7 @@
         const m = project?.id === here ? markOf(key) : undefined;
         if (!m) return;
         const data = await picture(onPage(detail.box, 24), a);
-        if (data && project?.id === here && markOf(key) === m) {
-          m.image = { data, mime: "image/png" };
-          if (!draft.marks.includes(m)) others = { ...others };
-        }
+        if (data) setMarkCapture(key, here, data);
       })().catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
       agents.marking = mine;
     } else {
@@ -2213,6 +2274,7 @@
     commenting = to === "comment";
     collecting = false;
     if (!choosing && !commenting) design.over = null;
+    if (to !== "use") sketchingKey = null;
   }
   const mostMarks = 10; // places in one message
   const hint = $derived({
@@ -2232,7 +2294,7 @@
   /** The marked places on a page, where they are now. */
   const marksOn = (name: string, path: string) => (markAt[name] ?? []).flatMap((p) => {
     const i = draft.marks.findIndex((m) => m.key === p.id && m.at?.path === path);
-    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height }];
+    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height, label: draft.marks[i].label, sketch: draft.marks[i].sketch ?? [], mark: draft.marks[i] }];
   });
   function markClick(e: PointerEvent, more: boolean) {
     const { x, y } = onCanvas(e);
@@ -2389,7 +2451,7 @@
       if (Date.now() >= until) collecting = false;
       if (!add({})) return; // taken out, sent, or another project
       const data = await picture(onPage(area, label === "Area" ? 0 : 24), a); // an element with a little of what is around it
-      if (data) add({ image: { data, mime: "image/png" } });
+      if (data) setMarkCapture(key, here, data);
     };
     await Promise.all([where(), looks()]);
   }
@@ -2767,6 +2829,7 @@
     if (e.key === "Enter" && commenting) { e.preventDefault(); collecting = e.shiftKey; return markHere(e.shiftKey); }
     if (e.key === "Escape") {
       if (approved && (editing || proposed)) { proposed = null; editing = false; }
+      else if (sketchingKey !== null) sketchingKey = null;
       else if (turnShots.on || ghost.on) { turnShots.on = false; if (ghost.on) { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; } }
       else if (choosing || moving || commenting) setWay("use");
       else design.none();
@@ -3227,9 +3290,29 @@
           {#if a && list.length}
             {@const badges = model.markBadges(list, cam.z)}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
-              {#each list as m, i (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
+              {#each list as m (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
+              {#each list as m (m.id)}{#if m.sketch.length && sketchingKey !== m.id}<div class="mark-sketch" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><SketchOverlay width={m.width} height={m.height} zoom={cam.z} number={m.n} strokes={m.sketch} active={false} onchange={() => {}} ondone={() => {}} /></div>{/if}{/each}
               {#if draft.marks.length > 1}{#each list as m, i (m.id)}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><b>{m.n}</b></div>{/each}{/if}
             </div>
+            {#each list as m (m.id)}
+              {#if sketchingKey === m.id}
+                <div class="mark-sketch-edit" style:left="{a.x + m.x}px" style:top="{a.y + m.y}px" style:width="{m.width}px" style:height="{m.height}px">
+                  <SketchOverlay width={m.width} height={m.height} zoom={cam.z} number={m.n} strokes={m.sketch} active={true} onchange={(next) => updateMarkSketch(m.id, next)} ondone={() => (sketchingKey = null)} />
+                </div>
+              {:else if !choosing && !commenting && !altHeld && sketchingKey === null}
+                <button
+                  type="button"
+                  class="mark-pencil"
+                  class:has={m.sketch.length > 0}
+                  aria-label={m.sketch.length ? `Edit sketch on ${m.label || "area"}` : `Sketch on ${m.label || "area"}`}
+                  title={m.sketch.length ? "Edit sketch" : "Sketch on area"}
+                  style:left="{a.x + m.x + m.width}px"
+                  style:top="{a.y + m.y}px"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => { e.stopPropagation(); toggleSketch(m.mark); }}
+                ><i aria-hidden="true" class="codicon codicon-edit"></i></button>
+              {/if}
+            {/each}
           {/if}
         {/each}{/if}
         {#if !taking}{#each canvas.frames.filter((f) => lit.has(f.name)) as f (f.name)}
@@ -3283,7 +3366,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           {#key project.id}<AgentPanel bind:this={agentPanel} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
-            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} onpage={pageToo}
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
               const signIn = processes.find((p) => p.status !== "ended" && (name ? p.name === name : p.name.startsWith("Sign in to "))) ?? processes.find((p) => p.status !== "ended" && p.name.startsWith("Sign in to "));
@@ -3468,6 +3551,12 @@
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
+  .mark-sketch { position: absolute; pointer-events: none; }
+  .mark-sketch-edit { position: absolute; z-index: 5; pointer-events: auto; }
+  .mark-pencil { position: absolute; z-index: 4; display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--over); color: var(--ink-hi); box-shadow: 0 2px 6px rgb(0 0 0 / 35%); transform: translate(-100%, calc(-100% - 4px)) scale(var(--u)); transform-origin: 100% 100%; pointer-events: auto; }
+  .mark-pencil:hover { background: var(--raised); border-color: var(--ink-hi); }
+  .mark-pencil.has { color: #ef4444; }
+  .mark-pencil i { font-size: 12px !important; }
   /* Render badges in a second sibling pass above all .mark outlines so later boxes never occlude earlier numbers. */
   .mark-badge { position: absolute; z-index: 2; pointer-events: none; }
   .mark-badge b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }

@@ -2,7 +2,7 @@
   // The places on the pages that go with a message, each with its picture. Their numbers are also on the pages.
   import type { Mark, Picture } from "./agentTypes.ts";
 
-  let { list, onremove }: { list: Mark[]; onremove?: (m: Mark) => void } = $props();
+  let { list, onremove, onsketch, sketching = null }: { list: Mark[]; onremove?: (m: Mark) => void; onsketch?: (m: Mark) => void; sketching?: number | null } = $props();
   let all = $state<HTMLElement>();
   let had = 0;
   $effect(() => { // the new one is in sight
@@ -18,6 +18,7 @@
     <li title={[m.page, m.element, m.source].filter(Boolean).join("\n")}>
       <span class="picture" aria-busy={onremove && !m.image ? true : undefined}>{#if m.image}<img src={src(m.image)} alt="" />{:else if onremove}<i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>{/if}</span>
       <span class="what"><strong>{#if list.length > 1}<b>{i + 1}</b>{/if}<span>{m.label || "Area"}</span></strong><small>{m.source ? `${file(m.source)} · ${m.page}` : m.page}</small></span>
+      {#if onsketch && m.key && m.at}<button class:on={sketching === m.key} class:has={!!m.sketch?.length} aria-pressed={sketching === m.key} aria-label={sketching === m.key ? `Finish sketching on ${m.label || "the area"}` : m.sketch?.length ? `Edit sketch on ${m.label || "the area"}` : `Sketch on ${m.label || "the area"}`} title={sketching === m.key ? "Done sketching (Esc)" : m.sketch?.length ? "Edit sketch" : "Sketch on area"} onclick={() => onsketch(m)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
       {#if onremove}<button aria-label="Remove {m.label || 'the area'}" title="Remove" onclick={() => onremove(m)}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}
     </li>
   {/each}
@@ -37,4 +38,7 @@
   b { display: grid; place-items: center; flex: none; width: 16px; height: 16px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; }
   button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
   button:hover { background: var(--hover-2); }
+  button.has { color: #ef4444; }
+  button.on { background: var(--blue); color: var(--on); }
+  button.on:hover { background: var(--blue-hover); color: var(--on); }
 </style>
