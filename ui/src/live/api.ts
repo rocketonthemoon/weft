@@ -48,6 +48,11 @@ export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
   chooseFolder(): Promise<string | null>;
+  takeLaunchFolder?(): Promise<string>;
+  onOpenFolder?(fn: (folder: string) => void): void;
+  cliStatus?(): Promise<{ installed: boolean; path: string; fallbackPath?: string; onPath: boolean; platform: string } | null>;
+  installCli?(): Promise<{ installed: boolean; path: string; usedFallback: boolean; onPath: boolean; message: string } | null>;
+  uninstallCli?(): Promise<{ removed: boolean; paths: string[]; skipped: string[]; message: string } | null>;
   keepDraft(folder: string, text: string): Promise<void>;
   keepDraftNow(folder: string, text: string | null): boolean; // waits; only for a window that closes
   readDraft(folder: string): Promise<unknown>;

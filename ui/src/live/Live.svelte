@@ -1382,9 +1382,13 @@
       else if (what === "terminal") newTerminal();
       else toggleTerminal();
     });
+    core.shell?.onOpenFolder?.((folder) => { if (folder) openProject(folder).catch(fail); });
     core.getLayout().then((l) => { sizes = l; laid++; if (l.bottomShut) panel = false; }, fail);
     agents.load().catch(fail);
-    core.getState().then(take, fail);
+    core.getState().then((s) => {
+      take(s);
+      core.shell?.takeLaunchFolder?.().then((folder) => { if (folder) openProject(folder).catch(fail); }).catch(fail);
+    }, fail);
   });
 
   let waits: string[] = []; // files that have to be saved before the thing that failed

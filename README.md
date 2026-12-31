@@ -57,6 +57,15 @@ Download [weft 0.6.1](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.
 
 The installers are not signed yet, so macOS and Windows will warn when you open them.
 
+From the desktop app, choose **Help → Install 'weft' Command…** to install the `weft` CLI so you can run `weft .` in any project folder.
+
+Each release also attaches a dual-arch Homebrew cask (`weft.rb`, generated with `scripts/gen-cask.mjs` from `SHA256SUMS`), and Linux users can verify and install via `scripts/install.sh`:
+
+```sh
+# Linux (verifies SHA256SUMS; installs AppImage to ~/.local/bin when published, or downloads the .deb with --deb)
+./scripts/install.sh --deb
+```
+
 Or run weft from the code, with git, [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
 
 ```sh
