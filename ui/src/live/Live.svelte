@@ -49,6 +49,8 @@
   import { begun as newSchedule, moment } from "./schedule.ts";
   import type { Mark, Schedule, Spot } from "./agentTypes.ts";
   import ThreadText from "./ThreadText.svelte";
+  import NotePopover from "./NotePopover.svelte";
+  import { placeTitle, setNote } from "./markNotes.ts";
   import ArtifactView from "./ArtifactView.svelte";
   import { extractArtifacts, type Artifact } from "./artifacts.ts";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
@@ -665,7 +667,7 @@
   // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
   const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
   $effect(() => {
-    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image]), others, agents.open];
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image, m.note]), others, agents.open];
     untrack(() => drafts.touch());
   });
   let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read
@@ -2232,8 +2234,26 @@
   /** The marked places on a page, where they are now. */
   const marksOn = (name: string, path: string) => (markAt[name] ?? []).flatMap((p) => {
     const i = draft.marks.findIndex((m) => m.key === p.id && m.at?.path === path);
-    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height }];
+    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height, label: draft.marks[i].label, note: draft.marks[i].note }];
   });
+  // The note of a place, written beside its number on the page. The number is a button; with the marking layer over it, a click there finds it too.
+  let noting = $state.raw<{ id: number; key: number; label: string; n: number; anchor: { left: number; top: number; right: number; bottom: number }; back: HTMLElement } | null>(null);
+  let notes = 0;
+  function noteOf(b: HTMLElement) {
+    const key = Number(b.dataset.mark);
+    const i = draft.marks.findIndex((m) => m.key === key);
+    if (i < 0) return;
+    const r = b.getBoundingClientRect();
+    noting = { id: ++notes, key, label: draft.marks[i].label, n: i + 1, anchor: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, back: b };
+  }
+  const numberAt = (e: PointerEvent) => document.elementsFromPoint(e.clientX, e.clientY).find((x): x is HTMLElement => x instanceof HTMLElement && !!x.dataset.mark);
+  function noted() {
+    const back = noting?.back;
+    noting = null;
+    if (back?.isConnected) back.focus();
+  }
+  $effect(() => { if (noting && !draft.marks.some((m) => m.key === noting!.key)) noting = null; }); // it was taken out, sent, or the thread changed
+
   function markClick(e: PointerEvent, more: boolean) {
     const { x, y } = onCanvas(e);
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
@@ -3228,7 +3248,7 @@
             {@const badges = model.markBadges(list, cam.z)}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
               {#each list as m, i (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
-              {#if draft.marks.length > 1}{#each list as m, i (m.id)}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><b>{m.n}</b></div>{/each}{/if}
+              {#each list as m, i (m.id)}{#if draft.marks.length > 1 || m.note}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><button type="button" class="num" class:has={!!m.note} data-mark={m.id} aria-haspopup="dialog" aria-label={m.note ? `Edit the note of place ${m.n}` : `Add a note to place ${m.n}`} title={placeTitle(m.n, m.label, m.note)} onpointerdown={(e) => e.stopPropagation()} onclick={(e) => noteOf(e.currentTarget)}>{m.n}</button></div>{/if}{/each}
             </div>
           {/if}
         {/each}{/if}
@@ -3247,7 +3267,7 @@
       </div>
       {#if altHeld && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
-      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
+      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules"}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
@@ -3303,6 +3323,7 @@
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
@@ -3470,12 +3491,14 @@
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
   /* Render badges in a second sibling pass above all .mark outlines so later boxes never occlude earlier numbers. */
   .mark-badge { position: absolute; z-index: 2; pointer-events: none; }
-  .mark-badge b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
-  .mark-badge.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
-  .mark-badge.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
-  .mark-badge.under.right b { transform-origin: 100% 0; }
-  .mark-badge.inside b { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
-  .mark-badge.inside.right b { left: auto; right: 0; transform-origin: 100% 0; }
+  .mark-badge .num { position: absolute; pointer-events: auto; cursor: pointer; padding: 0; border-radius: 0; line-height: 1; font-family: inherit; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .mark-badge.under .num { top: 100%; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.right .num { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
+  .mark-badge.under.right .num { transform-origin: 100% 0; }
+  .mark-badge.inside .num { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.inside.right .num { left: auto; right: 0; transform-origin: 100% 0; }
+  .mark-badge .num:focus-visible { outline: 2px solid var(--ink-hi); outline-offset: 1px; }
+  .mark-badge .num.has::after { content: ""; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--on); box-shadow: 0 0 0 1.5px var(--blue); } /* it has a note */
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   /* On a page of any colour: a light line with a dark one on both sides. */
   .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }
