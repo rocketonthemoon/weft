@@ -3,6 +3,16 @@
 // download, no other window, and nothing of this computer or its network.
 import { BlockList, isIP } from "node:net";
 
+/** In-memory (non-persistent) Electron partition used for external web tabs. */
+export const WEB_PARTITION = "web";
+
+/** Wipes cookies, storage, HTTP cache, and auth cache from a web session. */
+export async function wipeSession(session) {
+  await session.clearStorageData?.();
+  await session.clearCache?.();
+  await session.clearAuthCache?.();
+}
+
 const ID = /^[\w-]{1,64}$/;
 const WORLD = 1000; // weft reads a page beside the page's own scripts, which so can't change how it reads
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -179,6 +189,12 @@ export function web({ win, session, View, tell, call, leave }) {
   });
   session.setPermissionRequestHandler((_, __, done) => done(false));
   session.setPermissionCheckHandler(() => false);
+  // Block hardware device APIs (Bluetooth, HID, USB, serial) on external web pages.
+  session.setDevicePermissionHandler?.(() => false);
+  session.setBluetoothPairingHandler?.((_details, cb) => cb({ confirmed: false }));
+  session.on("select-hid-device", (e, _details, cb) => { e.preventDefault(); cb(""); });
+  session.on("select-usb-device", (e, _details, cb) => { e.preventDefault(); cb(""); });
+  session.on("select-serial-port", (e, _portList, _wc, cb) => { e.preventDefault(); cb(""); });
   session.on("will-download", (e, _, contents) => {
     e.preventDefault();
     for (const t of tabs.values()) if (t.wc === contents) { t.file = true; t.no = "That is a file. weft keeps no files from the web."; t.now(); }
@@ -203,6 +219,9 @@ export function web({ win, session, View, tell, call, leave }) {
     win.contentView.addChildView(view);
     wc.setAudioMuted(true);
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    wc.on("select-bluetooth-device", (e, _devices, cb) => { e.preventDefault(); cb(""); });
+    wc.on("select-client-certificate", (e, _url, _list, cb) => { e.preventDefault(); cb(); });
+    wc.on("will-attach-webview", (e) => e.preventDefault());
     const now = () => {
       if (wc.isDestroyed()) return;
       const h = wc.navigationHistory;
@@ -397,9 +416,7 @@ export function web({ win, session, View, tell, call, leave }) {
     end() { for (const id of [...tabs.keys()]) close(id); },
     /** Everything that sites have stored. The pages that are open load again without it. */
     async forget() {
-      await session.clearStorageData();
-      await session.clearCache();
-      await session.clearAuthCache();
+      await wipeSession(session);
       for (const t of tabs.values()) t.wc.reload();
     },
     good: (id) => typeof id === "string" && ID.test(id),
