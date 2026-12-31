@@ -65,6 +65,7 @@ type Server struct {
 	agents   *agent.Agents
 	registry *agent.Registry
 	remote   *remote.Manager
+	ext      *externalMCP
 
 	hands    []*hand // what agents can do in weft
 	group    string  // of the tools that are being added
@@ -130,6 +131,8 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.remoteRoutes()
+	s.initExternalMCP()
+	s.externalMCPRoutes()
 	if s.cfg.Web == "" {
 		s.cfg.Web = WebSearch
 	}
