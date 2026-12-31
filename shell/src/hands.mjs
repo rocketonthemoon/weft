@@ -8,6 +8,106 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const SETTLES = 3000; // ms, until a page has loaded what changed
 const MOST = 200;
 const MAX_SLOTS = 200;
+const MAX_MOTION_MS = 5000;
+const MAX_MOTION_FILMING_MS = 10_000;
+const MAX_MOTION_FRAMES = 12;
+const DEFAULT_MOTION_FRAMES = 6;
+const DEFAULT_MOTION_MS = 1000;
+const MAX_SLOW_MOTION = 10;
+const MAX_SHEET_BYTES = 4 * 1024 * 1024;
+const MOTION_SHEET_MAX = { width: 1600, height: 1960 };
+const MOTION_LABEL_HEIGHT = 22;
+const MOTION_GAP = 8;
+const MOTION_CROP_MARGIN = 24;
+const MOTION_MEDIA_SETTLE_MS = 100;
+const MAX_REPLAY_ELEMENTS = 5000;
+
+/** Validates and normalizes page_motion options. */
+export function planMotion(opts = {}) {
+  const frames = opts.frames === undefined || opts.frames === null || opts.frames === 0 ? DEFAULT_MOTION_FRAMES : Number(opts.frames);
+  if (!Number.isInteger(frames) || frames < 2 || frames > MAX_MOTION_FRAMES) {
+    throw new Error(`frames has to be between 2 and ${MAX_MOTION_FRAMES}.`);
+  }
+  const durationMs = opts.durationMs === undefined || opts.durationMs === null || opts.durationMs === 0 ? DEFAULT_MOTION_MS : Number(opts.durationMs);
+  if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > MAX_MOTION_MS) {
+    throw new Error(`durationMs has to be between 1 and ${MAX_MOTION_MS}.`);
+  }
+  const rawSlow = opts.slowMotion;
+  const slowMotion = rawSlow === undefined || rawSlow === null || rawSlow === 0 ? 1 : Number(rawSlow);
+  if (!Number.isFinite(slowMotion) || slowMotion < 1 || slowMotion > MAX_SLOW_MOTION) {
+    throw new Error(`slowMotion has to be between 1 and ${MAX_SLOW_MOTION}.`);
+  }
+  const selector = typeof opts.selector === "string" ? opts.selector.trim() : "";
+  if (selector.length > 500) {
+    throw new Error("selector must be at most 500 characters.");
+  }
+  const filmingMs = Math.round(durationMs * slowMotion);
+  if (filmingMs > MAX_MOTION_FILMING_MS) {
+    throw new Error(`durationMs (${durationMs}) × slowMotion (${slowMotion}) takes ${(filmingMs / 1000).toFixed(1)}s, over the ${MAX_MOTION_FILMING_MS / 1000}s cap.`);
+  }
+  return {
+    selector,
+    frames,
+    durationMs,
+    slowMotion,
+    reducedMotion: opts.reducedMotion === true,
+    filmingMs,
+  };
+}
+
+/** Computes a contact-sheet grid layout keeping frames as large as possible inside max. */
+export function sheetLayout(count, frame, max = MOTION_SHEET_MAX) {
+  const fw = Math.max(1, frame.width || 1);
+  const fh = Math.max(1, frame.height || 1);
+  let best = { columns: 1, rows: count, scale: 0, area: Infinity };
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns);
+    const availW = (max.width - MOTION_GAP * (columns + 1)) / columns;
+    const availH = (max.height - MOTION_GAP * (rows + 1) - MOTION_LABEL_HEIGHT * rows) / rows;
+    const scale = Math.min(availW / fw, availH / fh, 1);
+    const area = (columns * fw * scale + MOTION_GAP * columns) * (rows * (fh * scale + MOTION_LABEL_HEIGHT + MOTION_GAP));
+    if (scale > best.scale + 1e-9 || (scale > best.scale - 1e-9 && area < best.area)) {
+      best = { columns, rows, scale, area };
+    }
+  }
+  const { columns, rows, scale } = best;
+  const cellWidth = Math.max(1, Math.floor(fw * scale));
+  const cellHeight = Math.max(1, Math.floor(fh * scale));
+  const cells = Array.from({ length: count }, (_, index) => ({
+    x: MOTION_GAP + (index % columns) * (cellWidth + MOTION_GAP),
+    y: MOTION_GAP + Math.floor(index / columns) * (cellHeight + MOTION_LABEL_HEIGHT + MOTION_GAP) + MOTION_LABEL_HEIGHT,
+  }));
+  return {
+    columns,
+    rows,
+    cellWidth,
+    cellHeight,
+    width: columns * cellWidth + MOTION_GAP * (columns + 1),
+    height: rows * (cellHeight + MOTION_LABEL_HEIGHT) + MOTION_GAP * (rows + 1),
+    cells,
+  };
+}
+
+/** Computes jank / large-gap hints from captured frame timestamps. */
+export function buildMotionHints(plan, frames) {
+  const hints = [];
+  if (frames.length >= 2 && plan.durationMs > 0) {
+    const planned = plan.durationMs / (frames.length - 1);
+    let widest = 0;
+    for (let i = 1; i < frames.length; i++) {
+      const gap = frames[i].atMs - frames[i - 1].atMs;
+      if (gap > widest) widest = gap;
+    }
+    if (widest > planned * 1.5 + 10) {
+      hints.push(`Capturing couldn't keep up: frames are up to ${Math.round(widest)} ms apart (${Math.round(planned)} ms planned). Pass slowMotion to sample fast motion more finely.`);
+    }
+  }
+  const missed = frames.filter((f) => !f.captured).length;
+  if (missed > 0) {
+    hints.push(`${missed} frame${missed === 1 ? "" : "s"} could not be captured (blank).`);
+  }
+  return hints;
+}
 
 /** Normalizes console/network levels to log|warn|error|info|debug|network. */
 export function normalizeLevel(raw) {
@@ -803,6 +903,309 @@ export function hands({ win, app, tell, ask }) {
         return { is: r?.result?.value ?? { showing: null } };
       } catch (e) {
         return { no: e?.message === "That page does not answer." ? e.message : "Could not switch variation." };
+      }
+    },
+    /** Restarts CSS/WAAPI animations, captures bounded frames, stitches a JPEG contact sheet, and returns metadata. */
+    async motion(name, opts = {}) {
+      let plan;
+      try {
+        plan = planMotion(opts);
+      } catch (e) {
+        return { no: e?.message ?? "Invalid motion options." };
+      }
+      if (acting) return { no: "weft is still busy on another page." };
+      const deadline = Date.now() + Math.min(plan.filmingMs + 8000, 20_000);
+      const remaining = () => Math.max(0, deadline - Date.now());
+      const checkDeadline = () => {
+        if (Date.now() >= deadline) throw new Error("Motion capture timed out.");
+      };
+      acting = name;
+      let s = null;
+      let slowed = false;
+      let origPlaybackRate = 1;
+      let reduced = false;
+      try {
+        s = await sessionOf(name);
+        checkDeadline();
+        if (plan.reducedMotion) {
+          reduced = true;
+          await send(s, "Emulation.setEmulatedMedia", {
+            features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+          }, Math.min(2000, remaining() || 500));
+          await sleep(MOTION_MEDIA_SETTLE_MS);
+        }
+        if (plan.slowMotion > 1) {
+          slowed = true;
+          await send(s, "Animation.enable", {}, Math.min(2000, remaining() || 500));
+          const cur = await send(s, "Animation.getPlaybackRate", {}, Math.min(1500, remaining() || 500)).catch(() => null);
+          if (cur && Number.isFinite(cur.playbackRate) && cur.playbackRate > 0) origPlaybackRate = cur.playbackRate;
+          await send(s, "Animation.setPlaybackRate", { playbackRate: 1 / plan.slowMotion }, Math.min(2000, remaining() || 500));
+        }
+        checkDeadline();
+        const inspectExpr = `((selector, maxReplay) => {
+          const describe = (el) => {
+            try {
+              if (!el || el.nodeType !== 1) return "";
+              const tag = (el.localName || el.tagName || "").toLowerCase();
+              const id = el.id ? "#" + el.id : "";
+              const cls = typeof el.className === "string"
+                ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 3).map((c) => "." + c).join("")
+                : "";
+              return (tag + id + cls).slice(0, 120);
+            } catch {
+              return "";
+            }
+          };
+          const roots = selector ? [...document.querySelectorAll(selector)] : null;
+          if (roots && roots.length === 0) return { error: 'Selector "' + selector + '" matched no elements.' };
+          const inScope = (el) => {
+            if (!roots) return true;
+            if (!el || el.nodeType !== 1) return false;
+            return roots.some((r) => r === el || r.contains(el));
+          };
+          let restarted = 0;
+          const restyled = [];
+          const candidates = roots ? roots.flatMap((r) => [r, ...r.querySelectorAll("*")]) : [...document.querySelectorAll("*")];
+          let seen = 0;
+          for (const el of candidates) {
+            if (++seen > maxReplay) break;
+            const animName = getComputedStyle(el).animationName;
+            if (!animName || animName === "none") continue;
+            restyled.push([el, el.style.getPropertyValue("animation-name"), el.style.getPropertyPriority("animation-name")]);
+            el.style.setProperty("animation-name", "none", "important");
+          }
+          if (restyled.length) {
+            void document.documentElement.offsetWidth;
+            for (const [el, value, priority] of restyled) {
+              if (value) el.style.setProperty("animation-name", value, priority);
+              else el.style.removeProperty("animation-name");
+              if (!el.getAttribute("style")) el.removeAttribute("style");
+            }
+            restarted += restyled.length;
+          }
+          const getAll = () => {
+            try { return document.getAnimations({ subtree: true }); }
+            catch { return typeof document.getAnimations === "function" ? document.getAnimations() : []; }
+          };
+          for (const anim of getAll()) {
+            const target = anim.effect && anim.effect.target;
+            if (!inScope(target)) continue;
+            if (typeof CSSAnimation !== "undefined" && anim instanceof CSSAnimation) continue;
+            try {
+              anim.currentTime = 0;
+              if (anim.playState !== "running") anim.play();
+              restarted++;
+            } catch { /* finished or detached */ }
+          }
+          const animations = [];
+          for (const anim of getAll()) {
+            const target = anim.effect && anim.effect.target;
+            if (!inScope(target)) continue;
+            const timing = anim.effect && typeof anim.effect.getTiming === "function" ? anim.effect.getTiming() : {};
+            const isCSS = typeof CSSAnimation !== "undefined" && anim instanceof CSSAnimation;
+            const isTrans = typeof CSSTransition !== "undefined" && anim instanceof CSSTransition;
+            const type = isCSS ? "css-animation" : isTrans ? "css-transition" : "waapi";
+            const name = isCSS ? (anim.animationName || "") : isTrans ? (anim.transitionProperty || "") : (anim.id || "");
+            const rawDur = timing.duration;
+            const durationMs = rawDur === "auto" || !Number.isFinite(Number(rawDur)) ? 0 : Number(rawDur);
+            const delayMs = Number.isFinite(Number(timing.delay)) ? Number(timing.delay) : 0;
+            const iterations = timing.iterations === Infinity ? "infinite" : String(timing.iterations ?? 1);
+            animations.push({
+              name: String(name || "").slice(0, 120),
+              type,
+              target: describe(target),
+              durationMs,
+              delayMs,
+              easing: String(timing.easing || "linear").slice(0, 80),
+              fill: String(timing.fill || "none").slice(0, 32),
+              iterations: iterations.slice(0, 32),
+              playState: String(anim.playState || "").slice(0, 32),
+            });
+            if (animations.length >= 100) break;
+          }
+          let cropRect = null;
+          if (roots && roots[0]) {
+            try {
+              roots[0].scrollIntoView({ block: "nearest", inline: "nearest" });
+              const r = roots[0].getBoundingClientRect();
+              cropRect = { x: r.x, y: r.y, width: r.width, height: r.height };
+            } catch { /* ignore */ }
+          }
+          return { restarted, animations, cropRect };
+        })(${JSON.stringify(plan.selector)}, ${MAX_REPLAY_ELEMENTS})`;
+        const inspected = await send(s, "Runtime.evaluate", {
+          expression: inspectExpr,
+          returnByValue: true,
+        }, Math.min(3000, remaining() || 500));
+        const info = inspected?.result?.value;
+        if (!info || info.error) return { no: info?.error ?? "Could not inspect animations on that page." };
+        const animations = Array.isArray(info.animations) ? info.animations : [];
+        const restarted = Number(info.restarted) || 0;
+        if (animations.length === 0 && restarted === 0) {
+          const scope = plan.selector ? ` on ${plan.selector}` : "";
+          const rm = plan.reducedMotion ? " (prefers-reduced-motion: reduce was emulated)" : "";
+          return { no: `No active CSS or Web Animations found${scope}${rm}.` };
+        }
+        checkDeadline();
+        if (win.isDestroyed() || win.isMinimized() || !win.isVisible()) {
+          return { no: "No frames could be captured; weft's window is hidden or minimized." };
+        }
+        const zoom = typeof wc.getZoomFactor === "function" ? wc.getZoomFactor() : 1;
+        const iframeRect = await within(Math.min(1500, remaining() || 500), wc.mainFrame.executeJavaScript(
+          `(() => {
+            const f = document.querySelector('iframe[name=${JSON.stringify(name)}]');
+            if (!f) return null;
+            const r = f.getBoundingClientRect();
+            return { x: r.x, y: r.y, width: r.width, height: r.height, vw: window.innerWidth, vh: window.innerHeight };
+          })()`,
+        )).catch(() => null);
+        if (!iframeRect || iframeRect.width < 4 || iframeRect.height < 4) {
+          return { no: "That page is not visible on the canvas." };
+        }
+        let bx = iframeRect.x;
+        let by = iframeRect.y;
+        let bw = iframeRect.width;
+        let bh = iframeRect.height;
+        if (info.cropRect && info.cropRect.width > 0 && info.cropRect.height > 0) {
+          const cx = iframeRect.x + info.cropRect.x - MOTION_CROP_MARGIN;
+          const cy = iframeRect.y + info.cropRect.y - MOTION_CROP_MARGIN;
+          const cw = info.cropRect.width + MOTION_CROP_MARGIN * 2;
+          const ch = info.cropRect.height + MOTION_CROP_MARGIN * 2;
+          const left = Math.max(bx, cx);
+          const top = Math.max(by, cy);
+          const right = Math.min(bx + bw, cx + cw);
+          const bottom = Math.min(by + bh, cy + ch);
+          if (right - left >= 4 && bottom - top >= 4) {
+            bx = left; by = top; bw = right - left; bh = bottom - top;
+          }
+        }
+        const clipLeft = Math.max(0, bx);
+        const clipTop = Math.max(0, by);
+        const clipRight = Math.min(iframeRect.vw, bx + bw);
+        const clipBottom = Math.min(iframeRect.vh, by + bh);
+        if (clipRight - clipLeft < 4 || clipBottom - clipTop < 4) {
+          return { no: "That page or selector is scrolled out of view." };
+        }
+        const captureRect = {
+          x: Math.round(clipLeft * zoom),
+          y: Math.round(clipTop * zoom),
+          width: Math.max(4, Math.round((clipRight - clipLeft) * zoom)),
+          height: Math.max(4, Math.round((clipBottom - clipTop) * zoom)),
+        };
+
+        const start = Date.now();
+        const frames = [];
+        const rawImages = [];
+        for (let i = 0; i < plan.frames; i++) {
+          checkDeadline();
+          const due = start + (plan.filmingMs * i) / (plan.frames - 1);
+          const wait = due - Date.now();
+          if (wait > 0) await sleep(Math.min(wait, remaining()));
+          const sent = Date.now();
+          try {
+            const img = await within(Math.min(3000, remaining() || 500), wc.capturePage(captureRect));
+            const wallMs = (sent + Date.now()) / 2 - start;
+            if (img && !img.isEmpty()) {
+              const size = img.getSize();
+              frames.push({ index: i, atMs: Math.round(wallMs / plan.slowMotion), wallMs: Math.round(wallMs), captured: true });
+              rawImages.push({ png: img.toPNG().toString("base64"), width: size.width, height: size.height });
+            } else {
+              frames.push({ index: i, atMs: Math.round(wallMs / plan.slowMotion), wallMs: Math.round(wallMs), captured: false });
+              rawImages.push({ png: null, width: 0, height: 0 });
+            }
+          } catch {
+            const wallMs = Date.now() - start;
+            frames.push({ index: i, atMs: Math.round(wallMs / plan.slowMotion), wallMs: Math.round(wallMs), captured: false });
+            rawImages.push({ png: null, width: 0, height: 0 });
+          }
+        }
+        const firstValid = rawImages.find((r) => r.png);
+        if (!firstValid) {
+          return { no: "No frames could be captured; check that the page is visible and try again." };
+        }
+        const layout = sheetLayout(plan.frames, { width: firstValid.width, height: firstValid.height });
+        const payload = {
+          layout,
+          labelHeight: MOTION_LABEL_HEIGHT,
+          maxBytes: MAX_SHEET_BYTES,
+          frames: frames.map((f, idx) => ({
+            png: rawImages[idx].png,
+            label: `#${f.index + 1} ${f.atMs} ms`,
+          })),
+        };
+        const stitched = await within(Math.min(5000, Math.max(2000, remaining())), wc.mainFrame.executeJavaScript(
+          `(async (p) => {
+            const { layout, labelHeight, maxBytes, frames } = p;
+            const canvas = document.createElement("canvas");
+            canvas.width = layout.width;
+            canvas.height = layout.height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) throw new Error("Canvas 2D context is unavailable.");
+            ctx.fillStyle = "#181818";
+            ctx.fillRect(0, 0, layout.width, layout.height);
+            ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.textBaseline = "middle";
+            for (let i = 0; i < layout.cells.length; i++) {
+              const cell = layout.cells[i];
+              ctx.fillStyle = "#505050";
+              ctx.fillRect(cell.x - 1, cell.y - 1, layout.cellWidth + 2, layout.cellHeight + 2);
+              const f = frames[i];
+              if (f && f.png) {
+                const bin = atob(f.png);
+                const bytes = new Uint8Array(bin.length);
+                for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+                const blob = new Blob([bytes], { type: "image/png" });
+                const bmp = await createImageBitmap(blob);
+                try {
+                  ctx.drawImage(bmp, cell.x, cell.y, layout.cellWidth, layout.cellHeight);
+                } finally {
+                  bmp.close?.();
+                }
+              } else {
+                ctx.fillStyle = "#303030";
+                ctx.fillRect(cell.x, cell.y, layout.cellWidth, layout.cellHeight);
+              }
+              ctx.fillStyle = "#f0f0f0";
+              ctx.fillText(f ? f.label : "", cell.x, cell.y - labelHeight / 2);
+            }
+            const encode = (q) => {
+              const url = canvas.toDataURL("image/jpeg", q);
+              const b64 = url.slice(url.indexOf(",") + 1);
+              return { jpeg: b64, approxBytes: Math.floor((b64.length * 3) / 4) };
+            };
+            let out = encode(0.85);
+            if (out.approxBytes > maxBytes) out = encode(0.6);
+            if (out.approxBytes > maxBytes) throw new Error("The contact sheet came out too large; pass fewer frames or a selector.");
+            return { jpeg: out.jpeg, width: layout.width, height: layout.height };
+          })(${JSON.stringify(payload)})`,
+        ));
+        const jank = buildMotionHints(plan, frames);
+        return {
+          is: {
+            jpeg: stitched.jpeg,
+            width: stitched.width,
+            height: stitched.height,
+            frames,
+            animations,
+            restarted,
+            durationMs: plan.durationMs,
+            filmingMs: plan.filmingMs,
+            slowMotion: plan.slowMotion,
+            reducedMotion: plan.reducedMotion,
+            ...(jank.length ? { jank } : {}),
+          },
+        };
+      } catch (e) {
+        return { no: e?.message || "Motion capture failed." };
+      } finally {
+        if (s && slowed && control.isAttached()) {
+          await send(s, "Animation.setPlaybackRate", { playbackRate: origPlaybackRate }, 1000).catch(() => {});
+          await send(s, "Animation.disable", {}, 1000).catch(() => {});
+        }
+        if (s && reduced && control.isAttached()) {
+          await send(s, "Emulation.setEmulatedMedia", { features: [] }, 1000).catch(() => {});
+        }
+        acting = "";
       }
     },
     /** No agent uses a page any more. */

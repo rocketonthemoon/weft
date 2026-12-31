@@ -545,7 +545,7 @@ var groups = []struct {
 	ID, Name, About string
 	add             func(*Server)
 }{
-	{"pages", "Your app's pages", "Open pages, click, type and take pictures", (*Server).pageTools},
+	{"pages", "Your app's pages", "Open pages, click, type and take pictures", func(s *Server) { s.pageTools(); s.motionTools() }},
 	{"run", "Running and terminals", "Start and stop your app, use terminals", func(s *Server) { s.runTools(); s.checkTools(); s.terminalTools() }},
 	{"weft", "Showing", "Show files, arrange the canvas, export", (*Server).windowTools},
 	{"git", "Git", "Commit, push, switch branches", (*Server).gitTools},

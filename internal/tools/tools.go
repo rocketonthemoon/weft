@@ -42,6 +42,13 @@ type Mistake string
 
 func (m Mistake) Error() string { return string(m) }
 
+func imageMIME(img []byte) string {
+	if len(img) >= 3 && img[0] == 0xff && img[1] == 0xd8 && img[2] == 0xff {
+		return "image/jpeg"
+	}
+	return "image/png"
+}
+
 var versions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 type request struct {
@@ -129,7 +136,7 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 			content = append(content, map[string]any{"type": "text", "text": res.Text})
 		}
 		for _, img := range images {
-			content = append(content, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(img)})
+			content = append(content, map[string]any{"type": "image", "mimeType": imageMIME(img), "data": base64.StdEncoding.EncodeToString(img)})
 		}
 		return reply(r.ID, "result", map[string]any{"content": content, "isError": err != nil})
 	}
@@ -242,6 +249,8 @@ func schema(t reflect.Type) map[string]any {
 			p["type"] = "string"
 		case reflect.Int:
 			p["type"] = "integer"
+		case reflect.Float32, reflect.Float64:
+			p["type"] = "number"
 		case reflect.Bool:
 			p["type"] = "boolean"
 		case reflect.Slice:

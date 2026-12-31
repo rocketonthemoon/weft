@@ -12,12 +12,14 @@ import (
 
 // seen is what the window gives for a page: what weft says, and what the page says.
 type seen struct {
-	Text  string   `json:"text"`
-	Page  string   `json:"page"`
-	Says  string   `json:"says"`
-	PNG   []byte   `json:"png"`
-	PNGs  [][]byte `json:"pngs,omitempty"`
-	Names []string `json:"names"` // of the elements that were asked about, in their order
+	Text   string        `json:"text"`
+	Page   string        `json:"page"`
+	Says   string        `json:"says"`
+	PNG    []byte        `json:"png"`
+	PNGs   [][]byte      `json:"pngs,omitempty"`
+	JPEG   []byte        `json:"jpeg,omitempty"`
+	Motion *motionReport `json:"motion,omitempty"`
+	Names  []string      `json:"names"` // of the elements that were asked about, in their order
 }
 
 type onPage struct {
@@ -337,6 +339,9 @@ func (s *Server) onPage(ctx context.Context, u use, what string, in any) (tools.
 		return tools.Result{}, err
 	}
 	out := tools.Result{Text: got.Text, PNG: got.PNG, PNGs: got.PNGs}
+	if len(out.PNG) == 0 && len(got.JPEG) > 0 {
+		out.PNG = got.JPEG
+	}
 	if got.Says != "" {
 		out.Text = strings.TrimSpace(out.Text + "\n" + quoted("from the page "+got.Page, got.Says))
 	}
