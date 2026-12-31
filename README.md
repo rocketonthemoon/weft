@@ -6,29 +6,43 @@ leaves the last word to you. What changes is your code.
 It is not a design tool. A design tool draws a picture of an app that somebody has to build again. weft is what stands around
 the agent that you already have: it sees your app live on one canvas, you point at what you mean, and "done" is checked.
 
-![weft with a music app open: Google Antigravity is chosen in the model picker, the greeting area is marked for the agent, Google Antigravity adds a green Shuffle Play pill button, opens the live page to click and verify it, and the edits are kept](assets/images/weft.webp)
+[![weft 0.6.1 with music-app open live: mark the greeting, pick model and effort, edit styles.css, and review changes](assets/media/hero-poster.jpg)](assets/media/hero.mp4)
 
-[Website](https://weftdesign.vercel.app/index.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
+[Website](https://weftdesign.vercel.app/) | [Features](https://weftdesign.vercel.app/features.html) | [Remote & Tailscale](https://weftdesign.vercel.app/remote.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.6 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
-> ([get 0.6.1](#get-it)). In the film, Google Antigravity runs live in weft.
+> ([get 0.6.1](#get-it)). Click any poster above or below to open the real 30fps `.mp4` walkthrough.
 
 ## What it does
 
 **For your agents**
 
-- **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Claude or Codex, and
-  sign in with the plan you have. Several can work side by side, each in a thread of its own.
-- **It sees its work.** It can use your running app on the canvas, read its errors, take pictures, restart it, commit, search the web, or give
-  work to another agent. You see each step, and a click of yours takes over.
+- **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Google Antigravity,
+  Claude or Codex, and sign in with the plan you have. Several can work side by side, each in a thread of its own.
+- **Model, effort & access in the prompt box.** Start a blank thread without typing first, pick a model and effort level, check your Usage badge
+  (or run `/usage`), and toggle **Ask always**, **Ask for risky**, or **Full access**.
+- **It sees its work.** It can use your running app on the canvas, read its console errors, take pictures, restart it, commit, search the web, or
+  delegate work to subagents. You see each step, and a click of yours takes over.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
+- **Queue, interrupt & Send all.** Stack follow-up messages into a dashed queue while an agent works, expand them anytime, stop neutrally, or hit
+  **Send all** to drain cleanly.
 - **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
   and Django; for any other project your agent looks for them. None runs before you say so.
 - **Goals and set times.** `/goal` lets it go on until something is reached and the checks pass. `/schedule` starts a task at a set time while weft
   is open with your project.
-- **You keep the last word.** Keep or reject every change, or undo a whole turn. With "Ask always" your agent asks before it changes a file or
-  pushes. With "Ask for risky" weft asks before risky steps, and your agent decides about its own commands. The details show what it did, and
-  how long each step took.
+- **You keep the last word.** Keep or reject every change line by line (even while the agent works), restore deleted files from **Trash**, or undo
+  a whole turn.
+
+**From your phone (Remote PWA over Tailscale)**
+
+- **Private by default.** Turn on **Settings › Remote** (or click **Remote** in the footer bar). weft runs a separate loopback server
+  (`127.0.0.1:4747`) reachable only over your private Tailscale network — no public ports, no cloud account.
+- **QR pairing & scoped access.** Scan a one-time 8-character QR code, approve the phone on your computer, and pick **Read-only**, **Approve**, or
+  **Full prompt** per device. Revoke or Lock all devices anytime.
+- **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, Usage badge, `/`, `@`, inline colored diffs with Wrap toggle,
+  project file previews (`.md`, `.pdf`, images, downloads up to 100 MiB with secret redaction), window screenshots, camera/HEIC upload, Android Back
+  gestures, and stacked queues with **Send all**.
+- Full setup guide: [weftdesign.vercel.app/remote.html](https://weftdesign.vercel.app/remote.html).
 
 **For you**
 
@@ -37,14 +51,27 @@ the agent that you already have: it sees your app live on one canvas, you point 
 - **Change a style, get a change in code.** Choose an element, move a slider, and weft writes it where the style is written. When one line of
   code makes several elements, you decide: all, or only this one. Where weft isn't sure of the place, it leaves the change to the agent.
 - **Draw what does not exist yet.** A design is a canvas of artboards to draw on freely: frames, shapes, text and pictures. It is saved as one file
-  in your project, `name.weft`, plain HTML and CSS that git and your agent can read. The agent can change it, or build it in the app.
+  in your project, `name.weft`, plain HTML and CSS that git and every agent can read. The agent can change it, or build it in the app.
 - **Any project.** weft reads the project and proposes how to run it; you approve or change the commands. If your app is already running, type
   its address. A folder with only files needs no command.
-- **An editor underneath.** Files that open in tabs beside the canvas, search and replace over files and pages, images, and terminals for what your project runs and for yourself.
+- **A familiar editor underneath.** Multi-select files, drag-and-drop, tab menus, code tabs beside the canvas, search and replace over files and
+  pages, **Trash** with Cancel-first delete confirmation, and terminals for what your project runs and for yourself.
 - **Room where you want it.** Drag the edge of a pane, or shut it: left `Ctrl+B`, terminal `Ctrl+J` (a new one: `` Ctrl+Shift+` ``), right `Ctrl+Alt+B`.
 - **Git.** Branches, line by line changes, commits, conflicts, push and pull requests, on the branch you choose.
 - **Comment** on a page: click elements or drag over areas, and ask your agent about all of them in one message.
 - **Export.** Pages, artboards or one element as PNG or PDF, and pages as video.
+
+## Walkthrough videos (v0.6.1, 30fps)
+
+All 10 real H.264 `.mp4` walkthroughs live in [`assets/media/`](assets/media/) (or watch inline on [Features](https://weftdesign.vercel.app/features.html) and [Remote & Tailscale](https://weftdesign.vercel.app/remote.html)):
+
+| Desktop app | Remote PWA & Tailscale |
+| --- | --- |
+| [Point, ask & verify live](assets/media/hero.mp4) (`15s`) | [Pair in seconds](assets/media/remote-pair.mp4) (`6s`) |
+| [Model, effort & access](assets/media/models.mp4) (`11s`) | [Same prompt box on your phone](assets/media/remote-composer.mp4) (`14s`) |
+| [Queue, questions & subagents](assets/media/agents.mp4) (`11s`) | [Clear diffs & screenshots](assets/media/remote-diffs.mp4) (`8s`) |
+| [Diffs, review & safe Trash](assets/media/review.mp4) (`15s`) | [View files safely](assets/media/remote-files.mp4) (`10s`) |
+| [A familiar code editor](assets/media/editor.mp4) (`13s`) | [Queue, interrupt & Send all](assets/media/remote-queue.mp4) (`21s`) |
 
 ## Get it
 
@@ -92,9 +119,9 @@ first; otherwise both stay installed.
 | Folder | What is in it |
 | --- | --- |
 | [`shell/`](shell/) | the desktop window (Electron), and the installers |
-| [`ui/`](ui/) | the interface (Svelte 5) |
-| [`cmd/weft-core/`](cmd/weft-core/) | the Go program behind the window. It works with files, commands, git and agents |
-| [`internal/`](internal/) | its parts: `live` (what the interface asks for), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `history` (earlier versions), `safe` (writes whole files), `disk` (room that is left), `store` (SQLite), `tools` (what an agent can use in weft), `pdfutil`, `videoutil` |
+| [`ui/`](ui/) | the interface (Svelte 5) and Remote PWA (`ui/src/remote/`) |
+| [`cmd/weft-core/`](cmd/weft-core/) | the Go program behind the window. It works with files, commands, git, remote and agents |
+| [`internal/`](internal/) | its parts: `live` (what the interface asks for), `remote` (Tailscale Remote PWA server & pairing), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `history` (earlier versions), `safe` (writes whole files), `disk` (room that is left), `store` (SQLite), `tools` (what an agent can use in weft), `pdfutil`, `videoutil` |
 | [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan, the look, and [what can go wrong](docs/live-app-canvas/failures.md) |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on it.
