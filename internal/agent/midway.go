@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -24,9 +25,28 @@ type Waiting struct {
 	From  string `json:"from,omitempty"`  // the agent that sent it
 }
 
-func (p *process) steers() bool {
+func supportsSteering(meta acp.Meta) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	raw, ok := meta["steering"]
+	if !ok || raw == nil {
+		return false
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return false
+	}
+	var flag bool
+	if json.Unmarshal(b, &flag) == nil {
+		return flag
+	}
 	var s struct{ Supported bool }
-	return json.Unmarshal(p.init.Meta["steering"], &s) == nil && s.Supported
+	return json.Unmarshal(b, &s) == nil && s.Supported
+}
+
+func (p *process) steers() bool {
+	return supportsSteering(p.init.Meta) || supportsSteering(p.init.AgentCapabilities.Meta) || p.sessionSteer.Load()
 }
 
 // wait puts a request in the queue. m.mu is held.
@@ -54,8 +74,14 @@ func (m *Manager) hand(t *thread) {
 		return // these start a turn of their own, and what waits behind them keeps its place
 	}
 	r.given, r.taken, r.stepped, r.during = true, false, false, t.message
-	id, p, over := r.ID, t.proc, make(chan struct{})
-	params := map[string]any{"sessionId": t.session, "prompt": m.blocks(*r, t.head.Images),
+	m.dispatchSteeringLocked(t, r.ID, *r, t.proc)
+}
+
+// dispatchSteeringLocked sends _session/steering for an already-queued, marked-given request. m.mu is held.
+func (m *Manager) dispatchSteeringLocked(t *thread, id int, r Request, p *process) <-chan bool {
+	over := make(chan struct{})
+	resCh := make(chan bool, 1)
+	params := map[string]any{"sessionId": t.session, "prompt": m.blocks(r, t.head.Images),
 		"_meta": map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}}
 	t.handing = over
 	m.headChanged(t)
@@ -80,8 +106,148 @@ func (m *Manager) hand(t *thread) {
 			t.takeBack(id)
 			m.headChanged(t)
 		}
+		resCh <- took
 		m.hand(t)
 	}()
+	return resCh
+}
+
+// canSteerLocked reports whether a request can be sent via _session/steering right now. m.mu is held.
+func (t *thread) canSteerLocked(r Request) bool {
+	_, goal := r.goalIn()
+	return t.inTurn && !t.stopping && !t.deaf && len(t.asked) == 0 &&
+		t.proc != nil && t.session != "" && t.proc.steers() &&
+		!goal && r.From == "" && !r.command(t.head.Commands)
+}
+
+// Steer sends a message mid-turn via ACP _session/steering without aborting or restarting the active turn.
+// When the agent does not advertise steering support (or steering is unavailable/rejected), it falls back cleanly
+// to the normal queue (keeping idempotency and kept/given semantics intact). It returns true if the agent accepted
+// the message mid-turn via _session/steering.
+func (m *Manager) Steer(id string, r Request) (bool, error) {
+	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 && len(r.Files) == 0 {
+		return false, Refused("There is nothing to send.")
+	}
+	if err := m.ready(context.Background(), id); err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
+	if m.closed {
+		m.mu.Unlock()
+		return false, Refused("Another project is open now.")
+	}
+	if done, err := m.goalCommand(t, &r); done || err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
+	if !t.inTurn {
+		if t.head.Status == Starting || t.head.Status == SignIn {
+			r.Kept, r.next, r.Now = false, false, false
+			t.wait(r, false)
+			m.headChanged(t)
+			m.save(t)
+			m.mu.Unlock()
+			return false, nil
+		}
+		m.uncheck(t)
+		m.begin(t, r, nil)
+		m.mu.Unlock()
+		return false, nil
+	}
+	for t.handing != nil && t.canSteerLocked(r) {
+		over := t.handing
+		m.mu.Unlock()
+		<-over
+		m.mu.Lock()
+	}
+	if !t.canSteerLocked(r) {
+		r.Kept, r.next, r.Now = false, t.stopping, false
+		t.wait(r, false)
+		m.hand(t)
+		m.headChanged(t)
+		m.save(t)
+		m.mu.Unlock()
+		return false, nil
+	}
+	r.Kept, r.next, r.Now = false, false, false
+	t.ticket++
+	r.ID, r.due, r.given, r.taken, r.stepped, r.during = t.ticket, false, true, false, false, t.message
+	at := 0
+	for at < len(t.queue) && t.queue[at].given {
+		at++
+	}
+	t.queue = slices.Insert(t.queue, at, r)
+	m.save(t)
+	resCh := m.dispatchSteeringLocked(t, r.ID, r, t.proc)
+	m.mu.Unlock()
+	return <-resCh, nil
+}
+
+// SteerQueued sends an already-queued message mid-turn via _session/steering without stopping the agent.
+// Falls back cleanly to leaving it queued if steering is unavailable or rejected.
+func (m *Manager) SteerQueued(id string, waiting int) (bool, error) {
+	if err := m.ready(context.Background(), id); err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	t, at, err := m.waiting(id, waiting)
+	if err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
+	r := t.queue[at]
+	if r.given {
+		m.mu.Unlock()
+		return false, Refused("The agent has this message already. It reads it at its next step.")
+	}
+	if !t.inTurn {
+		m.mu.Unlock()
+		return false, m.SendNow(id, waiting)
+	}
+	for t.handing != nil && t.canSteerLocked(r) {
+		over := t.handing
+		m.mu.Unlock()
+		<-over
+		m.mu.Lock()
+		var ok bool
+		if at = slices.IndexFunc(t.queue, func(q Request) bool { return q.ID == waiting }); at < 0 {
+			m.mu.Unlock()
+			return false, Refused("That is not waiting any more.")
+		}
+		ok = !t.queue[at].given
+		if !ok {
+			m.mu.Unlock()
+			return false, Refused("The agent has this message already. It reads it at its next step.")
+		}
+		r = t.queue[at]
+	}
+	if !t.canSteerLocked(r) {
+		if t.queue[at].Kept {
+			t.queue[at].Kept, t.queue[at].next, t.queue[at].due = false, t.stopping, false
+		}
+		m.hand(t)
+		m.headChanged(t)
+		m.save(t)
+		m.mu.Unlock()
+		return false, nil
+	}
+	t.queue = slices.Delete(t.queue, at, at+1)
+	r.Kept, r.next, r.Now = false, false, false
+	r.due, r.given, r.taken, r.stepped, r.during = false, true, false, false, t.message
+	ins := 0
+	for ins < len(t.queue) && t.queue[ins].given {
+		ins++
+	}
+	t.queue = slices.Insert(t.queue, ins, r)
+	m.save(t)
+	resCh := m.dispatchSteeringLocked(t, r.ID, r, t.proc)
+	m.mu.Unlock()
+	return <-resCh, nil
 }
 
 // takeBack lets a message wait again that the agent did not read. 0: all of them. m.mu is held.

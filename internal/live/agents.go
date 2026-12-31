@@ -92,6 +92,14 @@ func (s *Server) agentRoutes() {
 		in.From = "" // the window only sends what the person wrote
 		return done, m.Ask(in.Thread, in.Request)
 	})
+	threads(s, "/live/threads/steer", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		agent.Request
+	}) (any, error) {
+		in.From = "" // the window only sends what the person wrote
+		steered, err := m.Steer(in.Thread, in.Request)
+		return map[string]bool{"ok": true, "steered": steered}, err
+	})
 	threads(s, "/live/threads/goal", func(_ context.Context, m *agent.Manager, in struct {
 		thread
 		Do string
@@ -111,7 +119,11 @@ func (s *Server) agentRoutes() {
 		Entry   int
 		Choice  string
 		Instead *agent.Request
+		Values  map[string]any `json:"values,omitempty"`
 	}) (any, error) {
+		if in.Choice == "elicit:accept" {
+			return done, m.AnswerElicitation(in.Thread, in.Entry, in.Choice, in.Values)
+		}
 		return done, m.Answer(in.Thread, in.Entry, in.Choice, in.Instead)
 	})
 	threads(s, "/live/threads/option", func(ctx context.Context, m *agent.Manager, in struct {
@@ -130,7 +142,12 @@ func (s *Server) agentRoutes() {
 		thread
 		Waiting int
 		Send    bool
+		Steer   bool
 	}) (any, error) {
+		if in.Steer {
+			steered, err := m.SteerQueued(in.Thread, in.Waiting)
+			return map[string]bool{"ok": true, "steered": steered}, err
+		}
 		if in.Send {
 			return done, m.SendNow(in.Thread, in.Waiting)
 		}

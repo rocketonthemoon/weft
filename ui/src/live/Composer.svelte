@@ -169,6 +169,42 @@
     return first.startsWith("/") && commands.some((c) => c.name === first.slice(1));
   };
 
+  /** Steers the active turn mid-flight via ACP _session/steering without stopping it. */
+  export async function steer() {
+    if (sending) return;
+    if (empty) return;
+    const seq = ++sendSeq;
+    sending = true;
+    try {
+      if (!(await pictured()) || empty) return;
+      if (!agents.agent) return onnone();
+      if (needsModel) {
+        promptModel();
+        return;
+      }
+      const { more, ...r } = $state.snapshot(draft) as Request;
+      if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
+      let from = agents.open;
+      draft = { text: "", images: [], about: null, marks: [], files: [] };
+      was = "";
+      found = [];
+      clearHint();
+      onsent();
+      if (seq === sendSeq) sending = false;
+      try {
+        await agents.steer(r, (id) => { from = id; });
+      } catch (e) {
+        if (agents.project !== project) return;
+        back(from, r);
+        if (agents.open === from) fail(e);
+        else onerror(e);
+      }
+    } finally {
+      if (seq === sendSeq) sending = false;
+    }
+  }
+
   /** now: the agent stops for it. */
   export async function send(now = false) {
     if (sending) return;
@@ -572,7 +608,12 @@
       <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else if agents.busy && !empty && !asks.length}
       <button class="words" disabled={sending} title={`Wait for ${name} to finish (Enter)`} onclick={() => send(false)}>Queue</button>
-      <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
+      {#if t?.midway && !waitsDone(draft.text, t.commands)}
+        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Send mid-turn to ${name} without stopping`} onclick={() => steer()}>Steer</button>
+        <button class="words" disabled={sending || t?.stopping} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
+      {:else}
+        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
+      {/if}
     {:else}
       <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={() => send()}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}

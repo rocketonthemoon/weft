@@ -547,14 +547,6 @@ func (m *Manager) allowed(rule string) bool {
 	return err == nil && slices.Contains(list, rule)
 }
 
-func (c *client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
-	return acp.CreateElicitationResponse{}, acp.NewMethodNotFound("elicitation/create")
-}
-
-func (c *client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
-	return nil
-}
-
 // terminal is a command that an agent runs through weft.
 type terminal struct {
 	mu    sync.Mutex

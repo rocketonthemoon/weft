@@ -190,9 +190,11 @@ type Request struct {
 }
 
 // said is what the person answers to a question. instead is what they want in place of what they rejected.
+// values carries validated form data for an elicitation.create acceptance.
 type said struct {
 	choice  string
 	instead *Request
+	values  map[string]any
 }
 
 // body is what is saved of a thread.
@@ -617,6 +619,7 @@ func (m *Manager) connectOnce(t *thread) error {
 	defer late()
 	var modes *acp.SessionModeState
 	var opts []acp.SessionConfigOption
+	var sessionMeta acp.Meta
 	can := p.init.AgentCapabilities
 	fresh := session == ""
 	if !fresh {
@@ -625,13 +628,13 @@ func (m *Manager) connectOnce(t *thread) error {
 		case can.SessionCapabilities.Resume != nil:
 			var r acp.ResumeSessionResponse
 			r, err = p.conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: id, Cwd: cwd, McpServers: m.servers(t, p)})
-			modes, opts = r.Modes, r.ConfigOptions
+			modes, opts, sessionMeta = r.Modes, r.ConfigOptions, r.Meta
 		case can.LoadSession:
 			m.setReplay(t, true)
 			var r acp.LoadSessionResponse
 			r, err = p.conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: id, Cwd: cwd, McpServers: m.servers(t, p)})
 			m.setReplay(t, false)
-			modes, opts = r.Modes, r.ConfigOptions
+			modes, opts, sessionMeta = r.Modes, r.ConfigOptions, r.Meta
 		default:
 			err = errors.New("no way to go on")
 		}
@@ -646,7 +649,7 @@ func (m *Manager) connectOnce(t *thread) error {
 		if err != nil {
 			return p.failed(err)
 		}
-		modes, opts = r.Modes, r.ConfigOptions
+		modes, opts, sessionMeta = r.Modes, r.ConfigOptions, r.Meta
 		m.mu.Lock()
 		if session != "" && slices.ContainsFunc(t.entries, func(e *Entry) bool { return e.Type != "user" && e.Type != "note" }) {
 			m.note(t, "The agent does not remember this thread. It starts again from here, without what was said above.")
@@ -655,8 +658,12 @@ func (m *Manager) connectOnce(t *thread) error {
 		t.introduced = false
 		m.mu.Unlock()
 	}
+	if supportsSteering(sessionMeta) {
+		p.sessionSteer.Store(true)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	t.head.Midway = p.steers()
 	t.setOptions(options(modes, opts))
 	m.headChanged(t)
 	return nil
@@ -1737,6 +1744,17 @@ func (m *Manager) Answer(id string, entry int, choice string, instead *Request) 
 	if answer == nil || i < 0 {
 		return Refused("The agent does not wait for that any more.")
 	}
+	if t.entries[i].Tool != nil && t.entries[i].Tool.Elicitation != nil {
+		if choice == elicitAccept {
+			return Refused("Submit the form values to accept this request.")
+		}
+		if choice != elicitDecline && choice != elicitCancel {
+			return Refused("The agent does not wait for that any more.")
+		}
+		delete(t.asked, entry)
+		answer <- said{choice: choice}
+		return nil
+	}
 	ci := slices.IndexFunc(t.entries[i].Tool.Choices, func(c Choice) bool {
 		return c.ID == choice && (instead == nil || c.Kind == "reject_once" || c.Kind == "question_custom")
 	})
@@ -1752,7 +1770,7 @@ func (m *Manager) Answer(id string, entry int, choice string, instead *Request) 
 	if instead != nil {
 		instead.From, instead.Kept = "", false
 	}
-	answer <- said{choice, instead}
+	answer <- said{choice: choice, instead: instead}
 	return nil
 }
 
