@@ -1343,6 +1343,11 @@
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    agents.onvariation = (set, variant) => {
+      for (const f of canvas.frames) {
+        if (!f.artboard) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
+      }
+    };
     const again = () => chosenSettings.load().catch(fail); // another editor can have changed them
     addEventListener("focus", again);
     core.shell?.onComment(() => { if (draw.path) say("Comment is for the pages of the app. In a design, choose a part and press Ask agent."); else setWay("comment"); });

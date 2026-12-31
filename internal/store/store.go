@@ -144,6 +144,19 @@ var steps = []string{
 		detail TEXT NOT NULL DEFAULT ''
 	) STRICT;
 	CREATE INDEX remote_audit_ts ON remote_audit (id DESC);`,
+	// Variations that an agent shows in the preview, so that the bar to flip them survives a restart. variants is JSON, with
+	// the original first; a set belongs to the thread whose agent made it. Its id is also the name in the page's localStorage.
+	`CREATE TABLE variation_sets (
+		project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		id TEXT NOT NULL,
+		thread_id TEXT NOT NULL,
+		title TEXT NOT NULL,
+		variants TEXT NOT NULL,
+		active TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (project_id, id)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX variation_sets_of_thread ON variation_sets (thread_id);`,
 }
 
 // ErrNewer means that a newer weft wrote the file. This one must not touch it.
@@ -437,8 +450,19 @@ func (s *Store) SaveThread(ctx context.Context, project int64, t Thread) error {
 
 // RemoveThread deletes a thread.
 func (s *Store) RemoveThread(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM threads WHERE id = ?", id)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The variations of a thread go with it.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM variation_sets WHERE thread_id = ?", id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM threads WHERE id = ?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Allow remembers that agents may always do this in a project.

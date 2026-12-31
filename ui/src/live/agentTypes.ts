@@ -48,6 +48,11 @@ export interface Thread {
   /** Optional live phase summary and helper metadata (compatible before & after PR-B5). */
   focus?: string; scope?: string; lastMessage?: string;
 }
+/** A real-code UI variation option shown above the composer. */
+export interface Variant { id: string; name: string }
+/** Persisted variation set tied to a project and thread. */
+export interface VariationSet { id: string; thread: string; title: string; variants: Variant[]; active: string; updated: number }
+export interface VariationEvent { thread?: string; set?: string; variant?: string | null; sets: VariationSet[] }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
 export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week" | "cron"; at: string; day: number; date?: string; cron?: string; maxRuns?: number; runsDone?: number; target?: string; access?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }
 export interface Run { due: number; late?: boolean; thread?: string; skipped?: string; times?: number }

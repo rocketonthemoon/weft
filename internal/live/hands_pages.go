@@ -311,6 +311,7 @@ func (s *Server) pageTools() {
 			return words{text: "Run this code in " + oneLine(is.Page) + ":\n" + in.Code}, err
 		},
 		func(ctx context.Context, u use, in code) (tools.Result, error) { return s.onPage(ctx, u, "run", in) })
+	s.variationTools()
 }
 
 func parseViewport(raw string) (int, int, error) {

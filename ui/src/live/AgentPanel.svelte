@@ -7,6 +7,7 @@
   import ChecksCard from "./ChecksCard.svelte";
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
+  import VariationBar from "./VariationBar.svelte";
   import { has, lastOf, part, rows, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
@@ -166,6 +167,22 @@
   }
 
   const t = $derived(agents.thread);
+  const threadVariations = $derived(t ? agents.variations.filter((v) => v.thread === t.id) : []);
+  function keepPrompt(setId: string, variantId: string, variantName: string) {
+    const which = variantId === "original" ? "the original" : `"${variantName}" (\`${variantId}\`)`;
+    return `Keep ${which} of the "${setId}" variations as the real code. Remove the other variants and the weft:variation scaffolding (localStorage key, weft:variation listener, and data-weft-variation/data-weft-variant attributes).`;
+  }
+  async function useVariation(setId: string, variantId: string, variantName: string) {
+    if (!t) return;
+    if (!agents.agent) return none();
+    try {
+      await agents.send({ text: keepPrompt(setId, variantId, variantName), images: [], about: null, marks: [], files: [] });
+      await agents.clearVariation(t.id, setId, true);
+      focus();
+    } catch (e) {
+      onerror(e);
+    }
+  }
   // Live activity & elapsed timer while working, plus stall detection if silent for >= 30s.
   let turnStart = $state(0);
   let lastPulse = $state(0);
@@ -768,6 +785,16 @@
     {/if}
     </div>
     </div>
+    {#each threadVariations as vs (vs.id)}
+      <VariationBar
+        set={vs}
+        busy={agents.busy}
+        onselect={(variantId) => agents.selectVariation(t!.id, vs.id, variantId).catch(onerror)}
+        onuse={(variantId, variantName) => useVariation(vs.id, variantId, variantName)}
+        ondiscard={() => agents.clearVariation(t!.id, vs.id).then(() => focus(), onerror)}
+        onescape={() => focus()}
+      />
+    {/each}
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
       onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
