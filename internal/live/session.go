@@ -37,9 +37,10 @@ type session struct {
 	ctx       context.Context
 	stop      context.CancelFunc
 	canvas    json.RawMessage // guarded by Server.mu
-	project   store.Project
-	plan      runplan.Plan
-	approved  bool
+	project        store.Project
+	plan           runplan.Plan
+	changedScripts []string
+	approved       bool
 	trusted   bool // git may run here; guarded by Server.mu
 	routes    []string
 	sources   map[string]string // the file of each route
@@ -103,8 +104,9 @@ type State struct {
 	App       string            `json:"app"` // origin of the running app, or ""
 	Projects  []store.Project   `json:"projects"`
 	Project   *store.Project    `json:"project"`
-	Approved  bool              `json:"approved"`
-	Plan      []runplan.Process `json:"plan"`
+	Approved       bool              `json:"approved"`
+	ChangedScripts []string          `json:"changedScripts,omitempty"`
+	Plan           []runplan.Process `json:"plan"`
 	Processes []proc            `json:"processes"`
 	Checks    *ChecksState      `json:"checks"`
 	Schedules []Schedule        `json:"schedules"`
@@ -131,6 +133,9 @@ func (s *Server) running() State {
 	if ss := s.session; ss != nil {
 		p := ss.project
 		st.Project, st.Approved = &p, ss.approved
+		if len(ss.changedScripts) > 0 {
+			st.ChangedScripts = append([]string(nil), ss.changedScripts...)
+		}
 		st.Canvas = ss.canvas
 		st.Checks = ss.checks.state()
 		for _, x := range ss.planned.list {
@@ -209,6 +214,9 @@ func (s *Server) openProjectFolder(ctx context.Context, folder string, sure bool
 	if saved != "" && json.Unmarshal([]byte(saved), &approved) == nil && len(approved.Processes) > 0 {
 		now := refresh(project.Folder, approved, ss.plan)
 		ss.approved = approved.Covers(now)
+		if !ss.approved {
+			ss.changedScripts = approved.ChangedScripts(now)
+		}
 		ss.plan = now
 	}
 	if err := s.readChecks(ctx, ss); err != nil {
@@ -257,6 +265,7 @@ func refresh(folder string, approved, found runplan.Plan) runplan.Plan {
 			}
 		}
 	}
+	now.Scripts = runplan.ScriptHashes(folder, now)
 	return now
 }
 
@@ -325,6 +334,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 		list = append(list, *p)
 	}
 	plan := runplan.Plan{Processes: runplan.Number(list)}
+	plan.Scripts = runplan.ScriptHashes(ss.project.Folder, plan)
 	text, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err
@@ -334,7 +344,7 @@ func (s *Server) run(r *http.Request) (any, error) {
 	}
 	s.stopAll(ss, false)
 	s.mu.Lock()
-	ss.plan, ss.approved, ss.trusted = plan, true, true
+	ss.plan, ss.changedScripts, ss.approved, ss.trusted = plan, nil, true, true
 	s.mu.Unlock()
 	s.setApp("") // what is on the canvas came from the commands of before
 	s.startAll(ss)

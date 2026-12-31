@@ -75,6 +75,7 @@
   let projects = $state<core.Project[]>([]);
   let project = $state.raw<core.Project | null>(null);
   let plan = $state.raw<core.Process[]>([]);
+  let changedScripts = $state.raw<string[]>([]);
   let checks = $state.raw<core.Checks | null>(null);
   let approved = $state(false);
   let processes = $state.raw<core.Running[]>([]);
@@ -1556,6 +1557,7 @@
     }
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
+    changedScripts = s.changedScripts ?? [];
     checks = s.checks;
     if (s.project?.id === project?.id) tellLate(s.schedules ?? []);
     schedules = s.schedules ?? [];
@@ -3123,7 +3125,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty" inert={appHidden}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
+        <div class="empty" inert={appHidden}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {changedScripts} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty" inert={appHidden}>
           {#if own.some(failed)}{@const bad = own.find(failed)!}
