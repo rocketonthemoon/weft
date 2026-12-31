@@ -103,6 +103,7 @@ func TestUndoKeepsKindOfFile(t *testing.T) {
 		t.Skip("rights and links work differently there")
 	}
 	b := newBench(t, nil)
+	b.m.IncludeEnvFiles = func() bool { return true }
 	b.write(".env", "KEY=1")
 	b.write("run.sh", "old")
 	b.write("tool", "x")

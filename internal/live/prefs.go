@@ -156,3 +156,105 @@ func (s *Server) settings(ctx context.Context) (ownSettings, error) {
 	v.Text, v.Rev = string(b), hex.EncodeToString(sum[:])
 	return v, nil
 }
+
+// includeEnvFiles reports whether settings.json explicitly enables files.includeEnvFiles.
+// It strips // line comments and trailing commas, and fails closed to false on any error.
+func (s *Server) includeEnvFiles() bool {
+	if s.cfg.State == "" {
+		return false
+	}
+	root, err := os.OpenRoot(s.cfg.State)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	f, err := safe.Open(root, settingsFile)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, mostSettings+1))
+	if err != nil || len(b) > mostSettings || !utf8.Valid(b) {
+		return false
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(cleanJSONC(b), &raw); err != nil {
+		return false
+	}
+	v, ok := raw["files.includeEnvFiles"]
+	if !ok {
+		return false
+	}
+	var enabled bool
+	if err := json.Unmarshal(v, &enabled); err != nil {
+		return false
+	}
+	return enabled
+}
+
+// cleanJSONC removes a UTF-8 BOM, // line comments, and trailing commas outside JSON strings.
+func cleanJSONC(in []byte) []byte {
+	if len(in) >= 3 && in[0] == 0xef && in[1] == 0xbb && in[2] == 0xbf {
+		in = in[3:]
+	}
+	noComments := make([]byte, 0, len(in))
+	inString, escaped := false, false
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		if inString {
+			noComments = append(noComments, c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			noComments = append(noComments, c)
+			continue
+		}
+		if c == '/' && i+1 < len(in) && in[i+1] == '/' {
+			for i+1 < len(in) && in[i+1] != '\n' {
+				i++
+			}
+			continue
+		}
+		noComments = append(noComments, c)
+	}
+	out := make([]byte, 0, len(noComments))
+	inString, escaped = false, false
+	for i := 0; i < len(noComments); i++ {
+		c := noComments[i]
+		if inString {
+			out = append(out, c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out = append(out, c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(noComments) && (noComments[j] == ' ' || noComments[j] == '\t' || noComments[j] == '\r' || noComments[j] == '\n') {
+				j++
+			}
+			if j < len(noComments) && (noComments[j] == '}' || noComments[j] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}

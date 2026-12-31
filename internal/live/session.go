@@ -226,9 +226,10 @@ func (s *Server) openProjectFolder(ctx context.Context, folder string, sure bool
 			runplan.Explain(project.Folder, &p)
 			return p.Means
 		},
-		Checks:    s.checker(ss),
-		OnWrite:   s.syncWrittenAsset(ss),
-		Worktrees: s.worktrees(ss),
+		Checks:          s.checker(ss),
+		OnWrite:         s.syncWrittenAsset(ss),
+		Worktrees:       s.worktrees(ss),
+		IncludeEnvFiles: s.includeEnvFiles,
 	})
 	if err != nil {
 		return State{}, err

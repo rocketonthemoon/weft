@@ -2,7 +2,8 @@
 //
 // Snapshots are commits in a git folder of weft's own, outside the project, that uses the project as its work tree.
 // The person's own repository, its index and its history are never touched. Files that the project ignores
-// (node_modules) are not looked at, except .env files. Files that are very large or can't be read are left out.
+// (node_modules) are not looked at, and credential directories and private keys are always left out. .env files
+// are also left out unless the user opts in via IncludeEnvFiles. Files that are very large or can't be read are left out.
 package restore
 
 import (
@@ -25,6 +26,10 @@ import (
 
 // Repo holds the snapshots of one project.
 type Repo struct {
+	// IncludeEnvFiles, when non-nil and returning true, opts .env* files back into snapshots.
+	// Nil defaults to false. Secret credential dirs and private keys are always excluded.
+	IncludeEnvFiles func() bool
+
 	dir     string // the project
 	git     string // weft's git folder for it
 	max     int64  // the largest file that is kept
