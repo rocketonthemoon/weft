@@ -113,6 +113,7 @@ func New(cfg Config) (*Server, error) {
 	s.registry.Tidy()
 	s.agentRoutes()
 	s.groupRoutes()
+	s.variationRoutes()
 	s.webRoutes()
 	s.sourceRoutes()
 	s.fileRoutes()

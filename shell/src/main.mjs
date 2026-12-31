@@ -757,6 +757,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name), m && typeof m === "object" ? m : undefined);
   if (what === "errors") return agentHands.errors(String(name), m && typeof m === "object" ? m : {});
+  if (what === "variation") return agentHands.variation(String(name), m && typeof m === "object" ? m : {});
   if (what === "diff-picture") {
     try {
       const action = m?.action;

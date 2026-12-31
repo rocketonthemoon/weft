@@ -765,6 +765,46 @@ export function hands({ win, app, tell, ask }) {
       const lines = [...new Set(entries.map(formatEntryLine))];
       return opts?.limit !== undefined && opts?.limit !== null && opts?.limit !== "" ? lines : lines.slice(0, 10);
     },
+    /** Switches a real-code variation in the page's main world and scrolls its root into view. */
+    async variation(name, opts = {}) {
+      const idRe = /^[a-z0-9][a-z0-9-]{0,39}$/;
+      const set = String(opts?.set ?? "");
+      if (!idRe.test(set)) return { no: "Invalid variation set id." };
+      const variant = opts?.variant === null || opts?.variant === "" || opts?.variant === undefined ? null : String(opts.variant);
+      if (variant !== null && !idRe.test(variant)) return { no: "Invalid variant id." };
+      try {
+        const s = await sessionOf(name);
+        const key = `weft:variation:${set}`;
+        const args = JSON.stringify({ key, set, variant, selector: `[data-weft-variation="${set}"]` });
+        const expr = `(async ({ key, set, variant, selector }) => {
+          try { variant === null ? localStorage.removeItem(key) : localStorage.setItem(key, variant); } catch {}
+          dispatchEvent(new CustomEvent('weft:variation', { detail: { set, variant } }));
+          if (variant === null) return { showing: null };
+          const target = selector + '[data-weft-variant="' + variant + '"]';
+          const until = performance.now() + 1000;
+          let el = document.querySelector(target);
+          while (!el && performance.now() < until) {
+            await new Promise((next) => { requestAnimationFrame(next); setTimeout(next, 50); });
+            el = document.querySelector(target);
+          }
+          if (el) {
+            const { top, bottom, height } = el.getBoundingClientRect();
+            const tall = height > innerHeight;
+            const visible = tall ? top <= 0 && bottom >= innerHeight : top >= 0 && bottom <= innerHeight;
+            if (!visible) {
+              const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+              el.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: smooth ? 'smooth' : 'instant' });
+            }
+          }
+          const root = document.querySelector(selector);
+          return { showing: root?.getAttribute('data-weft-variant') ?? null };
+        })(${args})`;
+        const r = await send(s, "Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, 4000);
+        return { is: r?.result?.value ?? { showing: null } };
+      } catch (e) {
+        return { no: e?.message === "That page does not answer." ? e.message : "Could not switch variation." };
+      }
+    },
     /** No agent uses a page any more. */
     rest() {
       if (!acting && control.isAttached()) {
