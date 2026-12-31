@@ -987,6 +987,21 @@ func (r *fakeTSRunner) Run(_ context.Context, _ string, args ...string) ([]byte,
 	return []byte("{}"), nil
 }
 
+func TestTailscaleEnvSetsBeCLI(t *testing.T) {
+	got := tailscaleEnv([]string{"PATH=/usr/bin:/bin", "TAILSCALE_BE_CLI=0", "HOME=/Users/test"})
+	var count int
+	var last string
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "TAILSCALE_BE_CLI=") {
+			count++
+			last = entry
+		}
+	}
+	if count != 1 || last != "TAILSCALE_BE_CLI=1" {
+		t.Fatalf("expected single TAILSCALE_BE_CLI=1, got count=%d last=%q in %v", count, last, got)
+	}
+}
+
 func TestTailscaleServeOwnershipConflictAndSafety(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(t.Context(), filepath.Join(dir, "weft.db"))
