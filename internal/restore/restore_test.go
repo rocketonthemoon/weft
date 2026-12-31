@@ -76,6 +76,7 @@ func TestUndoReturnsTheTurnAndNothingElse(t *testing.T) {
 		"a.txt": "one\r\ntwo\n", "gone.txt": "keep me", "mine.txt": "committed", "same.txt": "same", "ü b.txt": "x",
 		".gitignore": "node_modules\n.env\n", ".env": "SECRET", "node_modules/x.js": "1", ".gitattributes": "* text=auto eol=crlf\n*.txt filter=evil\n",
 	})
+	p.r.IncludeEnvFiles = func() bool { return true }
 	p.git("init", "-q")
 	p.git("add", "a.txt", "gone.txt", "mine.txt")
 	p.git("commit", "-q", "-m", "first")
@@ -247,6 +248,7 @@ func TestLargeFilesAreLeftOut(t *testing.T) {
 
 func TestSecretFiles(t *testing.T) {
 	p := newProject(t, map[string]string{".gitignore": ".env*\nnode_modules/\n", "web/.env.local": "KEY=1", ".env/bin/x": "not one", "node_modules/a/.env": "not ours"})
+	p.r.IncludeEnvFiles = func() bool { return true }
 	from := p.take()
 	if err := os.Remove(filepath.Join(p.dir, "web", ".env.local")); err != nil {
 		t.Fatal(err)
@@ -259,6 +261,182 @@ func TestSecretFiles(t *testing.T) {
 	}
 	if got, err := p.r.Text(t.Context(), list[0].Old); got != "KEY=1" || err != nil {
 		t.Fatal(got, err)
+	}
+}
+
+func TestExcludeHelpers(t *testing.T) {
+	for _, want := range []string{
+		".ssh/config",
+		".SSH/id_ed25519.pub",
+		"home/.aws/credentials",
+		".kube/config",
+		".docker/config.json",
+		".config/gcloud/credentials.db",
+		`dir\.config\gcloud\application_default_credentials.json`,
+		"certs/server.pem",
+		"certs/SERVER.KEY",
+		"keys/id_rsa",
+		"keys/id_rsa.bak",
+		"keys/id_ed25519",
+		"keys/id_ed25519.old",
+		"keys/id_ecdsa",
+		"keys/id_ecdsa.pem",
+		"keys/id_dsa",
+		"keys/id_dsa.2",
+	} {
+		if !IsSecretDirOrKey(want) {
+			t.Errorf("IsSecretDirOrKey(%q) = false, want true", want)
+		}
+	}
+	for _, skip := range []string{
+		"keys/id_rsa.pub",
+		"keys/id_ed25519.PUB",
+		"keys/id_ecdsa.pub",
+		"keys/id_dsa.pub",
+		"src/main.go",
+		"docs/gcloud/readme.md",
+		".config/nvim/init.lua",
+		".env",
+		"web/.env.local",
+	} {
+		if IsSecretDirOrKey(skip) {
+			t.Errorf("IsSecretDirOrKey(%q) = true, want false", skip)
+		}
+	}
+	for _, want := range []string{
+		".env",
+		"web/.env",
+		".ENV",
+		"web/.env.local",
+		"web/.env.production",
+		`sub\.env.staging`,
+	} {
+		if !IsEnvFile(want) {
+			t.Errorf("IsEnvFile(%q) = false, want true", want)
+		}
+	}
+	for _, skip := range []string{
+		".env.example",
+		"web/.env.EXAMPLE",
+		".env.sample",
+		".env.template",
+		".env.dist",
+		".env/bin/x",
+		".envrc",
+		"src/env.go",
+	} {
+		if IsEnvFile(skip) {
+			t.Errorf("IsEnvFile(%q) = true, want false", skip)
+		}
+	}
+}
+
+func TestDefaultExcludesSecretsAndKeys(t *testing.T) {
+	p := newProject(t, map[string]string{
+		".gitignore":                   ".env.local\n",
+		"normal.txt":                   "ok",
+		".env":                         "SECRET=1",
+		"web/.env.local":               "LOCAL=1",
+		".env.example":                 "EXAMPLE=1",
+		".env.sample":                  "SAMPLE=1",
+		".env.template":                "TEMPLATE=1",
+		".env.dist":                    "DIST=1",
+		"certs/server.pem":             "PEM",
+		"certs/server.key":             "KEY",
+		"keys/id_rsa":                  "RSA",
+		"keys/id_rsa.pub":              "RSA_PUB",
+		"keys/id_ed25519":              "ED",
+		"keys/id_ed25519.pub":          "ED_PUB",
+		".ssh/config":                  "Host *",
+		".ssh/id_ed25519.pub":          "SSH_PUB",
+		".aws/credentials":             "AWS",
+		".kube/config":                 "KUBE",
+		".docker/config.json":          "DOCKER",
+		".config/gcloud/credentials.db": "GCLOUD",
+	})
+	from := p.take()
+	for _, kept := range []string{"normal.txt", ".env.example", ".env.sample", ".env.template", ".env.dist", "keys/id_rsa.pub", "keys/id_ed25519.pub"} {
+		if e, err := p.r.Entry(t.Context(), from, kept); err != nil || e == "" {
+			t.Errorf("expected %s to be archived, got %q %v", kept, e, err)
+		}
+	}
+	excluded := []string{
+		".env", "web/.env.local", "certs/server.pem", "certs/server.key",
+		"keys/id_rsa", "keys/id_ed25519", ".ssh/config", ".ssh/id_ed25519.pub",
+		".aws/credentials", ".kube/config", ".docker/config.json", ".config/gcloud/credentials.db",
+	}
+	for _, name := range excluded {
+		if e, err := p.r.Entry(t.Context(), from, name); err != nil || e != "" {
+			t.Errorf("expected %s to be excluded, got %q %v", name, e, err)
+		}
+	}
+	// Editing excluded files must still record them in lost, not in archived changes.
+	p.write(".env", "SECRET=2")
+	p.write("web/.env.local", "LOCAL=2")
+	p.write("certs/server.pem", "PEM2")
+	p.write(".ssh/config", "Host example")
+	p.write(".aws/credentials", "AWS2")
+	p.write("normal.txt", "ok2")
+	list, lost, err := p.r.Changes(t.Context(), from, p.take())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Path != "normal.txt" {
+		t.Fatalf("changes = %+v, want only normal.txt", list)
+	}
+	wantLost := []string{".aws/credentials", ".env", ".ssh/config", "certs/server.pem", "web/.env.local"}
+	if !slices.Equal(lost, wantLost) {
+		t.Fatalf("lost = %q, want %q", lost, wantLost)
+	}
+}
+
+func TestIncludeEnvFilesOptInStillExcludesKeysAndDirs(t *testing.T) {
+	enabled := true
+	p := newProject(t, map[string]string{
+		".gitignore":       "web/.env.local\n",
+		".env":             "SECRET=1",
+		"web/.env.local":   "LOCAL=1",
+		"certs/server.pem": "PEM",
+		"keys/id_ed25519":  "ED",
+		".ssh/config":      "Host *",
+		".ssh/.env":        "SSH_ENV",
+		".aws/credentials": "AWS",
+	})
+	p.r.IncludeEnvFiles = func() bool { return enabled }
+	from := p.take()
+	for _, name := range []string{".env", "web/.env.local"} {
+		if e, err := p.r.Entry(t.Context(), from, name); err != nil || e == "" {
+			t.Fatalf("expected %s to be archived when opted in, got %q %v", name, e, err)
+		}
+	}
+	for _, name := range []string{"certs/server.pem", "keys/id_ed25519", ".ssh/config", ".ssh/.env", ".aws/credentials"} {
+		if e, err := p.r.Entry(t.Context(), from, name); err != nil || e != "" {
+			t.Fatalf("expected %s to stay excluded when opted in, got %q %v", name, e, err)
+		}
+	}
+	p.write(".env", "SECRET=2")
+	p.write("web/.env.local", "LOCAL=2")
+	p.write("certs/server.pem", "PEM2")
+	put := p.old(from, p.take())
+	if got := slices.Sorted(maps.Keys(put)); !slices.Equal(got, []string{".env", "web/.env.local"}) {
+		t.Fatalf("changes = %q", got)
+	}
+	if err := p.r.Put(t.Context(), put); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.read(".env"); got != "SECRET=1" {
+		t.Fatalf(".env = %q, want SECRET=1", got)
+	}
+	if got := p.read("web/.env.local"); got != "LOCAL=1" {
+		t.Fatalf("web/.env.local = %q, want LOCAL=1", got)
+	}
+	// Toggling back off removes previously indexed .env files from future snapshots.
+	enabled = false
+	afterOff := p.take()
+	for _, name := range []string{".env", "web/.env.local"} {
+		if e, err := p.r.Entry(t.Context(), afterOff, name); err != nil || e != "" {
+			t.Fatalf("expected %s to be dropped after opting out, got %q %v", name, e, err)
+		}
 	}
 }
 

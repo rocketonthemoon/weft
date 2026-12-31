@@ -43,6 +43,8 @@ type Options struct {
 	Behind func(dir, command string) string
 	// OnWrite is called with a slash-separated project-relative path after an agent WriteTextFile succeeds.
 	OnWrite func(rel string)
+	// IncludeEnvFiles, when non-nil and returning true, opts .env* files into undo snapshots.
+	IncludeEnvFiles func() bool
 }
 
 // Entries are the entries of a thread that changed.
@@ -1962,6 +1964,7 @@ func (m *Manager) openUndo(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	undo.IncludeEnvFiles = m.IncludeEnvFiles
 	m.undo = undo
 	m.mu.Lock()
 	defer m.mu.Unlock()

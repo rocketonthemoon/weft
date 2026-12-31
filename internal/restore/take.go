@@ -44,17 +44,36 @@ func (r *Repo) add(ctx context.Context) (left map[string]string, err error) {
 		if strings.HasSuffix(name, "/") {
 			r.inner[name] = true
 		} else if name != "" {
-			r.leave(left, name, r.max)
+			if r.excludedSecret(name) {
+				r.leave(left, name, -1)
+			} else {
+				r.leave(left, name, r.max)
+			}
 		}
 	}
-	// Files with passwords and keys are usually ignored, and the hardest to get back.
+	// Drop excluded secret files that may already be in weft's index (e.g. from earlier snapshots or before opting out).
+	out, err = r.run(ctx, nil, nil, "ls-files", "-z", "--cached")
+	if err != nil {
+		return nil, err
+	}
+	for name := range strings.SplitSeq(out, "\x00") {
+		if name != "" && !strings.HasSuffix(name, "/") && r.excludedSecret(name) {
+			r.leave(left, name, -1)
+		}
+	}
+	// Ignored .env* files are only force-added when the user opts in; otherwise stamp them so changes are noticed.
 	out, err = r.run(ctx, nil, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ":(glob)**/.env*")
 	if err != nil {
 		return nil, err
 	}
 	var secret []string
 	for name := range strings.SplitSeq(out, "\x00") {
-		if name != "" && !strings.HasSuffix(name, "/") && !r.leave(left, name, r.max) {
+		if name == "" || strings.HasSuffix(name, "/") {
+			continue
+		}
+		if r.excludedSecret(name) {
+			r.leave(left, name, -1)
+		} else if r.includeEnv() && IsEnvFile(name) && !r.leave(left, name, r.max) {
 			secret = append(secret, name)
 		}
 	}
@@ -136,6 +155,17 @@ func (r *Repo) stampOf(name string) string {
 }
 
 var filledByTools = []string{".git", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", "dist", "build", "out", "target", "coverage"}
+
+func (r *Repo) includeEnv() bool {
+	return r.IncludeEnvFiles != nil && r.IncludeEnvFiles()
+}
+
+func (r *Repo) excludedSecret(name string) bool {
+	if IsSecretDirOrKey(name) {
+		return true
+	}
+	return IsEnvFile(name) && !r.includeEnv()
+}
 
 // leave notes a file if it is larger than max.
 func (r *Repo) leave(left map[string]string, name string, max int64) bool {
