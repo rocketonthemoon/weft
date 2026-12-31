@@ -16,6 +16,8 @@ export interface Question { text: string; options?: string[]; multi?: boolean; a
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
   files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; always?: string; words?: string; weft?: string;
+  /** What it gave to look at, and what the agent gave it. */
+  images?: Picture[]; input?: Record<string, unknown>;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
   why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
 }

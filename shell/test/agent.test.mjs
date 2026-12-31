@@ -248,11 +248,35 @@ test("a command waits for an answer, and always means that command", async () =>
   await win.getByText("not run").waitFor();
   await say("run echo hello");
   await win.getByRole("button", { name: "Always allow" }).click();
-  await win.locator(".card").last().getByText("Done").waitFor();
+  await win.locator(".card").last().getByRole("button", { name: "Ran echo hello Done" }).waitFor();
   await idle();
   await say("run echo hello\nsay went by itself");
   await win.getByText("went by itself").last().waitFor();
+  // What it ran and what came out of it are one click away, and can be copied.
+  const step = win.locator(".thread .card").last();
+  await step.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await step.locator(".part", { hasText: "Command" }).getByText("echo hello", { exact: true }).waitFor();
+  await step.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await step.getByRole("button", { name: "Copy the output" }).click();
+  await win.getByText("Copied", { exact: true }).waitFor();
+  await shoot("step");
+  await step.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await step.locator(".part").first().waitFor({ state: "detached" });
   assert.equal(await win.getByRole("button", { name: "Reject", exact: true }).count(), 0);
+});
+
+test("several steps are one line, which says what runs and opens to all of them", async () => {
+  await idle();
+  await say("look index.html\nrun echo hello\nstep 2500\nlook notes.txt\nsay All looked at.");
+  const fold = win.locator(".thread .fold").last();
+  await fold.getByRole("button", { name: /^Step 2500.* s$/ }).waitFor();
+  assert.equal(await win.locator(".note.busy:not(.sr)").count(), 0, "one line says what runs");
+  await win.locator(".thread > .says", { hasText: "All looked at." }).waitFor();
+  await idle();
+  await fold.getByRole("button", { name: /^Ran a command, read 2 files, 1 more step/ }).click();
+  await fold.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await fold.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await shoot("steps");
 });
 
 test("keyboard only: files, commands, queue, stop", async () => {

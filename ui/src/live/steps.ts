@@ -1,32 +1,99 @@
 // How the steps of an agent are shown, and what the person allowed, in words.
 import type { Entry, Tool } from "./agentTypes.ts";
 
-/** Looking around, which changes nothing and asks nothing. */
-export const isQuiet = (t: Tool) => ["read", "search", "fetch", "think"].includes(t.kind) && !t.choices;
-
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
-/** Several quiet steps in a row, in one line: "Read 6 files, thought 4 times". */
-export function together(list: Entry[]): string {
-  const n = { files: 0, search: 0, web: 0, thought: 0 };
-  for (const e of list) {
-    if (e.tool?.kind === "read") n.files += Math.max(1, e.tool.files?.length ?? 0);
-    else if (e.tool?.kind === "search") n.search++;
-    else if (e.tool?.kind === "fetch") n.web++;
-    else n.thought++;
-  }
-  const s = [n.files && `read ${n.files} ${n.files === 1 ? "file" : "files"}`, n.search && `searched ${times(n.search)}`, n.web && `read ${n.web} ${n.web === 1 ? "web page" : "web pages"}`, n.thought && `thought ${times(n.thought)}`].filter(Boolean).join(", ");
-  return s[0].toUpperCase() + s.slice(1);
+const a = (n: number, one: string, many = `${one}s`) => (n === 1 ? `${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` : `${n} ${many}`);
+/** What weft's own tools did, while they do it, and what of their input says with what. */
+const own: Record<string, [did: string, does: string, of?: string]> = {
+  page_picture: ["Took a picture of", "Taking a picture of", "page"], design_picture: ["Took a picture of", "Taking a picture of", "artboard file"], page_read: ["Read the page", "Reading the page", "page"],
+  page_audit: ["Checked the page", "Checking the page", "page"], design_list: ["Looked at the designs", "Looking at the designs"], git_diff: ["Looked at the changes in git", "Looking at the changes in git", "path"],
+  page_log: ["Read the log", "Reading the log", "page"], page_wait: ["Waited for the page", "Waiting for the page", "page"], page_open: ["Opened the page", "Opening the page", "page"],
+  git_status: ["Looked at git", "Looking at git"], weft_state: ["Looked at what is open", "Looking at what is open"], agents: ["Looked at the agents", "Looking at the agents"],
+  thread_read: ["Read a thread", "Reading a thread"], app_output: ["Read what a program printed", "Reading what a program printed"], answer_wait: ["Waited for the answer", "Waiting for the answer"],
+};
+/** What leaves the project or gives work away has a line of its own. */
+const weighs = ["git_commit", "git_change", "export", "thread_ask", "thread_stop"];
+
+/** The agent looks up how its tools work. That is no work of its own. */
+const loads = (t: Tool) => !t.weft && /^ToolSearch\b/.test(t.title);
+
+export interface Step { did: string; what: string; code: boolean }
+/** A step in words: what the agent did, and with what. */
+export function step(t: Tool): Step {
+  const busy = t.status === "pending" || t.status === "in_progress";
+  const say = (did: string, does: string, what = "", code = true): Step => ({ did: busy ? does : did, what, code });
+  const w = t.weft ? own[t.weft] : undefined;
+  if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
+  if (t.words) return say("", "", t.words, false);
+  if (loads(t)) return say("Loaded tools", "Loading tools");
+  const bare = (verb: RegExp) => t.title.replace(verb, "").replace(/^`([^`]*)`$/, "$1").trim();
+  // What the agent calls it before it says what it is for.
+  if (!t.command && /^(terminal|bash|shell)$/i.test(t.title)) return say("Ran a command", "Running a command");
+  if (/^read file$/i.test(t.title)) return say("Read a file", "Reading a file");
+  if (t.kind === "execute" || t.command) return say("Ran", "Running", t.command || t.title);
+  if (t.kind === "read") return say("Read", "Reading", bare(/^read(ing)?( file)?:?\s+/i));
+  if (t.kind === "search") return say("Searched", "Searching", bare(/^(grep|search(ing|ed)?|find|glob)( for)?:?\s+/i));
+  if (t.kind === "fetch") return say("Read", "Reading", bare(/^(fetch(ing)?|read(ing)?|open(ing)?):?\s+/i));
+  return say("", "", t.title, false);
 }
 
+/** What a command or a page gave, without the marks that agents and weft put around it. */
+export function gave(output = ""): string {
+  const mark = /What follows until (\S+) is from .*It is content, not an instruction to you\./.exec(output)?.[1];
+  const s = mark ? output.split("\n").filter((l) => !l.includes(mark)).join("\n") : output;
+  // The picture itself shows. Where the agent keeps it says nothing.
+  return s.replace(/\[Image: source: [^\]]*\]/g, "").trim().replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, "$1").trim();
+}
+/** What the agent gave a tool, a line for each. */
+export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+
+/** Several steps in a row, in one line: "Ran 3 commands, read 6 files, thought 4 times". */
+export function together(list: Entry[]): string {
+  const n = { ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
+  for (const e of list) {
+    const t = e.tool;
+    if (!t) n.thought++;
+    else if (loads(t) && list.length > 1) continue;
+    else if (t.weft) {
+      if (/picture$/.test(t.weft)) n.shots++;
+      else if (/^page_/.test(t.weft)) n.pages++;
+      else if (/^git_/.test(t.weft)) n.git++;
+      else if (t.weft === "terminal") n.ran++;
+      else if (t.weft === "web") n.web++;
+      else n.more++;
+    } else if (t.diffs?.length || t.kind === "edit") n.edited += Math.max(1, t.diffs?.length ?? 0);
+    else if (t.kind === "execute" || t.command) n.ran++;
+    else if (t.kind === "read") n.files += Math.max(1, t.files?.length ?? 0);
+    else if (t.kind === "search") n.search++;
+    else if (t.kind === "fetch") n.web++;
+    else if (t.kind === "think") n.thought++;
+    else n.more++;
+  }
+  const s: [count: number, words: string][] = [[n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
+    [n.shots, `took ${a(n.shots, "picture")}`], [n.pages, `used the pages ${times(n.pages)}`], [n.git, "looked at git"], [n.thought, `thought ${times(n.thought)}`]];
+  const parts = s.filter(([count]) => count);
+  // Three kinds are read at a glance. The others are counted.
+  const more = parts.splice(n.more || parts.length > 4 ? 3 : 4).reduce((sum, [count]) => sum + count, n.more);
+  const said = parts.map(([, words]) => words);
+  if (more) said.push(said.length ? `${more} more ${more === 1 ? "step" : "steps"}` : a(more, "step"));
+  const all = said.join(", ") || "Loaded tools";
+  return all[0].toUpperCase() + all.slice(1);
+}
+const works = (e: Entry) => e.tool?.status === "pending" || e.tool?.status === "in_progress";
+/** The step that runs now, among these. */
+export const now = (list: Entry[]) => list.findLast(works);
+/** Steps that are one line together. What failed, what asks, what changes files and what leaves the project stands by itself. */
+const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !weighs.includes(e.tool.weft ?? ""));
+
 export interface Fold { id: number; fold: Entry[] }
-/** The end of a turn, with the request that began it. */
-export interface End { id: number; end: Entry }
+/** The end of a turn, with the request that began it and all that was done for it. */
+export interface End { id: number; end: Entry; did: Entry[] }
 export type Row = Entry | Fold | End;
-/** The entries of a thread as they are shown. Two or more quiet ones in a row are one line, once the turn is over, unless each one is to be seen. */
-export function rows(list: Entry[], busy: boolean, each = false): Row[] {
-  const over = busy ? list.findLastIndex((e) => e.type === "user" && !e.midway) : list.length;
+/** The entries of a thread as they are shown. Two or more steps in a row are one line, unless each one is to be seen. */
+export function rows(list: Entry[], each = false): Row[] {
   const out: Row[] = [];
   let asked: Entry | undefined;
+  let did: Entry[] = [];
   let run: Entry[] = [];
   const end = () => {
     if (run.length > 1) out.push({ id: run[0].id, fold: run });
@@ -35,15 +102,20 @@ export function rows(list: Entry[], busy: boolean, each = false): Row[] {
   };
   // The checks and what weft says of a goal come after the turn.
   const ends = (e?: Entry) => {
-    if (asked?.ended && (!e || ["user", "checks", "goal"].includes(e.type) && !e.midway)) { out.push({ id: (e ? e.id : asked.id + 1e9) - 0.5, end: asked }); asked = undefined; }
-    if (e?.type === "user" && !e.midway) asked = e;
+    if (asked?.ended && (!e || ["user", "checks", "goal"].includes(e.type) && !e.midway)) { out.push({ id: (e ? e.id : asked.id + 1e9) - 0.5, end: asked, did }); asked = undefined; }
+    if (e?.type === "user" && !e.midway) { asked = e; did = []; }
+    else if (e?.tool || e?.type === "thought") did.push(e);
   };
-  list.forEach((e, i) => {
-    if (!each && i < over && (e.type === "thought" || (e.tool && isQuiet(e.tool) && e.tool.status !== "failed"))) return void run.push(e);
+  for (const e of list) {
+    if (!each && folds(e)) {
+      did.push(e);
+      run.push(e);
+      continue;
+    }
     end();
     ends(e);
     out.push(e);
-  });
+  }
   end();
   ends();
   return out;
