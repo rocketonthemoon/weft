@@ -1,10 +1,11 @@
+import type { SketchStroke } from "./sketch.ts";
 // What the core tells about agents and their threads.
 export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
 export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
 export interface Picture { data: string; mime: string; name?: string; page?: string }
 export interface About { page: string; address?: string; element?: string; source?: string }
-/** A place on a page that the person marked. label: for the person. note: what the person wrote beside its number, which goes to the agent with it. key and at (where it is): only for as long as it is in the message. */
-export interface Mark extends About { label: string; image?: Picture; note?: string; key?: number; at?: { path: string; width: number; height: number; spot: Spot } }
+/** A place on a page that the person marked. label: for the person. note: what the person wrote beside its number, which goes to the agent with it. key, at, sketch, and baseImage: only for as long as it is in the message. */
+export interface Mark extends About { label: string; image?: Picture; note?: string; key?: number; at?: { path: string; width: number; height: number; spot: Spot }; sketch?: SketchStroke[]; baseImage?: Picture }
 /** An element, said so that it can be found again after its page changed. fx, fy: a point, in parts of its size. */
 export interface Spot { place: number[]; tag: string; label: string; text: string; fx: number; fy: number; x: number; y: number }
 export interface Request { text: string; images: Picture[]; about: About | null; marks: Mark[]; files: string[]; more?: string /* goes below the text and is only for the agent */ }

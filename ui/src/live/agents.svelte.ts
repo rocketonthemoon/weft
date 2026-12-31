@@ -1,6 +1,7 @@
 // What weft knows about agents and their threads, kept up to date by the core.
 import { call } from "./api.ts";
 import { newest } from "./newest.ts";
+import { finalizeMarkForSend } from "./sketch.ts";
 
 import type { Agent, Offer, Request, Entry, Review, Thread } from "./agentTypes.ts";
 export type * from "./agentTypes.ts";
@@ -197,7 +198,9 @@ export class Agents {
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
     if (project !== this.#project) return;
     onthread?.(id);
-    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    const marks = await Promise.all(r.marks.map((m) => finalizeMarkForSend(m)));
+    if (project !== this.#project) return;
+    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks });
     if (project !== this.#project) return;
     this.sent(id, r);
   }

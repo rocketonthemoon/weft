@@ -14,17 +14,18 @@
   import State from "./State.svelte";
   import { kinds, many, took } from "./usage.ts";
   import { often } from "./schedule.ts";
-  import type { Schedule } from "./agentTypes.ts";
+  import type { Mark, Schedule } from "./agentTypes.ts";
+  import { finalizeMarkForSend } from "./sketch.ts";
   import Marks from "./Marks.svelte";
   import UsageStrip from "./UsageStrip.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks }: {
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
-    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; activePage?: string; design: boolean;
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; activePage?: string; design: boolean; sketching?: number | null; onsketch?: (m: Mark) => void;
     onpage: (page: string) => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onterminal?: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
@@ -768,8 +769,8 @@
     {/if}
     </div>
     </div>
-    <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+    <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
+      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
