@@ -9,15 +9,16 @@ import { fileURLToPath } from "node:url";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
 import { capturePage, film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
-import { guard, guardWindows, originOf } from "./guard.mjs";
+import { guard, isLoopbackOrigin, mayOpen, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
 import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
+import { forcedPopupWindowOptions, guardPopups } from "./popups.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
-import { web } from "./web.mjs";
+import { web, WEB_PARTITION, wipeSession } from "./web.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -45,18 +46,18 @@ app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserA
 app.commandLine.appendSwitch("ignore-connections-limit", "localhost");
 // An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
 // and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
-const isLoopbackOrigin = (origin) => {
-  const u = URL.parse(origin);
-  if (!u || !/^https?:$/.test(u.protocol)) return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
-};
 app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
   const home = contents === win?.webContents && appOrigin && isLoopbackOrigin(appOrigin) && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
   if (home) e.preventDefault();
   answer(Boolean(home));
 });
-app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url), () => core?.origin ?? ""));
+const popupGuards = new WeakMap();
+app.on("web-contents-created", (_, contents) => {
+  popupGuards.set(contents, guardPopups(contents, {
+    stops: (url) => contents === win?.webContents && agentHands?.stops(url),
+    coreOrigin: () => core?.origin ?? "",
+  }));
+});
 
 // A question of weft holds everything up until it is answered. The log says which one it was.
 for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
@@ -72,7 +73,30 @@ let win;
 let agentHands;
 let webTabs;
 let appOrigin = "";
+let previewPreloadId;
 let captureAbort = new AbortController();
+
+/** Registers the minimal isolated preview preload strictly for the approved loopback app origin. */
+function syncPreviewPreload(origin) {
+  const ses = win?.webContents?.isDestroyed() === false ? win.webContents.session : undefined;
+  if (!ses || !core) return;
+  if (previewPreloadId) {
+    try { ses.unregisterPreloadScript(previewPreloadId); } catch { /* already gone */ }
+    previewPreloadId = undefined;
+  }
+  if (!origin || origin === core.origin || !isLoopbackOrigin(origin)) return;
+  // Use includeGlobs/excludeGlobs instead of Chrome match patterns because ports (:5173) and IPv6 ([::1]) require glob matching.
+  // Also, in Electron 45, registerPreloadScript({ type: "frame" }) only runs inside subframes when
+  // nodeIntegrationInSubFrames is true — which is safe ONLY because webPreferences.preload is NOT set
+  // on the BrowserWindow; weft's privileged preload.cjs is registered with excludeGlobs for subframes
+  // and gated to top-level core.origin via includeGlobs below.
+  previewPreloadId = ses.registerPreloadScript({
+    type: "frame",
+    filePath: path.join(here, "preview-preload.cjs"),
+    includeGlobs: [`${origin}/*`],
+    excludeGlobs: [`${core.origin}/*`, core.origin],
+  });
+}
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
 async function runCore(port = 0) {
@@ -82,7 +106,7 @@ async function runCore(port = 0) {
     bin: coreBin,
     args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
     secret,
-    onApp: (origin) => { appOrigin = origin; },
+    onApp: (origin) => { appOrigin = origin; syncPreviewPreload(origin); },
     onSay: (text) => { process.stderr.write(text.replaceAll(secret, "…")); log.writeAsync("core", text); },
     onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
   });
@@ -190,7 +214,7 @@ ipcMain.handle("end-pages", async (e) => {
   pages.fresh();
 });
 
-const forWeb = () => session.fromPartition("persist:web"); // apart from weft, the app on the canvas and its sign-ins
+const forWeb = () => session.fromPartition(WEB_PARTITION); // in-memory only, apart from weft, the app on the canvas, and its sign-ins
 
 /** Starts the first core. What keeps it from starting is often something that the person can put right. */
 async function firstCore() {
@@ -228,8 +252,10 @@ async function start() {
       // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
       // So there a page fills weft's window, and the window stays as it is.
       disableHtmlFullscreenWindowResize: isMac,
-      preload: path.join(here, "preload.cjs"),
-      nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
+      // Intentionally omit webPreferences.preload so preload.cjs never runs in subframes.
+      // Instead, registerPreloadScript loads preload.cjs strictly on core.origin (top-level only)
+      // and preview-preload.cjs strictly on the approved loopback app origin.
+      nodeIntegrationInSubFrames: true, // required by Electron 45 for session.registerPreloadScript to execute inside app <iframe>s; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
       additionalArguments: [`--weft-version=${app.getVersion()}`],
     },
@@ -277,8 +303,19 @@ async function start() {
   await coreReady;
   if (!core || !win || win.isDestroyed()) return;
   log.writeAsync("weft", `the core runs after ${Math.round(performance.now())} ms`);
+  syncPreviewPreload(appOrigin);
+  // Register weft's privileged preload strictly for core.origin (and guard top-level inside preload.cjs).
+  // It is never attached via webPreferences.preload and never executes on non-core origins.
+  win.webContents.session.registerPreloadScript({
+    type: "frame",
+    filePath: path.join(here, "preload.cjs"),
+    includeGlobs: [`${core.origin}/*`, core.origin],
+  });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
-  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
+  const webSession = forWeb();
+  await wipeSession(webSession);
+  if (!core || !win || win.isDestroyed()) return;
+  webTabs = web({ win, session: webSession, View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -364,6 +401,7 @@ function followFrames() {
     if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
+      popupGuards.get(wc)?.limiter.recordGesture();
       const mine = agentHands.mine(k.name, m);
       tell({ kind: "press", name: k.name, agent: mine });
     } else if (m?.kind === "links" && Array.isArray(m.links)) {
@@ -421,7 +459,10 @@ function followFrames() {
     if (e.isMainFrame || !appOrigin || originOf(e.url) === appOrigin || !/^https?:/i.test(e.url)) return;
     if (!e.frame || e.frame.parent !== wc.mainFrame) return;
     e.preventDefault();
-    if (!agentHands.stops(e.url)) openWindow(e.url);
+    if (agentHands.stops(e.url)) return;
+    const pg = popupGuards.get(wc);
+    if (pg && !pg.limiter.allow({ openCount: pg.openWindows.size })) return;
+    openWindow(e.url, { trackIn: pg?.openWindows });
   };
   wc.on("will-frame-navigate", leave);
   wc.on("will-redirect", leave);
@@ -435,10 +476,15 @@ function followFrames() {
   };
 }
 
-function openWindow(url) {
-  if (originOf(url) === core.origin) return;
-  const w = new BrowserWindow({ width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+function openWindow(url, { trackIn } = {}) {
+  if (!mayOpen(url) || originOf(url) === core.origin) return null;
+  const w = new BrowserWindow({ width: 1000, height: 760, ...forcedPopupWindowOptions() });
+  if (trackIn) {
+    trackIn.add(w);
+    w.once("closed", () => trackIn.delete(w));
+  }
   w.loadURL(url).catch(() => {}); // the window shows what went wrong
+  return w;
 }
 
 // Questions to the helper in a page of the app that wait for their answer.

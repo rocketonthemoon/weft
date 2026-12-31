@@ -1,5 +1,6 @@
 // The rules between weft's own page and the app that runs inside it. The app is other people's code: it may do
 // everything a normal browser tab may do, and nothing with weft itself.
+import { guardPopups, mayOpenPopup } from "./popups.mjs";
 
 /** Strips caching headers on localhost app responses so preview panes always show fresh edits. */
 export function noCache(headers) {
@@ -46,6 +47,14 @@ export function originOf(url) {
   }
 }
 
+/** Whether an origin is an HTTP(S) loopback address (localhost, *.localhost, 127.0.0.1, ::1). */
+export function isLoopbackOrigin(origin) {
+  const u = URL.parse(origin);
+  if (!u || !/^https?:$/.test(u.protocol)) return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
+}
+
 const NO_CACHE_METHODS = new Set(["GET", "HEAD"]);
 const NO_CACHE_TYPES = new Set(["mainFrame", "subFrame", "document", "stylesheet", "style", "script", "font", "image"]);
 
@@ -57,7 +66,7 @@ export function shouldNoCache(details) {
 }
 
 /** Addresses that a page may open in a window of its own. */
-export const mayOpen = (url) => url === "" || url === "about:blank" || /^(https?|blob):/i.test(url);
+export const mayOpen = mayOpenPopup;
 
 // What a browser tab gets without a question, and what it has to ask for. Anything else is refused.
 const FREE = new Set(["fullscreen", "pointerLock", "clipboard-sanitized-write", "background-sync"]);
@@ -123,9 +132,11 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
     const currentApp = app();
     if (!currentApp || originOf(d.url) !== currentApp) return done({});
     const inCanvas = d.webContentsId === wc.id && d.resourceType === "subFrame";
-    // weft is http, so an app with https counts as another site inside it, and would lose its sign-in.
+    // Inside an http://127.0.0.1 shell, Chromium treats https://localhost <iframe>s as cross-site
+    // and drops SameSite=Lax cookies unless previews move to top-level WebContentsView.
+    // Keep this rewrite strictly scoped to approved https:// loopback origins.
     const rawHeaders = d.responseHeaders ?? {};
-    const scoped = currentApp.startsWith("https:") ? anywhere(rawHeaders) : rawHeaders;
+    const scoped = currentApp.startsWith("https:") && isLoopbackOrigin(currentApp) ? anywhere(rawHeaders) : rawHeaders;
     const headers = d.webContentsId === wc.id && shouldNoCache(d) ? noCache(scoped) : scoped;
     if (inCanvas && savesFile(rawHeaders) && d.frame && isFile(d.frame)) return done({ cancel: true });
     done(inCanvas ? { responseHeaders: allowFraming(headers) } : headers === rawHeaders ? {} : { responseHeaders: headers });
@@ -206,24 +217,6 @@ export function anywhere(headers) {
 }
 
 /** Pages may open windows, as in a browser. Those windows get nothing of weft. */
-export function guardWindows(contents, stops = () => false, coreOrigin = () => "") {
-  const isCore = (url) => {
-    const c = coreOrigin();
-    return Boolean(c && originOf(url) === c);
-  };
-  contents.setWindowOpenHandler(({ url }) => mayOpen(url) && !isCore(url) && !stops(url)
-    ? {
-        action: "allow",
-        overrideBrowserWindowOptions: {
-          autoHideMenuBar: true,
-          // The page can ask for these, and could then look like a dialog of weft or of the system.
-          frame: true, titleBarStyle: "default", transparent: false, alwaysOnTop: false, kiosk: false, fullscreen: false, skipTaskbar: false, opacity: 1,
-          webPreferences: { preload: undefined, nodeIntegrationInSubFrames: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false },
-        },
-      }
-    : { action: "deny" });
-  contents.on("will-attach-webview", (e) => e.preventDefault());
-  // Without an answer Electron would take the first one by itself.
-  contents.on("select-client-certificate", (e, _url, _list, answer) => { e.preventDefault(); answer(); });
-  contents.on("select-bluetooth-device", (e, _list, answer) => { e.preventDefault(); answer(""); });
+export function guardWindows(contents, stops = () => false, coreOrigin = () => "", options = {}) {
+  return guardPopups(contents, { stops, coreOrigin, ...options });
 }

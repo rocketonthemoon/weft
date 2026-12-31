@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, anywhere, guard, guardWindows, mayOpen, noCache, permission, savesFile, shouldNoCache } from "../src/guard.mjs";
+import { allowFraming, anywhere, guard, guardWindows, isLoopbackOrigin, mayOpen, noCache, permission, savesFile, shouldNoCache } from "../src/guard.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -144,14 +144,66 @@ test("localhost preview responses strip cache headers and set no-store", () => {
   assert.deepEqual(subPost.responseHeaders["Cache-Control"], ["private, max-age=30"]);
 });
 
-test("guardWindows denies core.origin and sets explicit safe webPreferences", () => {
+test("guardWindows denies core.origin, enforces gesture, and sets explicit safe webPreferences", () => {
   let openHandler;
-  const contents = { setWindowOpenHandler: (fn) => { openHandler = fn; }, on() {} };
+  const listeners = new Map();
+  const contents = {
+    setWindowOpenHandler: (fn) => { openHandler = fn; },
+    on: (ev, fn) => { listeners.set(ev, fn); },
+  };
   guardWindows(contents, () => false, () => "http://127.0.0.1:4000");
   assert.deepEqual(openHandler({ url: "http://127.0.0.1:4000/live/state" }), { action: "deny" });
+  // Without a recent user gesture, pop-ups are denied.
+  assert.deepEqual(openHandler({ url: "https://example.com/" }), { action: "deny" });
+  listeners.get("input-event")({}, { type: "mouseDown" });
   const ok = openHandler({ url: "https://example.com/" });
   assert.equal(ok.action, "allow");
+  assert.equal(ok.overrideBrowserWindowOptions.frame, true);
+  assert.equal(ok.overrideBrowserWindowOptions.alwaysOnTop, false);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.preload, undefined);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.nodeIntegrationInSubFrames, false);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.nodeIntegration, false);
+  assert.equal(ok.overrideBrowserWindowOptions.webPreferences.contextIsolation, true);
   assert.equal(ok.overrideBrowserWindowOptions.webPreferences.webSecurity, true);
   assert.equal(ok.overrideBrowserWindowOptions.webPreferences.webviewTag, false);
   assert.equal(ok.overrideBrowserWindowOptions.webPreferences.sandbox, true);
+});
+
+test("SameSite=None; Secure rewrite is strictly scoped to https loopback origins", () => {
+  assert.equal(isLoopbackOrigin("https://localhost:5173"), true);
+  assert.equal(isLoopbackOrigin("https://app.localhost:5173"), true);
+  assert.equal(isLoopbackOrigin("https://127.0.0.1:5173"), true);
+  assert.equal(isLoopbackOrigin("https://[::1]:5173"), true);
+  assert.equal(isLoopbackOrigin("https://example.com"), false);
+  assert.equal(isLoopbackOrigin("https://localhost.evil.com"), false);
+  assert.equal(isLoopbackOrigin("file:///tmp/x"), false);
+
+  let headersReceived;
+  let currentApp = "https://example.com";
+  const session = {
+    webRequest: {
+      onBeforeSendHeaders() {},
+      onHeadersReceived: (fn) => { headersReceived = fn; },
+    },
+    setPermissionRequestHandler() {},
+    setPermissionCheckHandler() {},
+  };
+  const noop = () => {};
+  const wc = { id: 1, session, mainFrame: {}, on: noop, ipc: { on: noop } };
+  guard({
+    win: { webContents: wc, isDestroyed: () => false },
+    core: { origin: "http://127.0.0.1:4000", secret: "s" },
+    app: () => currentApp,
+    ask: async () => false,
+  });
+
+  const cookieHeader = ["sid=1; HttpOnly; SameSite=Lax; Path=/"];
+  let nonLoopback;
+  headersReceived({ webContentsId: 1, method: "POST", resourceType: "subFrame", url: "https://example.com/login", responseHeaders: { "Set-Cookie": cookieHeader } }, (r) => { nonLoopback = r; });
+  assert.deepEqual(nonLoopback.responseHeaders["Set-Cookie"], cookieHeader);
+
+  currentApp = "https://localhost:8443";
+  let loopback;
+  headersReceived({ webContentsId: 1, method: "POST", resourceType: "subFrame", url: "https://localhost:8443/login", responseHeaders: { "Set-Cookie": cookieHeader } }, (r) => { loopback = r; });
+  assert.equal(loopback.responseHeaders["Set-Cookie"][0], "sid=1; HttpOnly; Path=/; SameSite=None; Secure");
 });

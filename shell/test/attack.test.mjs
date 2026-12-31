@@ -160,8 +160,9 @@ test("the person sees that a page fills the screen, and gets out", async () => {
 
 test("a window that a page opens looks like a window", async () => {
   await weft.evaluate(({ app: a }) => { globalThis.made = []; a.on("browser-window-created", (_, w) => globalThis.made.push(w)); });
-  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
-  await frame.evaluate(() => { open("about:blank", "", "frame=no,alwaysOnTop=yes,transparent=yes,kiosk=yes,skipTaskbar=yes,width=300,height=200"); });
+  const frame = await show(`<title>x</title><button id="open" style="position:fixed;inset:30% 30%" onclick="open('about:blank', '', 'frame=no,alwaysOnTop=yes,transparent=yes,kiosk=yes,skipTaskbar=yes,width=300,height=200')">open</button>`);
+  assert.equal(await frame.evaluate(() => `${typeof weftShell},${typeof require}`), "undefined,undefined");
+  await click(frame, "#open");
   await until(() => weft.evaluate(() => globalThis.made.length === 1), "the window");
   const is = await weft.evaluate(() => {
     const [w] = globalThis.made;

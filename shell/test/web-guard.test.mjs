@@ -1,7 +1,7 @@
 // Unit tests for SSRF subnet coverage and fail-closed DNS lookup behavior in web.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isNear, isPublic, web } from "../src/web.mjs";
+import { isNear, isPublic, web, WEB_PARTITION, wipeSession } from "../src/web.mjs";
 
 test("special-use IPv4 and IPv6 transition subnets are blocked", () => {
   for (const ip of ["192.0.0.1", "198.18.0.1", "198.19.255.254", "::127.0.0.1", "::10.0.0.1", "64:ff9b::127.0.0.1", "64:ff9b:1::1", "2001::1", "2002:7f00:1::1"]) {
@@ -46,4 +46,115 @@ test("leadsNear fails closed without caching lookup errors and normalizes traili
   assert.deepEqual(await check("https://example.com/c"), { cancel: false });
   assert.equal(calls, 2);
   assert.deepEqual(seenHosts, ["example.com", "example.com"]);
+});
+
+test("external web uses in-memory partition, wipes cleanly, and blocks risky device APIs/WebRTC/downloads", async () => {
+  assert.equal(WEB_PARTITION.startsWith("persist:"), false);
+
+  const sessionEvents = new Map();
+  let devicePermHandler;
+  let btPairingHandler;
+  let permReqHandler;
+  let permCheckHandler;
+  const wiped = [];
+  const session = {
+    webRequest: {
+      onBeforeRequest() {},
+      onCompleted() {},
+      onErrorOccurred() {},
+      onHeadersReceived() {},
+    },
+    setPermissionRequestHandler: (fn) => { permReqHandler = fn; },
+    setPermissionCheckHandler: (fn) => { permCheckHandler = fn; },
+    setDevicePermissionHandler: (fn) => { devicePermHandler = fn; },
+    setBluetoothPairingHandler: (fn) => { btPairingHandler = fn; },
+    on: (ev, fn) => { sessionEvents.set(ev, fn); },
+    clearStorageData: async () => { wiped.push("storage"); },
+    clearCache: async () => { wiped.push("cache"); },
+    clearAuthCache: async () => { wiped.push("auth"); },
+  };
+  await wipeSession(session);
+  assert.deepEqual(wiped, ["storage", "cache", "auth"]);
+
+  const wcEvents = new Map();
+  let webrtcPolicy;
+  const wc = {
+    id: 42,
+    isDestroyed: () => false,
+    setAudioMuted() {},
+    setWebRTCIPHandlingPolicy: (p) => { webrtcPolicy = p; },
+    setWindowOpenHandler() {},
+    on: (ev, fn) => { wcEvents.set(ev, fn); },
+    off() { return this; },
+    loadURL: async () => {},
+    navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+    getURL: () => "https://example.com/",
+    getTitle: () => "Example",
+    isLoadingMainFrame: () => false,
+    setBackgroundThrottling() {},
+    isAudioMuted: () => true,
+    executeJavaScriptInIsolatedWorld: async () => null,
+  };
+  class FakeView {
+    constructor() { this.webContents = wc; }
+    setBackgroundColor() {}
+    setBounds() {}
+    setVisible() {}
+  }
+
+  const tabs = web({
+    win: { isDestroyed: () => false, contentView: { addChildView() {}, removeChildView() {} }, webContents: { focus() {} } },
+    session,
+    View: FakeView,
+    tell() {},
+    call() {},
+    leave() {},
+  });
+
+  // Generic and hardware device permissions are all denied.
+  assert.equal(await new Promise((ok) => permReqHandler(wc, "media", ok, {})), false);
+  assert.equal(permCheckHandler(wc, "media", "https://example.com/"), false);
+  assert.equal(devicePermHandler(), false);
+  let pairingResp;
+  btPairingHandler({}, (r) => { pairingResp = r; });
+  assert.deepEqual(pairingResp, { confirmed: false });
+
+  for (const ev of ["select-hid-device", "select-usb-device"]) {
+    let prevented = false, picked = "unset";
+    sessionEvents.get(ev)({ preventDefault: () => { prevented = true; } }, {}, (id) => { picked = id; });
+    assert.equal(prevented, true, ev);
+    assert.equal(picked, "", ev);
+  }
+  {
+    let prevented = false, picked = "unset";
+    sessionEvents.get("select-serial-port")({ preventDefault: () => { prevented = true; } }, [], wc, (id) => { picked = id; });
+    assert.equal(prevented, true, "select-serial-port");
+    assert.equal(picked, "", "select-serial-port");
+  }
+  {
+    let prevented = false;
+    sessionEvents.get("will-download")({ preventDefault: () => { prevented = true; } }, {}, wc);
+    assert.equal(prevented, true, "will-download");
+  }
+
+  // Creating a tab enforces WebRTC policy and blocks Bluetooth, client certs, and webview tags.
+  await tabs.open("t1", "https://example.com/");
+  assert.equal(webrtcPolicy, "disable_non_proxied_udp");
+  {
+    let prevented = false, picked = "unset";
+    wcEvents.get("select-bluetooth-device")({ preventDefault: () => { prevented = true; } }, [], (id) => { picked = id; });
+    assert.equal(prevented, true);
+    assert.equal(picked, "");
+  }
+  {
+    let prevented = false, picked = "unset";
+    wcEvents.get("select-client-certificate")({ preventDefault: () => { prevented = true; } }, "https://example.com/", [], (c) => { picked = c; });
+    assert.equal(prevented, true);
+    assert.equal(picked, undefined);
+  }
+  {
+    let prevented = false;
+    wcEvents.get("will-attach-webview")({ preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+  }
 });
