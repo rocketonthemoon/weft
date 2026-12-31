@@ -1,4 +1,5 @@
 import { SourceMap } from "node:module";
+import { isOwnSourceFile } from "./framework-hints.mjs";
 
 /**
  * Runs in the app's page, like trace: reads the maps from the scripts that the page got to its code. The server may
@@ -59,11 +60,16 @@ export async function unravel(nodes, scripts, ask) {
   for (const node of nodes) {
     const made = [];
     for (const m of Array.isArray(node.made) ? node.made.slice(0, 8) : []) {
-      if (typeof m?.file === "string") { made.push({ file: m.file, line: m.line | 0, col: m.col | 0, sure: !!m.sure, code: -1 }); continue; }
+      if (typeof m?.file === "string") {
+        if (!isOwnSourceFile(m.file) || !Number.isInteger(m.line) || m.line < 1) continue;
+        const col = Number.isInteger(m.col) && m.col >= 0 ? m.col : 0;
+        made.push({ file: m.file, line: m.line, col, sure: !!m.sure, code: -1 });
+        continue;
+      }
       const from = known.get(m?.url) && kept.get(key(known.get(m.url)));
       const at = from?.map.findEntry((m.line | 0) - 1, (m.col | 0) - 1);
       const code = at?.originalSource ? from.code.get(at.originalSource) : undefined;
-      if (typeof code !== "string" || code.length > 1 << 20 || at.originalSource.includes("/node_modules/")) continue;
+      if (typeof code !== "string" || code.length > 1 << 20 || !isOwnSourceFile(at.originalSource)) continue;
       let n = codes.indexOf(code);
       if (n < 0) n = codes.push(code) - 1;
       made.push({ file: decode(at.originalSource.replace(/[?#].*$/, "")), line: at.originalLine + 1, col: at.originalColumn + 1, sure: !!m.sure, code: n });
