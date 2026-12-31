@@ -58,8 +58,29 @@ func TestAnswerErrorDropsPNG(t *testing.T) {
 	if okResp.Result.IsError {
 		t.Fatalf("want isError=false, got %s", raw)
 	}
-	if len(okResp.Result.Content) != 2 || okResp.Result.Content[1]["type"] != "image" || okResp.Result.Content[1]["data"] != base64.StdEncoding.EncodeToString(png) {
+	if len(okResp.Result.Content) != 2 || okResp.Result.Content[1]["type"] != "image" || okResp.Result.Content[1]["mimeType"] != "image/png" || okResp.Result.Content[1]["data"] != base64.StdEncoding.EncodeToString(png) {
 		t.Fatalf("unexpected ok content: %+v", okResp.Result.Content)
+	}
+
+	jpeg := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}
+	jpegList := []Tool{{
+		Name: "ok_with_jpeg",
+		Do: func(context.Context, json.RawMessage) (Result, error) {
+			return Result{Text: "motion", PNG: jpeg}, nil
+		},
+	}}
+	raw = Answer(t.Context(), []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ok_with_jpeg","arguments":{}}}`), "1", "about", jpegList)
+	var jpegResp struct {
+		Result struct {
+			IsError bool             `json:"isError"`
+			Content []map[string]any `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &jpegResp); err != nil {
+		t.Fatal(err)
+	}
+	if jpegResp.Result.IsError || len(jpegResp.Result.Content) != 2 || jpegResp.Result.Content[1]["mimeType"] != "image/jpeg" {
+		t.Fatalf("unexpected jpeg content: %+v", jpegResp.Result.Content)
 	}
 }
 
@@ -160,6 +181,7 @@ func TestSchema(t *testing.T) {
 	type spec struct {
 		Mode  string   `json:"mode" about:"which mode" one:"fast|safe"`
 		Count int      `json:"count,omitempty"`
+		Rate  *float64 `json:"rate,omitempty"`
 		Dry   bool     `json:"dry,omitempty"`
 		Tags  []string `json:"tags,omitempty"`
 		Items []item   `json:"items"`
@@ -182,6 +204,9 @@ func TestSchema(t *testing.T) {
 	}
 	if props["count"].(map[string]any)["type"] != "integer" {
 		t.Fatalf("unexpected count schema: %+v", props["count"])
+	}
+	if props["rate"].(map[string]any)["type"] != "number" {
+		t.Fatalf("unexpected rate schema: %+v", props["rate"])
 	}
 	if props["dry"].(map[string]any)["type"] != "boolean" {
 		t.Fatalf("unexpected dry schema: %+v", props["dry"])

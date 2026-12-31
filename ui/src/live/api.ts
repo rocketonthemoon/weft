@@ -79,7 +79,7 @@ export interface WeftShell {
   captureWindow?(): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
-  hands(what: "act" | "run" | "log" | "errors" | "diff-picture" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;
+  hands(what: "act" | "run" | "motion" | "log" | "errors" | "diff-picture" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
   platform: string;
   version: string;

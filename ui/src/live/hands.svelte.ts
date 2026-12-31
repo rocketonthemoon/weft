@@ -7,7 +7,7 @@ import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 export interface Errand { what: string; thread: string; by: string; in: Input }
 type Target = string | { element?: string; selector?: string; role?: string; text?: string };
 interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
-interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean; selector?: string; frames?: number; durationMs?: number; slowMotion?: number; reducedMotion?: boolean }
 
 const isScrollDir = (t?: string) => /^(up|down|top|bottom)$/.test(t ?? "");
 const isWheelDir = (t?: string) => /^(up|down|left|right)$/i.test((t ?? "").trim()) || /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test((t ?? "").trim());
@@ -44,7 +44,7 @@ const stepTargetDesc = (s: Step) => {
 interface LogEntry { at: number; first: number; last: number; times: number; level: string; kind: "console" | "network"; text: string; source?: string; line?: number; frame?: string; url?: string; origin?: string }
 interface LogResult { entries: LogEntry[]; total: number; cleared?: number }
 export type { Input, Seen };
-interface Seen { text?: string; page?: string; says?: string; png?: string; pngs?: string[]; names?: string[]; files?: string[] }
+interface Seen { text?: string; page?: string; says?: string; png?: string; pngs?: string[]; jpeg?: string; motion?: object; names?: string[]; files?: string[] }
 /** An agent on a page. */
 export interface Use { thread: string; by: string; taken: boolean }
 
@@ -129,7 +129,7 @@ export class Hands {
       if (m.what === "errors") return { is: await this.#errors(m) };
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
       // Uses of the same page wait for each other; different pages run in parallel.
-      if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
+      if (!/^(open|do|picture|run|motion)$/.test(m.what)) return { is: await this.#do(m, now) };
       const key = this.#lockKey(m);
       for (;;) {
         const before = this.#turns.get(key) ?? Promise.resolve();
@@ -506,6 +506,18 @@ export class Hands {
     if (m.what === "audit") {
       const res = await this.#ask<Record<string, unknown>>(name, "layoutAudit");
       return { page, text: JSON.stringify(res) };
+    }
+    if (m.what === "motion") {
+      const r = (await this.#shell!.hands("motion", name, {
+        selector: i.selector,
+        frames: i.frames,
+        durationMs: i.durationMs,
+        slowMotion: i.slowMotion,
+        reducedMotion: i.reducedMotion,
+      })) as { is?: { jpeg?: string; [k: string]: unknown }; no?: string } | null;
+      if (!r || r.no || !r.is) throw new No(r?.no ?? "Could not capture motion.");
+      const { jpeg, ...motion } = r.is;
+      return { page, ...(jpeg ? { jpeg } : {}), motion };
     }
     if (m.what === "wait") return this.#wait(m, name, now);
     if (m.what === "picture") {
