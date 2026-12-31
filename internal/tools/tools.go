@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -27,6 +28,7 @@ type Tool struct {
 	Outside bool // it only looks, but out of this computer
 	Off     bool // the person turned it off: it is not offered
 	Input   map[string]any
+	Meta    map[string]any // optional MCP _meta hints (omitted when empty)
 	Do      func(ctx context.Context, input json.RawMessage) (Result, error)
 }
 
@@ -93,8 +95,12 @@ func Answer(ctx context.Context, body []byte, version, about string, list []Tool
 			if t.Off {
 				continue
 			}
-			out = append(out, map[string]any{"name": t.Name, "description": t.About, "inputSchema": t.Input,
-				"annotations": map[string]any{"readOnlyHint": t.Looks || t.Outside, "destructiveHint": t.Risky && !t.Outside, "openWorldHint": t.Outside}})
+			item := map[string]any{"name": t.Name, "description": t.About, "inputSchema": t.Input,
+				"annotations": map[string]any{"readOnlyHint": t.Looks || t.Outside, "destructiveHint": t.Risky && !t.Outside, "openWorldHint": t.Outside}}
+			if len(t.Meta) > 0 {
+				item["_meta"] = maps.Clone(t.Meta)
+			}
+			out = append(out, item)
 		}
 		return reply(r.ID, "result", map[string]any{"tools": out})
 	case "tools/call":

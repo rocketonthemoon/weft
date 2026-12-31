@@ -215,6 +215,14 @@ type Review struct {
 	Hunks []Hunk `json:"hunks"`
 }
 
+// ToolReach tracks whether a thread's agent reached weft's MCP server/bridge.
+type ToolReach struct {
+	Offered   bool `json:"offered,omitempty"`
+	Connected bool `json:"connected,omitempty"`
+	Calls     int  `json:"calls,omitempty"`
+	Hint      bool `json:"hint,omitempty"` // true once when a turn completes without reaching MCP
+}
+
 // Head is a thread without its entries.
 type Head struct {
 	ID       string    `json:"id"`
@@ -245,9 +253,10 @@ type Head struct {
 	Goal     *Goal     `json:"goal,omitempty"`
 	Focus    string    `json:"focus,omitempty"`  // live phase/focus line set by the agent
 	Quota    *Quota    `json:"quota,omitempty"`  // as the provider told it last
-	Uses     int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
-	Used     int64     `json:"used,omitempty"`  // of the agent's memory
-	Size     int64     `json:"size,omitempty"`
+	Uses      int        `json:"uses,omitempty"`      // of weft's tools in this turn, once they are many
+	Used      int64      `json:"used,omitempty"`      // of the agent's memory
+	Size      int64      `json:"size,omitempty"`
+	ToolReach *ToolReach `json:"toolReach,omitempty"` // MCP reachability summary and one-time hint
 }
 
 func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Option {

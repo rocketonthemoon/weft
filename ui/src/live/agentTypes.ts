@@ -39,6 +39,8 @@ export interface ChangedFile { path: string; kind: "added" | "changed" | "delete
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 /** A message that waits. given: the agent has it, and reads it after its current step. kept: only the person sends it. */
 export interface Waiting { id: number; text: string; given?: boolean; kept?: boolean; from?: string }
+/** Lightweight MCP reachability summary for the thread's agent session. */
+export interface ToolReach { offered?: boolean; connected?: boolean; calls?: number; hint?: boolean }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; canLogout?: boolean; signing?: "browser" | "terminal"; signInUrl?: string; stopping?: boolean;
@@ -47,6 +49,7 @@ export interface Thread {
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
   /** Optional live phase summary and helper metadata (compatible before & after PR-B5). */
   focus?: string; scope?: string; lastMessage?: string;
+  toolReach?: ToolReach;
 }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
 export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week" | "cron"; at: string; day: number; date?: string; cron?: string; maxRuns?: number; runsDone?: number; target?: string; access?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }

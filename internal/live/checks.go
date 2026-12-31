@@ -371,7 +371,7 @@ func (s *Server) checkTools() {
 				out += "\n\n" + quoted("check output", agent.FormatFailed(failed))
 			}
 			return tools.Result{Text: out}, nil
-		})
+		}).alwaysLoad()
 }
 
 func (s *Server) checker(ss *session) *agent.Checker {

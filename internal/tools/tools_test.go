@@ -235,3 +235,57 @@ func TestBridgeNotificationsAndLineLimit(t *testing.T) {
 		t.Fatalf("expected no output for oversized line, got %q", out.String())
 	}
 }
+
+func TestAnswerToolMetaAndBridgePreservation(t *testing.T) {
+	list := []Tool{
+		{Name: "hot", About: "hot tool", Input: Schema(struct{}{}), Meta: map[string]any{"anthropic/alwaysLoad": true}},
+		{Name: "cold", About: "cold tool", Input: Schema(struct{}{})},
+	}
+	raw := Answer(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "1", "about", list)
+	var resp struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Result.Tools) != 2 {
+		t.Fatalf("want 2 tools, got %d", len(resp.Result.Tools))
+	}
+	hotMeta, ok := resp.Result.Tools[0]["_meta"].(map[string]any)
+	if !ok || hotMeta["anthropic/alwaysLoad"] != true {
+		t.Fatalf("hot tool missing alwaysLoad _meta: %+v", resp.Result.Tools[0])
+	}
+	if _, hasMeta := resp.Result.Tools[1]["_meta"]; hasMeta {
+		t.Fatalf("cold tool must omit _meta, got %+v", resp.Result.Tools[1])
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(Answer(r.Context(), buf.Bytes(), "1", "about", list))
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	if err := Bridge(strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n"), &out, srv.URL, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	var bridged struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &bridged); err != nil {
+		t.Fatalf("bad bridged JSON %q: %v", out.String(), err)
+	}
+	bMeta, ok := bridged.Result.Tools[0]["_meta"].(map[string]any)
+	if !ok || bMeta["anthropic/alwaysLoad"] != true {
+		t.Fatalf("bridge dropped _meta: %+v", bridged.Result.Tools[0])
+	}
+	if _, hasMeta := bridged.Result.Tools[1]["_meta"]; hasMeta {
+		t.Fatalf("bridge added _meta to cold tool: %+v", bridged.Result.Tools[1])
+	}
+}

@@ -160,11 +160,15 @@ type thread struct {
 	repaired    string            // what they found the last time
 	freely      string            // the mode of the agent before the person wanted to be asked always
 	holds       int               // how often weft put it back into the one that asks, in this turn
-	key         string            // the running agent uses weft's tools with it
-	introduced  bool              // whether this ACP session received weft's capability briefing
-	titleLocked bool              // turn 1 title came from the user's request on a turn carrying weftIntro
-	doing       context.Context   // ends with the turn, or when it is stopped
-	endDoing    context.CancelFunc
+	key           string            // the running agent uses weft's tools with it
+	introduced    bool              // whether this ACP session received weft's capability briefing
+	titleLocked   bool              // turn 1 title came from the user's request on a turn carrying weftIntro
+	mcpOffered    bool              // whether weft offered its MCP server/bridge to this process
+	mcpConnected  bool              // whether the agent reached weft's MCP endpoint
+	mcpCalls      int               // non-wait MCP tool calls made in this process
+	noToolsHinted bool              // whether the one-time no-tools diagnostic hint was already emitted for this thread
+	doing         context.Context   // ends with the turn, or when it is stopped
+	endDoing      context.CancelFunc
 }
 
 // Request is what the person asks.
@@ -274,6 +278,10 @@ func (t *thread) copyHead() Head {
 	if h.Goal != nil {
 		g := *h.Goal
 		h.Goal = &g
+	}
+	if h.ToolReach != nil {
+		tr := *h.ToolReach
+		h.ToolReach = &tr
 	}
 	h.Options, h.Commands, h.Files = slices.Clone(h.Options), slices.Clone(h.Commands), slices.Clone(h.Files)
 	return h
@@ -600,6 +608,8 @@ func (m *Manager) connectOnce(t *thread) error {
 		if !over {
 			t.proc = p
 			t.key = rand.Text() + rand.Text() // the one of an earlier process is worth nothing now
+			t.mcpOffered, t.mcpConnected, t.mcpCalls = false, false, 0
+			t.head.ToolReach = nil
 			t.head.Images = p.init.AgentCapabilities.PromptCapabilities.Image
 			t.head.Midway = p.steers()
 			t.head.Met = true
@@ -1206,6 +1216,9 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.agreed = nil
 	t.lost, t.back = nil, nil
 	t.uses, t.head.Uses, t.holds = 0, 0, 0
+	if t.head.ToolReach != nil && t.head.ToolReach.Hint {
+		t.head.ToolReach.Hint = false
+	}
 	t.doing, t.endDoing = context.WithCancel(context.Background())
 	clear(t.touched)
 	clear(t.kept)
@@ -1298,6 +1311,17 @@ func (m *Manager) runTurn(t *thread, r Request) {
 		m.note(t, "This changed too, but can't be undone, because it is over 50 MB, could not be read, or belongs to another git repository inside the project: "+strings.Join(t.lost, ", ")+".")
 	}
 	m.after(t, err)
+	if m.Control != nil && t.mcpOffered && !stopped && err == nil && t.head.Status == Idle && !r.command(t.head.Commands) {
+		if !t.mcpConnected && t.mcpCalls == 0 {
+			if !t.noToolsHinted {
+				t.noToolsHinted = true
+				t.head.ToolReach = &ToolReach{Offered: true, Hint: true}
+				m.headChanged(t)
+			}
+		} else {
+			m.syncToolReach(t)
+		}
+	}
 	if t.head.Status == SignIn {
 		t.held = &r
 	}
