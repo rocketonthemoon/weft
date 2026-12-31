@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,6 +51,34 @@ test("the core stops when the shell is killed", async () => {
   assert.ok(alive(pid));
   shell.kill("SIGKILL");
   assert.ok(await goneSoon(pid));
+});
+
+test("the window hears of another app only once the shell lets it in", async () => {
+  const app = createServer((_, r) => r.end("harbor")).listen(0, "127.0.0.1");
+  await once(app, "listening");
+  const secret = "s".repeat(64);
+  const core = spawn(bin, ["-ui", ui, "-state", path.join(state, "app")], { stdio: ["pipe", "pipe", "ignore"] });
+  const lines = createInterface({ input: core.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value);
+  try {
+    core.stdin.write(`${JSON.stringify({ secret })}\n`);
+    const { url } = await next();
+    let told = false;
+    const open = fetch(`${url}live/app`, { method: "POST", headers: { "X-Weft-Secret": secret, "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify({ address: `http://localhost:${app.address().port}/` }) }).then((r) => { told = true; return r.status; });
+    const { app: origin } = await next();
+    assert.equal(origin, `http://localhost:${app.address().port}`);
+    await new Promise((ok) => setTimeout(ok, 400));
+    assert.equal(told, false, "it waits for the shell");
+    core.stdin.write(`${JSON.stringify({ app: origin })}\n`);
+    const from = Date.now();
+    assert.equal(await open, 200);
+    assert.ok(Date.now() - from < 1000, `${Date.now() - from} ms`);
+  } finally {
+    core.stdin.end();
+    app.close();
+    app.closeAllConnections();
+  }
+  assert.ok(await goneSoon(core.pid));
 });
 
 test("a core that can't start is an error, not a wait", async () => {
