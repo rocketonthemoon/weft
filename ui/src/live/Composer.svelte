@@ -7,6 +7,7 @@
   import Pick from "./Pick.svelte";
   import ModelPick from "./ModelPick.svelte";
   import Marks from "./Marks.svelte";
+  import { setNote } from "./markNotes.ts";
 
   import { many } from "./usage.ts";
   import { AIM_GUARD_MS, LateStop, toAimRect, type AimRect } from "./aim.ts";
@@ -570,7 +571,7 @@
       {/each}
     </div>
   {/if}
-  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} />{/if}
+  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} onnote={(m, note) => setNote(m, note)} />{/if}
   {#if draft.images.length}
     <ul class="pictures" aria-label="Attached pictures">
       {#each draft.images as p, i (i)}

@@ -1549,7 +1549,7 @@ func (r Request) inWords() Request {
 		}
 	}
 	if r.About != nil {
-		r.Text += "\n\n" + r.About.says("", len(r.Images) > 0, false)
+		r.Text += "\n\n" + r.About.says("", "", len(r.Images) > 0, false)
 	}
 	for i, k := range r.Marks {
 		r.Text += "\n\n" + k.says(r.placed(i), true, false)
@@ -1561,6 +1561,23 @@ func (r Request) inWords() Request {
 	return r
 }
 
+// maxNote is the most characters of a mark's note that go to the agent.
+const maxNote = 1000
+
+// cleanNote is a note as the agent gets it: trimmed, with no more than maxNote characters.
+func cleanNote(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > maxNote {
+		s = strings.TrimSpace(string(r[:maxNote])) + "…"
+	}
+	return s
+}
+
+// says tells the agent what the person marked, with the note that they wrote beside its number.
+func (k *Mark) says(place string, marked, pictured bool) string {
+	return k.About.says(place, k.Note, marked, pictured)
+}
+
 // placed is what the person calls a mark in their words: the number that they see at it.
 func (r *Request) placed(i int) string {
 	if len(r.Marks) < 2 {
@@ -1569,8 +1586,8 @@ func (r *Request) placed(i int) string {
 	return fmt.Sprintf("Place %d of %d: ", i+1, len(r.Marks))
 }
 
-// says tells the agent what the person marked in the app. marked: an area and not only the page. pictured: its picture comes next.
-func (a *About) says(place string, marked, pictured bool) string {
+// says tells the agent what the person marked in the app, with their note on it, if they wrote one. marked: an area and not only the page. pictured: its picture comes next.
+func (a *About) says(place, note string, marked, pictured bool) string {
 	app := "the running app"
 	if a.Address != "" {
 		app += " at " + a.Address
@@ -1586,6 +1603,9 @@ func (a *About) says(place string, marked, pictured bool) string {
 	if a.Source != "" {
 		s += "\nIts source is probably: " + a.Source
 	}
+	if note = cleanNote(note); note != "" {
+		s += "\nThe person's note on this place: " + note
+	}
 	if pictured {
 		s += "\nThe picture shows that area."
 	}
@@ -1598,7 +1618,7 @@ func (m *Manager) blocks(r Request, images bool) []acp.ContentBlock {
 		out = append(out, acp.TextBlock(r.Text))
 	}
 	if r.About != nil {
-		out = append(out, acp.TextBlock(r.About.says("", len(r.Images) > 0, images && len(r.Images) > 0)))
+		out = append(out, acp.TextBlock(r.About.says("", "", len(r.Images) > 0, images && len(r.Images) > 0)))
 	}
 	if images {
 		for idx, i := range r.Images {
