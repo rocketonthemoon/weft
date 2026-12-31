@@ -29,9 +29,9 @@ func (osTailscaleRunner) LookPath() (string, error) {
 		return bin, nil
 	}
 	for _, candidate := range []string{
-		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 		"/opt/homebrew/bin/tailscale",
 		"/usr/local/bin/tailscale",
+		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 	} {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate, nil
@@ -40,9 +40,23 @@ func (osTailscaleRunner) LookPath() (string, error) {
 	return "", exec.ErrNotFound
 }
 
+// tailscaleEnv ensures the macOS Tailscale.app dual-mode binary runs as a CLI
+// rather than attempting to launch a second GUI instance when spawned from a GUI app.
+func tailscaleEnv(base []string) []string {
+	out := make([]string, 0, len(base)+1)
+	for _, entry := range base {
+		if strings.HasPrefix(entry, "TAILSCALE_BE_CLI=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "TAILSCALE_BE_CLI=1")
+}
+
 // Run captures stdout and stderr separately so warnings on stderr never corrupt JSON parsing on stdout.
 func (osTailscaleRunner) Run(ctx context.Context, bin string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = tailscaleEnv(os.Environ())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
