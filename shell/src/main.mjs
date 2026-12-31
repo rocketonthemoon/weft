@@ -13,6 +13,7 @@ import { guard, isLoopbackOrigin, mayOpen, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
+import { readAstroHint, readPreactHint, readSvelteHint } from "./framework-hints.mjs";
 import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
 import { forcedPopupWindowOptions, guardPopups } from "./popups.mjs";
@@ -954,7 +955,10 @@ ipcMain.handle("trace", async (e, name, places, words) => {
   let traceTimer;
   const late = new Promise((ok) => { traceTimer = setTimeout(ok, 4000, null); traceTimer.unref?.(); });
   try {
-    const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+    const capped = places.slice(0, 600);
+    const astro = await Promise.race([askPage(frame, "astroSources", [capped]).catch(() => []), late]);
+    const hints = `{ readAstroHint: ${readAstroHint}, readPreactHint: ${readPreactHint}, readSvelteHint: ${readSvelteHint} }`;
+    const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(capped)}, ${JSON.stringify(had)}, ${JSON.stringify(Array.isArray(astro) ? astro : [])}, ${hints})`).catch(() => null), late]));
     if (!Array.isArray(got?.nodes)) return got;
     const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
     return { nodes: got.nodes, ask: got.ask, codes };

@@ -89,7 +89,8 @@ contextBridge.executeInMainWorld({ func: () => {
   const ready = () => say("ready", { title: document.title.slice(0, 300) });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
   else ready();
-  const tools = { ...editor(say), ...reader() };
+  const astroNotes = observeAstro();
+  const tools = { ...editor(say), ...reader(), astroSources: (places) => readAstroSources(places, astroNotes) };
   ipcRenderer.on("ask", (_, { n, what, args }) => {
     let value = null;
     try {
@@ -163,6 +164,50 @@ contextBridge.executeInMainWorld({ func: () => {
   listen();
   addEventListener("load", listen);
   addEventListener("mouseover", (e) => { if (e.isTrusted && !e.relatedTarget) relisten(); }, { capture: true, passive: true });
+
+// Captures Astro 5 `data-astro-source-file`/`data-astro-source-loc` before Astro's dev toolbar strips them.
+function observeAstro() {
+  const notes = new WeakMap();
+  const FILE = "data-astro-source-file";
+  const LOC = "data-astro-source-loc";
+  try {
+    new MutationObserver((records) => {
+      for (const { target, attributeName, oldValue } of records) {
+        if (!target || typeof target !== "object") continue;
+        if (attributeName !== FILE && attributeName !== LOC) continue;
+        if (typeof oldValue !== "string" || !oldValue || oldValue.length >= 1000) continue;
+        let note = notes.get(target);
+        if (!note) notes.set(target, (note = {}));
+        note[attributeName] = oldValue;
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: [FILE, LOC] });
+  } catch {
+    // observer unavailable
+  }
+  return notes;
+}
+
+function readAstroSources(places, notes) {
+  if (!Array.isArray(places)) return [];
+  const FILE = "data-astro-source-file";
+  const LOC = "data-astro-source-loc";
+  return places.slice(0, 600).map((place) => {
+    if (!Array.isArray(place)) return null;
+    let el = document.documentElement;
+    for (const i of place) el = el?.children[i];
+    if (!el || el.nodeType !== 1) return null;
+    const liveFile = el.getAttribute(FILE);
+    if (typeof liveFile === "string" && liveFile && liveFile.length < 1000) {
+      const liveLoc = el.getAttribute(LOC);
+      return { file: liveFile, loc: typeof liveLoc === "string" ? liveLoc.slice(0, 20) : null, tag: el.localName, taken: false };
+    }
+    const note = notes.get(el);
+    if (note && typeof note[FILE] === "string" && note[FILE]) {
+      return { file: note[FILE], loc: typeof note[LOC] === "string" ? note[LOC].slice(0, 20) : null, tag: el.localName, taken: true };
+    }
+    return null;
+  });
+}
 
 let last = 0; // a scroll that reached the end of the page stays there until it stops
 function canScroll(e) {

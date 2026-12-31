@@ -3,9 +3,15 @@
  * from <html> to an element, by number. It has to work alone, because its text is sent there. The core finds the
  * code with it (internal/source).
  */
-export function trace(places, had = []) {
+export function trace(places, had = [], astro = [], hints = null) {
   const at = (place) => { let e = document.documentElement; for (const i of place) e = e?.children[i]; return e; };
   const texts = new Map(had.map((h) => [at(h.place), h.text]));
+  const astroByEl = new Map();
+  if (Array.isArray(astro)) {
+    for (let i = 0; i < places.length && i < astro.length; i++) {
+      if (astro[i] && typeof astro[i] === "object") astroByEl.set(at(places[i]), astro[i]);
+    }
+  }
   const nodes = [];
   const known = new Map();
   const list = (first, next, max = 40) => {
@@ -65,13 +71,40 @@ export function trace(places, had = []) {
     const node = { up, tag: e.localName, classes: [...e.classList], attrs, text: (texts.get(e) ?? text).slice(0, 2000), kids: [...e.children].slice(0, 60).map((k) => k.localName), nth, at: "", files: [], owners: [], made: [] };
     // What frameworks tell in development. They may keep it elsewhere tomorrow; then the core does without.
     try {
-      const at = e.__svelte_meta?.loc;
-      if (at?.file) node.at = `${at.file}:${at.line}:${at.column + 1}`;
-      node.files = list(e.__vueParentComponent, (c) => c.parent).map((c) => c.type?.__file).filter((f) => typeof f === "string");
+      const files = [];
+      const addFile = (f) => { if (typeof f === "string" && f && files.length < 20 && !files.includes(f)) files.push(f); };
+      if (hints?.readSvelteHint) {
+        const svelte = hints.readSvelteHint(e);
+        if (svelte) {
+          if (svelte.at) node.at = svelte.at;
+          else if (svelte.mismatch) node.svelteMismatch = svelte.reason || "mismatch";
+          for (const f of svelte.files ?? []) addFile(f);
+        }
+      } else {
+        const at = e.__svelte_meta?.loc;
+        if (at?.file) node.at = `${at.file}:${at.line}:${at.column + 1}`;
+      }
+      for (const f of list(e.__vueParentComponent, (c) => c.parent).map((c) => c.type?.__file)) addFile(f);
       const key = Object.keys(e).find((k) => k.startsWith("__reactFiber$"));
       const name = (o) => { const t = o.type?.render ?? o.type?.type ?? o.type; return o.name ?? t?.displayName ?? t?.name; };
       node.made = key ? made(e[key], e) : [];
       node.owners = list(key && e[key]._debugOwner, (o) => o._debugOwner ?? o.owner).map(name).filter((n) => typeof n === "string" && n);
+      if (!node.made.length && hints?.readPreactHint) {
+        const preact = hints.readPreactHint(e);
+        if (preact) {
+          if (preact.made?.length) node.made = preact.made;
+          for (const f of preact.files ?? []) addFile(f);
+          for (const o of preact.owners ?? []) if (!node.owners.includes(o) && node.owners.length < 20) node.owners.push(o);
+        }
+      }
+      if (hints?.readAstroHint) {
+        const astroHint = hints.readAstroHint(e, null, astroByEl.get(e) ?? null);
+        if (astroHint) {
+          if (!node.at && astroHint.at) node.at = astroHint.at;
+          for (const f of astroHint.files ?? []) addFile(f);
+        }
+      }
+      node.files = files;
     } catch {
       // as if there was no framework
     }
