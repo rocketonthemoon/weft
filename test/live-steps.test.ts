@@ -63,6 +63,13 @@ test("what is one line says what was done, and what runs now", () => {
   assert.deepEqual(shown([tool("read"), tool("other", { weft: "git_change" }), tool("read")]), ["read", "other", "read"], "what leaves the project stands by itself");
 });
 
+test("work for a subagent is no thought", () => {
+  const given = { title: "Count lines", input: { description: "Count lines", prompt: "Count them" }, output: "Async agent launched successfully. (This is internal metadata)" };
+  assert.equal(together([tool("think", given), tool("think", given), tool("execute")]), "Started 2 subagents, ran a command");
+  assert.deepEqual(step(tool("think", given).tool!), { did: "Subagent:", what: "Count lines", code: false });
+  assert.equal(gave(given.output), "");
+});
+
 test("a step says what it did, and with what", () => {
   const say = (kind: string, more: object) => { const s = step(tool(kind, more).tool!); return `${s.did} | ${s.what}`; };
   assert.equal(say("execute", { title: "Count lines", command: "wc -l a.ts" }), "Ran | wc -l a.ts");

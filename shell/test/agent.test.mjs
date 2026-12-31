@@ -251,7 +251,8 @@ test("a command waits for an answer, and always means that command", async () =>
   await win.locator(".card").last().getByRole("button", { name: "Ran echo hello Done" }).waitFor();
   await idle();
   await say("run echo hello\nsay went by itself");
-  await win.getByText("went by itself").last().waitFor();
+  await win.locator(".thread > .says", { hasText: "went by itself" }).waitFor(); // the answer, not the request, which says it too
+  await idle();
   // What it ran and what came out of it are one click away, and can be copied.
   const step = win.locator(".thread .card").last();
   await step.getByRole("button", { name: "Ran echo hello Done" }).click();

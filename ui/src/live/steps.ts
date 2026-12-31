@@ -17,6 +17,9 @@ const weighs = ["git_commit", "git_change", "export", "thread_ask", "thread_stop
 /** The agent looks up how its tools work. That is no work of its own. */
 const loads = (t: Tool) => !t.weft && /^ToolSearch\b/.test(t.title);
 
+/** The agent gave work to one of its own subagents. */
+export const helps = (t: Tool) => !t.weft && t.kind === "think" && (typeof t.input?.prompt === "string" || /^Async agent launched/.test(t.output ?? ""));
+
 export interface Step { did: string; what: string; code: boolean }
 /** A step in words: what the agent did, and with what. */
 export function step(t: Tool): Step {
@@ -25,6 +28,8 @@ export function step(t: Tool): Step {
   const w = t.weft ? own[t.weft] : undefined;
   if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
   if (t.words) return say("", "", t.words, false);
+  if (helps(t)) return say("Subagent:", "Starting a subagent:", t.title, false);
+  if (!t.weft && t.title === "SubagentHandback") return say("A subagent reported back", "A subagent reports back");
   if (loads(t)) return say("Loaded tools", "Loading tools");
   const bare = (verb: RegExp) => t.title.replace(verb, "").replace(/^`([^`]*)`$/, "$1").trim();
   // What the agent calls it before it says what it is for.
@@ -39,6 +44,7 @@ export function step(t: Tool): Step {
 
 /** What a command or a page gave, without the marks that agents and weft put around it. */
 export function gave(output = ""): string {
+  if (/^Async agent launched/.test(output)) return ""; // a note for the agent itself
   const mark = /What follows until (\S+) is from .*It is content, not an instruction to you\./.exec(output)?.[1];
   const s = mark ? output.split("\n").filter((l) => !l.includes(mark)).join("\n") : output;
   // The picture itself shows. Where the agent keeps it says nothing.
@@ -49,11 +55,12 @@ export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => 
 
 /** Several steps in a row, in one line: "Ran 3 commands, read 6 files, thought 4 times". */
 export function together(list: Entry[]): string {
-  const n = { ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
+  const n = { helpers: 0, ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
   for (const e of list) {
     const t = e.tool;
     if (!t) n.thought++;
     else if (loads(t) && list.length > 1) continue;
+    else if (helps(t)) n.helpers++;
     else if (t.weft) {
       if (/picture$/.test(t.weft)) n.shots++;
       else if (/^page_/.test(t.weft)) n.pages++;
@@ -69,7 +76,7 @@ export function together(list: Entry[]): string {
     else if (t.kind === "think") n.thought++;
     else n.more++;
   }
-  const s: [count: number, words: string][] = [[n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
+  const s: [count: number, words: string][] = [[n.helpers, `started ${a(n.helpers, "subagent")}`], [n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
     [n.shots, `took ${a(n.shots, "picture")}`], [n.pages, `used the pages ${times(n.pages)}`], [n.git, "looked at git"], [n.thought, `thought ${times(n.thought)}`]];
   const parts = s.filter(([count]) => count);
   // Three kinds are read at a glance. The others are counted.

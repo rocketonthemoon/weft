@@ -3,7 +3,7 @@
   import { getContext } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
-  import { gave, input, step } from "./steps.ts";
+  import { gave, helps, input, step } from "./steps.ts";
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
@@ -37,7 +37,7 @@
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
-  const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
+  const icon = $derived(helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
@@ -82,7 +82,7 @@
 {#snippet behind()}
   {#if got}{@render box(tool.kind === "execute" || tool.command ? "Command" : "Input", got)}{/if}
   {#each tool.images ?? [] as p, i (i)}<img src="data:{p.mime};base64,{p.data}" alt="What the agent saw" />{/each}
-  {#if output}{@render box("Output", output)}{:else if !busy && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
+  {#if output}{@render box("Output", output)}{:else if !busy && !tool.output && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
 {/snippet}
 
 {#if tool.questionFallback}
