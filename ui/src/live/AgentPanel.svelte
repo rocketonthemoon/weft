@@ -457,7 +457,7 @@
     }
     if (agents.open === from) focus();
   }
-  async function queueAct(body: { waiting?: number; send?: boolean }) {
+  async function queueAct(body: { waiting?: number; send?: boolean; steer?: boolean }) {
     const from = agents.open;
     const id = body.waiting;
     if (id !== undefined) {
@@ -539,7 +539,7 @@
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} full={agents.details} by={t ? agentName(t.agent) : "The agent"} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -785,6 +785,7 @@
           {@const words = parts(q.text)[0]}
           {@const rowBusy = !!busyQueue[q.id] || busyQueueAll}
           <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i><span class="what"><span title={words}>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</span>
+            {#if ready && t.midway && agents.busy && !q.given && !q.kept && !q.from && !isCommand(q)}<button class="choose" aria-label="Steer" title="Send mid-turn without stopping" disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, steer: true })}>Steer</button>{/if}
             {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
             {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" disabled={rowBusy} onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
             {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" disabled={rowBusy} onclick={() => queueAct({ waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>

@@ -125,30 +125,68 @@ type Question struct {
 	Answer  string   `json:"answer,omitempty"`
 }
 
+// ElicitationOption is one choice in a single-select or multi-select elicitation field.
+type ElicitationOption struct {
+	Value       string `json:"value"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+// ElicitationField is one validated field of an ACP elicitation.create form.
+type ElicitationField struct {
+	Name        string              `json:"name"`
+	Type        string              `json:"type"` // string, number, integer, boolean, enum, multiselect
+	Title       string              `json:"title,omitempty"`
+	Description string              `json:"description,omitempty"`
+	Required    bool                `json:"required,omitempty"`
+	Default     any                 `json:"default,omitempty"`
+	Options     []ElicitationOption `json:"options,omitempty"`
+	MinLength   *int64              `json:"minLength,omitempty"`
+	MaxLength   *int64              `json:"maxLength,omitempty"`
+	Pattern     string              `json:"pattern,omitempty"`
+	Format      string              `json:"format,omitempty"`
+	Minimum     *float64            `json:"minimum,omitempty"`
+	Maximum     *float64            `json:"maximum,omitempty"`
+	MinItems    *int64              `json:"minItems,omitempty"`
+	MaxItems    *int64              `json:"maxItems,omitempty"`
+}
+
+// Elicitation is a validated form-based elicitation request shown in the thread.
+type Elicitation struct {
+	ID          string             `json:"id,omitempty"`
+	Message     string             `json:"message"`
+	Title       string             `json:"title,omitempty"`
+	Description string             `json:"description,omitempty"`
+	Fields      []ElicitationField `json:"fields"`
+	Action      string             `json:"action,omitempty"` // accept, decline, cancel
+	Values      map[string]any     `json:"values,omitempty"` // submitted values when accepted
+}
+
 // Tool is something the agent does.
 type Tool struct {
-	ID               string    `json:"id"`
-	Kind             string    `json:"kind"`
-	Title            string    `json:"title"`
-	Status           string    `json:"status"` // pending, in_progress, completed, failed, rejected
-	Files            []Place   `json:"files,omitempty"`
-	Diffs            []Diff    `json:"diffs,omitempty"`
-	Output           string    `json:"output,omitempty"`
-	Terminal         string    `json:"-"`
-	Choices          []Choice  `json:"choices,omitempty"`          // set while the agent waits for an answer
-	Question         *Question `json:"question,omitempty"`         // structured interactive question card
-	QuestionFallback bool      `json:"questionFallback,omitempty"` // built-in question tool failed in headless ACP and fell back to text
-	Always           string    `json:"always,omitempty"`           // what "always" would cover, in words
-	Words            string    `json:"words,omitempty"`            // what a tool of weft does, in weft's words
-	Weft             string    `json:"weft,omitempty"`             // the name of that tool
-	Why              string    `json:"why,omitempty"`              // the reason that the agent gives
-	Outside          bool      `json:"outside,omitempty"`          // it wants to leave its sandbox for this
-	Command          string    `json:"command,omitempty"`          // what really runs, whatever the title says
-	Dir              string    `json:"dir,omitempty"`              // where, if that is not the project's own folder
-	More             string    `json:"more,omitempty"`             // what else belongs to it, such as an environment
-	weft             string    // which one it is
-	guess            string    // the bare name of the tool, if weft made the title and the kind from its input
-	stopped          bool      // the person stopped it, so it is no fault when it fails
+	ID               string       `json:"id"`
+	Kind             string       `json:"kind"`
+	Title            string       `json:"title"`
+	Status           string       `json:"status"` // pending, in_progress, completed, failed, rejected
+	Files            []Place      `json:"files,omitempty"`
+	Diffs            []Diff       `json:"diffs,omitempty"`
+	Output           string       `json:"output,omitempty"`
+	Terminal         string       `json:"-"`
+	Choices          []Choice     `json:"choices,omitempty"`          // set while the agent waits for an answer
+	Question         *Question    `json:"question,omitempty"`         // structured interactive question card
+	QuestionFallback bool         `json:"questionFallback,omitempty"` // built-in question tool failed in headless ACP and fell back to text
+	Elicitation      *Elicitation `json:"elicitation,omitempty"`      // ACP elicitation.create form card
+	Always           string       `json:"always,omitempty"`           // what "always" would cover, in words
+	Words            string       `json:"words,omitempty"`            // what a tool of weft does, in weft's words
+	Weft             string       `json:"weft,omitempty"`             // the name of that tool
+	Why              string       `json:"why,omitempty"`              // the reason that the agent gives
+	Outside          bool         `json:"outside,omitempty"`          // it wants to leave its sandbox for this
+	Command          string       `json:"command,omitempty"`          // what really runs, whatever the title says
+	Dir              string       `json:"dir,omitempty"`              // where, if that is not the project's own folder
+	More             string       `json:"more,omitempty"`             // what else belongs to it, such as an environment
+	weft             string       // which one it is
+	guess            string       // the bare name of the tool, if weft made the title and the kind from its input
+	stopped          bool         // the person stopped it, so it is no fault when it fails
 }
 
 // Place is a file, inside the project with /, or as the agent named it.

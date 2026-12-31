@@ -8,8 +8,9 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
   import { AimGuard } from "./aim.ts";
+  import ElicitationForm from "./ElicitationForm.svelte";
 
-  let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string) => void; onallowturn?: (choice: string) => void } = $props();
+  let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let open = $state<Record<string, boolean>>({});
   let picked = $state<string[]>([]);
@@ -134,6 +135,8 @@
     <i aria-hidden="true" class="codicon codicon-question"></i>
     <span class="verb">Asked below</span>
   </div>
+{:else if tool.elicitation}
+  <ElicitationForm elicitation={tool.elicitation} {by} pending={!!tool.choices?.length} onanswer={(choice, values) => onanswer(choice, undefined, values)} />
 {:else if tool.question && tool.choices?.length}
   {@const q = tool.question}
   {@const opts = tool.choices.filter((c) => c.kind === "question_option")}

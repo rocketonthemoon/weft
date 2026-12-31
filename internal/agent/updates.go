@@ -222,7 +222,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		was := *x
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
-			x.Why, x.Outside, x.guess, x.Question, x.QuestionFallback = was.Why, was.Outside, was.guess, was.Question, was.QuestionFallback
+			x.Why, x.Outside, x.guess, x.Question, x.QuestionFallback, x.Elicitation = was.Why, was.Outside, was.guess, was.Question, was.QuestionFallback, was.Elicitation
 			x.Command, x.Dir, x.More = was.Command, was.Dir, was.More
 		}()
 	}

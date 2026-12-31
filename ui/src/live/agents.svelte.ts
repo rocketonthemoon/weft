@@ -213,6 +213,18 @@ export class Agents {
     if (project !== this.#project) return;
     this.sent(id, r);
   }
+  /** Sends a message mid-turn via ACP _session/steering without stopping the agent. */
+  async steer(r: Request, onthread?: (id: string) => void): Promise<boolean> {
+    const project = this.#project;
+    const coming = !this.open ? this.#started : null;
+    const id = coming ? (await coming).id : this.open || await this.start(this.agent?.id ?? "");
+    if (project !== this.#project) return false;
+    onthread?.(id);
+    const res = await this.ask<{ ok: boolean; steered: boolean }>("POST", "/live/threads/steer", { thread: id, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    if (project !== this.#project) return false;
+    this.sent(id, r);
+    return !!res?.steered;
+  }
   sent: (thread: string, r: Request) => void = () => {};
   /** Takes a message out that waits, to change it. It is in the message box of its thread again. */
   async edit(waiting: number) {

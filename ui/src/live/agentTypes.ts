@@ -14,9 +14,21 @@ export interface Hunk { oldLine: number; newLine: number; lines: Line[]; yours?:
 export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
 export interface Choice { id: string; name: string; kind: string }
 export interface Question { text: string; options?: string[]; multi?: boolean; answer?: string }
+export interface ElicitationOption { value: string; title: string; description?: string }
+export interface ElicitationField {
+  name: string; type: "string" | "number" | "integer" | "boolean" | "enum" | "multiselect";
+  title?: string; description?: string; required?: boolean; default?: unknown;
+  options?: ElicitationOption[];
+  minLength?: number; maxLength?: number; pattern?: string; format?: string;
+  minimum?: number; maximum?: number; minItems?: number; maxItems?: number;
+}
+export interface Elicitation {
+  id?: string; message: string; title?: string; description?: string;
+  fields: ElicitationField[]; action?: "accept" | "decline" | "cancel"; values?: Record<string, unknown>;
+}
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
-  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; always?: string; words?: string; weft?: string;
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; elicitation?: Elicitation; always?: string; words?: string; weft?: string;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
   why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
 }
