@@ -216,6 +216,14 @@ type Review struct {
 	Hunks []Hunk `json:"hunks"`
 }
 
+// ToolReach tracks whether a thread's agent reached weft's MCP server/bridge.
+type ToolReach struct {
+	Offered   bool `json:"offered,omitempty"`
+	Connected bool `json:"connected,omitempty"`
+	Calls     int  `json:"calls,omitempty"`
+	Hint      bool `json:"hint,omitempty"` // true once when a turn completes without reaching MCP
+}
+
 // Head is a thread without its entries.
 type Head struct {
 	ID        string    `json:"id"`
@@ -232,23 +240,24 @@ type Head struct {
 	Signing   string    `json:"signing,omitempty"`   // where the person signs in now: browser or terminal
 	SignInURL string    `json:"signInUrl,omitempty"` // URL printed by the agent during browser sign-in, if any
 	Stopping  bool      `json:"stopping,omitempty"`  // the person stopped it, and it is not over yet
-	Halted    bool      `json:"halted,omitempty"`    // the person stopped the last turn
-	Turns     int       `json:"turns"`               // how many ended since the project was opened
-	Images    bool      `json:"images"`              // the agent can see pictures
-	Midway    bool      `json:"midway,omitempty"`    // it reads messages while it works
-	Met       bool      `json:"met,omitempty"`       // it has run, so it said what it can do
-	Files     []File    `json:"files"`
-	Look      int       `json:"look"` // grows when the changes that wait are others
-	Queue     []Waiting `json:"queue"`
-	Parent    string    `json:"parent,omitempty"`  // the thread whose agent started this one
-	Access    string    `json:"access"`            // what it may do with weft without a question
-	Failing   []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
-	Goal      *Goal     `json:"goal,omitempty"`
-	Focus     string    `json:"focus,omitempty"` // live phase/focus line set by the agent
-	Quota     *Quota    `json:"quota,omitempty"` // as the provider told it last
-	Uses      int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
-	Used      int64     `json:"used,omitempty"`  // of the agent's memory
-	Size      int64     `json:"size,omitempty"`
+	Halted    bool       `json:"halted,omitempty"`    // the person stopped the last turn
+	Turns     int        `json:"turns"`               // how many ended since the project was opened
+	Images    bool       `json:"images"`              // the agent can see pictures
+	Midway    bool       `json:"midway,omitempty"`    // it reads messages while it works
+	Met       bool       `json:"met,omitempty"`       // it has run, so it said what it can do
+	Files     []File     `json:"files"`
+	Look      int        `json:"look"` // grows when the changes that wait are others
+	Queue     []Waiting  `json:"queue"`
+	Parent    string     `json:"parent,omitempty"`    // the thread whose agent started this one
+	Access    string     `json:"access"`              // what it may do with weft without a question
+	Failing   []string   `json:"failing,omitempty"`   // checks that failed at the end of the last turn
+	Goal      *Goal      `json:"goal,omitempty"`
+	Focus     string     `json:"focus,omitempty"`     // live phase/focus line set by the agent
+	Quota     *Quota     `json:"quota,omitempty"`     // as the provider told it last
+	Uses      int        `json:"uses,omitempty"`      // of weft's tools in this turn, once they are many
+	Used      int64      `json:"used,omitempty"`      // of the agent's memory
+	Size      int64      `json:"size,omitempty"`
+	ToolReach *ToolReach `json:"toolReach,omitempty"` // MCP reachability summary and one-time hint
 }
 
 func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Option {

@@ -187,7 +187,7 @@ func (s *Server) pageTools() {
 			Mode   string `json:"mode,omitempty" one:"full|compact|interactive" about:"interactive: controls, headings, landmarks"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
-		})
+		}).alwaysLoad()
 	add(s, "page_picture", "Take a picture of a page", looks, "PNG of a page (viewport, fullPage, element, scale, diff).", nil,
 		func(ctx context.Context, u use, in struct {
 			Page      string `json:"page,omitempty" about:"path; default: last"`
@@ -205,7 +205,7 @@ func (s *Server) pageTools() {
 				return tools.Result{}, err
 			}
 			return s.onPage(ctx, u, "picture", in)
-		})
+		}).alwaysLoad()
 	add(s, "page_audit", "Audit a page", looks, "Layout, img, a11y, contrast checks.", nil,
 		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
 			return s.onPage(ctx, u, "audit", in)
@@ -301,7 +301,7 @@ func (s *Server) pageTools() {
 			}
 			return words{text: "On " + oneLine(is.Page) + ":\n" + strings.Join(lines, "\n")}, nil
 		},
-		func(ctx context.Context, u use, in steps) (tools.Result, error) { return s.onPage(ctx, u, "do", in) })
+		func(ctx context.Context, u use, in steps) (tools.Result, error) { return s.onPage(ctx, u, "do", in) }).alwaysLoad()
 	type code struct {
 		Page string `json:"page,omitempty" about:"path; default: last"`
 		Code string `json:"code" about:"async fn body; returns JSON"`

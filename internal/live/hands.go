@@ -108,6 +108,12 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 	return h
 }
 
+// alwaysLoad marks a tool with Anthropic's MCP _meta hint so deferred tool loaders keep it loaded up front.
+func (h *hand) alwaysLoad() *hand {
+	h.Meta = map[string]any{"anthropic/alwaysLoad": true}
+	return h
+}
+
 // toolTakes is agent.Control.Takes.
 func (s *Server) toolTakes(tool, name string) bool {
 	for _, h := range s.hands {
@@ -176,9 +182,11 @@ func (s *Server) handRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	out := tools.Answer(context.WithValue(r.Context(), handKey{}, use{h, s, ss}), body, "1", aboutHands, list)
 	if out == nil {
+		h.Connected()
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	h.Connected()
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }

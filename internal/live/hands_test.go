@@ -1,6 +1,7 @@
 package live
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/runplan"
 	"github.com/rocketonthemoon/weft/internal/store"
+	"github.com/rocketonthemoon/weft/internal/tools"
 	"github.com/zalando/go-keyring"
 )
 
@@ -698,4 +700,47 @@ func TestAppRunTimeoutAndFastFail(t *testing.T) {
 		t.Errorf("app_run did not fast-fail on early exit (took %v)", took)
 	}
 	d.has(out, "no: ", "exit 7", "EARLY_BOOM")
+}
+
+func TestAlwaysLoadMetaOnHotTools(t *testing.T) {
+	d := newDeck(t, nil)
+	key := d.ask("key")
+
+	// Verify both direct HTTP /agent/mcp and stdio tools.Bridge preserve _meta identically.
+	var bridged bytes.Buffer
+	if err := tools.Bridge(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n"), &bridged, d.origin+handsPath, key); err != nil {
+		t.Fatalf("tools.Bridge failed: %v", err)
+	}
+	var resp struct {
+		Result struct {
+			Tools []struct {
+				Name string         `json:"name"`
+				Meta map[string]any `json:"_meta"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(bridged.Bytes()), &resp); err != nil {
+		t.Fatalf("bad tools/list JSON: %v\n%s", err, bridged.String())
+	}
+	wantHot := map[string]bool{
+		"page_read":    false,
+		"page_picture": false,
+		"page_do":      false,
+		"check_run":    false,
+	}
+	for _, tool := range resp.Result.Tools {
+		if _, isHot := wantHot[tool.Name]; isHot {
+			wantHot[tool.Name] = true
+			if tool.Meta["anthropic/alwaysLoad"] != true {
+				t.Errorf("hot tool %s missing _meta[anthropic/alwaysLoad]=true: %+v", tool.Name, tool.Meta)
+			}
+		} else if len(tool.Meta) > 0 {
+			t.Errorf("non-hot tool %s should not emit _meta, got %+v", tool.Name, tool.Meta)
+		}
+	}
+	for name, seen := range wantHot {
+		if !seen {
+			t.Errorf("hot tool %s missing from tools/list", name)
+		}
+	}
 }

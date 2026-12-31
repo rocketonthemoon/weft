@@ -63,6 +63,7 @@
   let edits = $state(false);
   let teamChoice = $state<boolean | null>(null);
   let allowEditsTurn = $state<number | null>(null);
+  let dismissedToolHint = $state<Record<string, boolean>>({});
   const autoAnswered = new Set<number>();
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
@@ -743,6 +744,12 @@
     {/if}
     {#if t || activePlan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!activePlan} asking={!!activePlan?.asking} untold={!!activePlan?.untold} wrong={activePlan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={(restoreFocus = true) => { plan = null; if (restoreFocus) void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal && !aside}<GoalStrip goal={t.goal} thread={agents.open} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
+    {#if t?.toolReach?.hint && !agents.busy && !dismissedToolHint[t.id] && !aside}
+      <div class="tool-hint" role="status">
+        <span>{agentName(t.agent)} didn't reach weft's MCP tools this turn. Check its MCP config or permissions in <button class="link" onclick={onpowers}>Tools</button> or <button class="link" onclick={onsettings}>Agent settings</button>.</span>
+        <button class="icon" aria-label="Dismiss MCP notice" title="Dismiss" onclick={() => { dismissedToolHint = { ...dismissedToolHint, [t.id]: true }; }}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+      </div>
+    {/if}
     {#if offer && !aside}
       <div class="offer"><span>Run {offer} after each change? {agentName(t!.agent)} then repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Choose checks</button><button title="Not in this project. You find them in the Run view." onclick={() => onchecks(false)}>Don't run checks</button></div></div>
     {/if}
@@ -984,6 +991,8 @@
   .low .pile .what > span { flex: 1 1 0; min-width: 0; }
   .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .reached > :global(svg) { margin-top: 3.5px; }
+  .tool-hint { display: flex; align-items: flex-start; gap: 6px; flex: none; margin: 6px 8px 0; padding: 6px 6px 6px 10px; background: var(--raised); color: var(--ink-3); font-size: 12px; line-height: 17px; }
+  .tool-hint span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   /* In a low window it is one line. */
