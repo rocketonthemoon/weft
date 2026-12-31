@@ -615,6 +615,8 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
   that the agent looked at. "Worked for 20 s" opens to every step of that turn.
 - What failed, what asks, what changes files and what leaves the project (a commit, an export, work for another agent) is never folded away.
 - Pictures are kept small (1,000 pixels at most) and only the last 40 of a thread. The marks that agents and weft put around an output are not shown.
+- The phone app shows the same lines, from the same code (`steps.ts`). With "Redact secrets" on, what the agent gave a tool is cleaned like its output. The
+  pictures of steps go to a phone only with "Allow screenshots", one at a time and when they are opened.
 - Each step has its time and each turn what it used, under "Show details". The ring at the message box fills as the agent's memory does. Both only as far
   as the agent tells it.
 - `/usage` shows what the *provider* says is left ([quota](https://agentclientprotocol.com/rfds/quotas-and-limits) in the protocol). weft calculates none

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -462,7 +463,57 @@ type remoteToolDiffDTO struct {
 
 type remoteToolDTO struct {
 	agent.Tool
-	Diffs []remoteToolDiffDTO `json:"diffs,omitempty"`
+	Diffs    []remoteToolDiffDTO `json:"diffs,omitempty"`
+	Images   []struct{}          `json:"images,omitempty"`   // never sent along: the device asks for each one, if it may see them
+	Pictures int                 `json:"pictures,omitempty"` // how many the step gave
+}
+
+// redactInput hides the secrets in what the agent gave a tool. A name can say that its value is one.
+func redactInput(raw json.RawMessage, redact bool) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var in any
+	if d.Decode(&in) != nil {
+		return nil
+	}
+	b, err := json.Marshal(redactValue("", in, redact))
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func redactValue(name string, v any, redact bool) any {
+	switch v := v.(type) {
+	case string:
+		if redact && remote.IsRiskyPath(name) {
+			return "[redacted: sensitive file path]"
+		}
+		if said, hid := remote.RedactText(name+": "+v, redact); hid && name != "" {
+			if out, ok := strings.CutPrefix(said, name+": "); ok {
+				return out
+			}
+			return "[REDACTED]"
+		}
+		out, _ := remote.RedactText(v, redact)
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = redactValue(name, x, redact)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			out[k] = redactValue(k, x, redact)
+		}
+		return out
+	}
+	return v
 }
 
 // redactToolDiffs returns a sanitized, line-capped copy of inline tool diffs for the chat stream.
@@ -706,7 +757,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			Type:  e.Type,
 			From:  e.From,
 			Began: e.Began,
-			Ended: e.Ended,
+			Ended: e.Ended, Waited: e.Waited, Midway: e.Midway,
 			Files: e.Files,
 		}
 		if len(e.Images) > 0 {
@@ -742,7 +793,8 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			}
 			cp.Choices = safeChoices
 			cp.Always = ""
-			toolPayload := remoteToolDTO{Tool: cp}
+			cp.Input = redactInput(cp.Input, redact)
+			toolPayload := remoteToolDTO{Tool: cp, Pictures: len(cp.Images)}
 			if len(cp.Diffs) > 0 {
 				toolPayload.Diffs = redactToolDiffs(cp.Diffs, redact)
 			}
@@ -752,6 +804,12 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			if g, ok := buildGateView(ss.project.ID, head, e, redact); ok && !g.Forbidden {
 				gates = append(gates, g)
 			}
+		}
+		for i := range e.Plan {
+			e.Plan[i].Text, _ = remote.RedactText(e.Plan[i].Text, redact)
+		}
+		for i := range e.Checks {
+			e.Checks[i].Output, _ = remote.RedactText(e.Checks[i].Output, redact)
 		}
 		if len(e.Plan) > 0 {
 			if b, merr := json.Marshal(e.Plan); merr == nil {
@@ -796,7 +854,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 	}, nil
 }
 
-func (h remoteHost) ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
+func (h remoteHost) ThreadImage(ctx context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error) {
 	ss, err := h.currentSession()
 	if err != nil {
 		return nil, "", err
@@ -810,10 +868,17 @@ func (h remoteHost) ThreadImage(ctx context.Context, threadID string, entryID, i
 		if json.Unmarshal(raw, &e) != nil || e.ID != entryID {
 			continue
 		}
-		if idx < 0 || idx >= len(e.Images) {
+		list := e.Images
+		if step {
+			list = nil
+			if e.Tool != nil {
+				list = e.Tool.Images
+			}
+		}
+		if idx < 0 || idx >= len(list) {
 			return nil, "", os.ErrNotExist
 		}
-		img := e.Images[idx]
+		img := list[idx]
 		b64 := strings.TrimSpace(img.Data)
 		if comma := strings.IndexByte(b64, ','); strings.HasPrefix(b64, "data:") && comma > 0 {
 			b64 = b64[comma+1:]

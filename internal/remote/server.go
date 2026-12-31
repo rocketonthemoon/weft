@@ -1592,8 +1592,18 @@ func sniffAllowedImageMIME(data []byte) string {
 }
 
 func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
-	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
+		return
+	}
+	// What a step gave is a picture of what is on the screen, so it needs the same yes as one of the window.
+	step := r.URL.Query().Get("step") == "1"
+	m.mu.Lock()
+	allowed := m.prefs.AllowScreenshots
+	m.mu.Unlock()
+	if step && !allowed {
+		m.audit.Record(r.Context(), dev.Label, "screenshot", "", "denied", "disabled")
+		writeErr(w, http.StatusForbidden, "Screenshots are disabled in Settings → Remote.")
 		return
 	}
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
@@ -1603,7 +1613,7 @@ func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Invalid thread image parameters.")
 		return
 	}
-	data, _, err := m.cfg.Host.ThreadImage(r.Context(), threadID, entryID, idx)
+	data, _, err := m.cfg.Host.ThreadImage(r.Context(), threadID, entryID, idx, step)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			writeErr(w, http.StatusNotFound, "Image not found.")
