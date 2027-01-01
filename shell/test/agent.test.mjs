@@ -499,6 +499,15 @@ test("threads side by side, and after opening the project again", async () => {
   await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
 });
 
+test("an empty thread says the way back to what was talked about last", async () => {
+  await win.getByRole("button", { name: "New thread" }).click();
+  const back = win.locator(".thread").getByTitle("Open this thread");
+  await back.waitFor();
+  await shoot("last-time");
+  await back.click();
+  await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
+});
+
 test("with several agents, none is first until the person says so", async () => {
   await win.getByRole("button", { name: "More", exact: true }).click();
   await win.getByRole("button", { name: "Agent settings" }).click();

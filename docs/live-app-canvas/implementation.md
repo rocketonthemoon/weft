@@ -595,6 +595,9 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - **After a turn that changed files** they run, one line in the thread each time. What failed goes to the agent, which repairs it: three times at most, and
   not twice for the same error. Then it is the person's turn, with a button to send it anyway.
 - **Only what the agent broke is its business.** What failed before is shown and not sent. If weft can't tell, or another agent works too, it says so.
+- **What is approved can be read.** A plan stands in the question itself, on the desktop and on the phone. What allows more than this one thing is no big button.
+- **What an agent does by itself is a turn.** A reminder that it set for itself can be stopped and undone like any other turn. It lasts as long as the agent runs;
+  weft's own scheduled tasks last longer.
 - **A page counts as it is now.** While files are written a page can load half of a change. So weft loads a page with new errors once more and counts
   only what comes again, unless the person clicked or typed in it. After a repair it looks again, also if no file changed.
 - With "Ask always" weft asks before checks run, as they run code that the agent may have changed. A message of the person goes first; Stop ends a check;

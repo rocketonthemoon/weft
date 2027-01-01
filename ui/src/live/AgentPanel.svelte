@@ -263,6 +263,8 @@
     }
   }
   /** The agent of a thread can give work to others: each thread leads to the other. */
+  // The way back to what was talked about last, such as after weft was closed in the middle of it.
+  const lately = $derived((!t || agents.empty) && !agents.making ? agents.threads.filter((x) => x.id !== agents.open && x.title && !x.parent).reduce<Thread | undefined>((a, b) => (a && a.updated >= b.updated ? a : b), undefined) : undefined);
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
   const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
@@ -701,7 +703,8 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {@render which()}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
+      {/if}
       {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert">{t.problem}</p>{/if}
       {#if quickChoices}
         <div class="quick-q" role="group" aria-label="Quick replies">
@@ -881,6 +884,9 @@
   .jump { display: flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 28px; margin: 6px 8px 0; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .jump:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .last { display: block; margin-top: 10px; }
+  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .lately:hover { text-decoration-color: currentColor; }
   .jump.asks { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .jump.asks:hover { background: var(--blue-hover); }
   .words.more { display: block; color: var(--ink-3); }
