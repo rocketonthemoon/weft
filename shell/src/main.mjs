@@ -398,13 +398,20 @@ function followFrames() {
   ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
   ipcMain.on("frame", (e, m) => {
     if (e.sender !== wc) return;
-    if (m?.kind === "inner") return agentHands.pressed(); // in a page inside of a page
+    if (m?.kind === "inner") { // in a page inside of a page
+      let top = e.senderFrame;
+      while (top?.parent && top.parent !== wc.mainFrame) top = top.parent;
+      if (top) agentHands.touch(top.name);
+      if (m.key !== true) agentHands.pressed();
+      return;
+    }
     const f = e.senderFrame;
     const k = entry(f);
     if (!k) return;
     if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
+      agentHands.touch(k.name);
       popupGuards.get(wc)?.limiter.recordGesture();
       const mine = agentHands.mine(k.name, m);
       tell({ kind: "press", name: k.name, agent: mine });

@@ -231,6 +231,7 @@ export function hands({ win, app, tell, ask }) {
   const logs = new Map(); // persistent slot key (origin+path+search or frame name) -> structured entries[]
   const frameSlots = new Map(); // frame name -> last slot key
   const came = new Map(); // slot key -> when what it shows began to load
+  const touched = new Set(); // names of the pages that were clicked or typed in since they loaded
   const resolveFrame = (frame) => {
     try {
       let cur = frame;
@@ -352,6 +353,12 @@ export function hands({ win, app, tell, ask }) {
         touchLru(came, key, Date.now());
       }
     } catch { /* the frame is gone */ }
+  });
+  // The browser's own mark for this, userActivation, stays when a page loads again, and can be on a page that nobody touched.
+  wc.on("did-frame-navigate", (_, _url, _code, _text, isMain, processId, routingId) => {
+    if (isMain) return touched.clear();
+    const frame = wc.mainFrame?.frames?.find?.((f) => f.processId === processId && f.routingId === routingId);
+    if (frame) touched.delete(frame.name);
   });
   wc.on("console-message", (e) => record(e.frame, {
     kind: "console",
@@ -612,6 +619,7 @@ export function hands({ win, app, tell, ask }) {
   }
 
   const isFrameDirty = async (frame) => {
+    if (touched.has(frame?.name)) return true;
     if (typeof frame?.executeJavaScript !== "function") return true;
     try {
       const dirty = await within(500, frame.executeJavaScript(`(() => {
@@ -662,8 +670,7 @@ export function hands({ win, app, tell, ask }) {
           }
           return false;
         };
-        if (checkRoot(document, document)) return true;
-        return Boolean(navigator.userActivation?.hasBeenActive);
+        return checkRoot(document, document);
       })()`));
       return Boolean(dirty);
     } catch {
@@ -675,6 +682,8 @@ export function hands({ win, app, tell, ask }) {
     mine,
     pressed,
     writes(on) { writing = on; },
+    /** Somebody clicked or typed in this page, or in a page inside of it. */
+    touch(name) { touched.add(name); },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
     /** A letter has arrived in weft's own page. gone: a page had the focus by then, so it is nowhere. */

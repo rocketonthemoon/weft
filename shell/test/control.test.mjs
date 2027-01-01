@@ -824,6 +824,17 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
   assert.equal(reloadCalls, 0);
 
+  // So does one that was clicked or typed in, but only until it loads again.
+  Object.assign(fakeFrame, { processId: 7, routingId: 9, executeJavaScript: async () => false });
+  h.touch("weft-1");
+  await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
+  assert.equal(reloadCalls, 0);
+  fakeFrame.reload = () => { reloadCalls++; fakeWc.emit("did-start-navigation", { frame: fakeFrame, url: fakeFrame.url }); return true; };
+  fakeWc.emit("did-frame-navigate", {}, fakeFrame.url, 200, "", false, 7, 9);
+  assert.deepEqual(await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 }), [], "what does not come again was of half a change");
+  assert.equal(reloadCalls, 1);
+  assert.equal(h.log("weft-1").total > 0, true);
+
   // clear wipes the slot and reports count cleared
   const cleared = await ask('tool page_log {"page":"/book.html","clear":true}');
   assert.match(cleared, /Cleared [1-9]\d* log entr(?:y|ies) from \/book\.html\./);

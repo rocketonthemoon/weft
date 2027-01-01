@@ -8,6 +8,7 @@ if (window === window.top) return;
 
 if (window.parent !== window.top) {
   addEventListener("pointerdown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner" }); }, { capture: true, passive: true });
+  addEventListener("keydown", (e) => { if (e.isTrusted) ipcRenderer.send("frame", { kind: "inner", key: true }); }, { capture: true, passive: true });
   return;
 }
 
