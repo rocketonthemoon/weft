@@ -66,6 +66,9 @@ test("buildLauncherScript safely quotes executable paths with spaces and single 
   assert.ok(linuxScript.includes('nohup "$WEFT_EXECUTABLE" "$@" >/dev/null 2>&1 &'));
 });
 
+// Windows has a colon in each path and no right to execute, so there a Mac's PATH and a file's mode can't be tried.
+const posix = process.platform !== "win32";
+
 test("macOS installCli creates symlink, falls back when primary dir is unwritable, and uninstalls safely", () => {
   withTempDir((tmp) => {
     const home = path.join(tmp, "home");
@@ -90,7 +93,7 @@ test("macOS installCli creates symlink, falls back when primary dir is unwritabl
     });
     assert.equal(res.installed, true);
     assert.equal(res.usedFallback, false);
-    assert.equal(res.onPath, true);
+    if (posix) assert.equal(res.onPath, true);
     assert.equal(lstatSync(primary).isSymbolicLink(), true);
     assert.equal(readlinkSync(primary), path.join(scriptDir, "weft"));
     assert.equal(getCliStatus({ platform: "darwin", home, executable: fakeExe, primaryTarget: primary, fallbackTarget: fallback, scriptDir, pathEnv: primaryDir }).installed, true);
@@ -167,13 +170,12 @@ test("Linux installCli writes executable wrapper in ~/.local/bin/weft", () => {
     assert.equal(res.path, expected);
     assert.equal(res.onPath, false);
     assert.match(res.message, /PATH/);
-    const st = statSync(expected);
-    assert.equal((st.mode & 0o111) !== 0, true);
+    if (posix) assert.equal((statSync(expected).mode & 0o111) !== 0, true);
     assert.ok(readFileSync(expected, "utf8").includes(fakeAppImage));
 
     const status = getCliStatus({ platform: "linux", home, executable: fakeAppImage, pathEnv: path.dirname(expected) });
     assert.equal(status.installed, true);
-    assert.equal(status.onPath, true);
+    if (posix) assert.equal(status.onPath, true);
 
     const rmRes = uninstallCli({ platform: "linux", home, executable: fakeAppImage });
     assert.equal(rmRes.removed, true);

@@ -5,16 +5,20 @@
 export function watchMove(el: Element, onmove: () => void): () => void {
   let io: IntersectionObserver | undefined;
   let timer = 0;
+  let was: DOMRect | undefined;
+  const moved = () => { const r = el.getBoundingClientRect(); return !was || Math.abs(r.top - was.top) >= 1 || Math.abs(r.left - was.left) >= 1; };
   const look = (threshold = 1) => {
     io?.disconnect();
     clearTimeout(timer);
     onmove();
-    const r = el.getBoundingClientRect();
+    const r = (was = el.getBoundingClientRect());
     if (!r.width || !r.height) return;
     const page = document.documentElement;
     const edge = (n: number) => `${-Math.floor(n)}px`;
     let first = true;
     io = new IntersectionObserver(([seen]) => {
+      // The first report tells of the frame before. What moved since then is not always reported again.
+      if (first && seen.intersectionRatio && moved()) return look();
       const now = seen.intersectionRatio;
       if (now !== threshold) {
         if (!first) return look();
@@ -27,7 +31,10 @@ export function watchMove(el: Element, onmove: () => void): () => void {
   };
   const size = new ResizeObserver(() => look());
   size.observe(el);
+  const scrolled = () => { if (moved()) look(); };
+  document.addEventListener("scroll", scrolled, { capture: true, passive: true });
   return () => {
+    document.removeEventListener("scroll", scrolled, { capture: true });
     io?.disconnect();
     size.disconnect();
     clearTimeout(timer);
