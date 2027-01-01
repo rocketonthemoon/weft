@@ -636,6 +636,14 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
   of it, so an agent that tells nothing shows nothing.
 - The file icon opens the thread as Markdown in a tab.
 
+## What a phone can reach
+
+- The server for phones answers only to this computer's own names (loopback and the tailnet). A page that points its own name here (DNS rebinding) and
+  everything that comes over Tailscale Funnel are refused before any route.
+- A phone opens projects that weft knows, and folders it can find by browsing: inside the home folder, none that is hidden. Links are followed first.
+- Git's own files, keys, sign-ins and `.env` files never go to a phone, also not through a link with another name.
+- With "Redact secrets" on, texts that are downloaded are cleaned like those that are shown. PDF, Word and pictures go as they are.
+
 ## Tasks at set times
 
 `internal/live/schedule.go`. `/schedule` or the "More" menu: once, each hour, each day, Monday to Friday or each week. An agent can propose one with the

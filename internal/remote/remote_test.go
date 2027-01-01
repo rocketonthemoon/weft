@@ -34,6 +34,7 @@ import (
 )
 
 type fakeHost struct {
+	files       map[string]string
 	mu          sync.Mutex
 	state       RemoteState
 	thread      ThreadDetail
@@ -262,6 +263,9 @@ func (f *fakeHost) ReadDocument(_ context.Context, threadID, filePath string, _ 
 }
 
 func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error) {
+	if of, ok := f.plain(filePath); ok {
+		return of, nil
+	}
 	// Synthetic large/generic fixtures so >10 MiB and >100 MiB tests run instantly in memory.
 	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
 	pdfHdr := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")
@@ -277,7 +281,7 @@ func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (Ope
 		case "docs/big.docx":
 			return OpenedFile{Name: "big.docx", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(docxHdr))}, nil
 		case "exports/archive.zip":
-			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")) )}, nil
+			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")))}, nil
 		case "exports/data.csv":
 			return OpenedFile{Name: "data.csv", Size: 8, Reader: io.NopCloser(bytes.NewReader([]byte("a,b\n1,2\n")))}, nil
 		}
@@ -421,6 +425,7 @@ func doReq(h http.Handler, method, target, token string, body any, headers map[s
 		rd = bytes.NewReader(b)
 	}
 	req := httptest.NewRequest(method, target, rd)
+	req.Host = "127.0.0.1:4747"
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1380,6 +1385,7 @@ func TestHardeningSecurityAndEdgeCases(t *testing.T) {
 
 	// 3. DisallowUnknownFields and trailing JSON garbage rejected.
 	rawUnknown := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1","extra":1}`))
+	rawUnknown.Host = "127.0.0.1:4747"
 	rawUnknown.Header.Set("Content-Type", "application/json")
 	rawUnknown.Header.Set(CSRFHeader, "1")
 	rawUnknown.Header.Set("Authorization", "Bearer "+tok)
@@ -1389,6 +1395,7 @@ func TestHardeningSecurityAndEdgeCases(t *testing.T) {
 		t.Fatalf("unknown field accepted: %d", recU.Code)
 	}
 	rawTrail := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1"}{"id":"t2"}`))
+	rawTrail.Host = "127.0.0.1:4747"
 	rawTrail.Header.Set("Content-Type", "application/json")
 	rawTrail.Header.Set(CSRFHeader, "1")
 	rawTrail.Header.Set("Authorization", "Bearer "+tok)

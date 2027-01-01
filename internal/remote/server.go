@@ -255,6 +255,14 @@ func (m *Manager) Handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if IsTailscaleFunnel(r) {
+			http.Error(w, "weft can't be reached from the public internet. Turn off Tailscale Funnel, and use Tailscale on this device.", http.StatusForbidden)
+			return
+		}
+		if !knownHost(r.Host) && !knownHost(r.Host, m.tailnetNames(r.Context())...) {
+			http.Error(w, "weft does not answer to this name.", http.StatusForbidden)
+			return
+		}
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
 		if r.Body != nil {
@@ -2311,6 +2319,24 @@ func writeByteZeroProbe(w http.ResponseWriter, r *http.Request, contentType stri
 	_, _ = w.Write(head[:1])
 }
 
+// sendFile sends a file whose first bytes were read already. A text goes without its secrets, if the person wants that.
+func (m *Manager) sendFile(w http.ResponseWriter, of OpenedFile, head []byte, text bool) {
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	all := io.LimitReader(io.MultiReader(bytes.NewReader(head), of.Reader), DownloadFileMaxBytes)
+	if redact && text && bytes.IndexByte(head, 0) < 0 {
+		w.WriteHeader(http.StatusOK) // how long it is shows only at the end
+		_ = copyHidden(w, all)
+		return
+	}
+	if of.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, all)
+}
+
 func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 	_, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
@@ -2404,15 +2430,8 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", ct)
-		if of.Size > 0 {
-			w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
-		}
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(head)
-		if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
-			_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
-		}
+		m.sendFile(w, of, head, ct == "application/octet-stream")
 		return
 	}
 
@@ -2438,15 +2457,8 @@ func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			if of.Size > 0 {
-				w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
-			}
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(head)
-			if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
-				_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
-			}
+			m.sendFile(w, of, head, true)
 			return
 		}
 		if isByteZeroProbe(r) && !wantJSON {

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,8 +103,8 @@ func ValidateLoopbackAddr(addr string) (host string, port int, err error) {
 	return ip.String(), p, nil
 }
 
-// isHTTPS reports whether the request arrived over TLS or via Tailscale Serve on HTTPS.
-// Only trust X-Forwarded-Proto: https when the request targets a loopback host or the known local Tailscale hostname.
+// isHTTPS reports whether the request arrived over TLS or via Tailscale Serve on HTTPS. What X-Forwarded-Proto says only
+// decides whether the cookie is for HTTPS alone; Handler has already refused every name that is not this computer's.
 func isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -195,6 +196,29 @@ func HostAllowed(hostport string, boundPort int, tailscaleHost string) bool {
 	}
 	ip := net.ParseIP(name)
 	return ip != nil && ip.IsLoopback() && !ip.IsUnspecified()
+}
+
+// knownHost reports whether a request names this computer: a loopback name, or its name in the tailnet. Any port will do, as
+// Tailscale Serve and a forwarded port have their own. A page of another site can point its own name here (DNS rebinding), but
+// not one of these: only Tailscale gives out names under ts.net.
+func knownHost(hostport string, names ...string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostport))
+	if n, _, err := net.SplitHostPort(h); err == nil {
+		h = n
+	}
+	h = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"), ".")
+	if h == "" {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	if strings.Contains(h, ":") {
+		return false
+	}
+	return h == "localhost" || strings.HasSuffix(h, ".ts.net") || slices.ContainsFunc(names, func(n string) bool {
+		return h == strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+	})
 }
 
 // IsTailscaleFunnel reports whether the request came through Tailscale Funnel (the public internet) rather than

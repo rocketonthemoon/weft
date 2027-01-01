@@ -325,6 +325,18 @@ func (m *Manager) invalidateTailscaleCache() {
 	m.mu.Unlock()
 }
 
+// tailnetNames are the names of this computer in a tailnet that does not use ts.net.
+func (m *Manager) tailnetNames(ctx context.Context) []string {
+	var names []string
+	if h := m.trustedTailscaleHost(); h != "" {
+		names = append(names, h)
+	}
+	if r := m.readOwnedRoute(ctx); r != nil && r.Host != "" {
+		names = append(names, r.Host)
+	}
+	return names
+}
+
 func (m *Manager) trustedTailscaleHost() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
