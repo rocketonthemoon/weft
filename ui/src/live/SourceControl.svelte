@@ -284,7 +284,7 @@
   .row { display: flex; align-items: center; height: 26px; padding-right: 12px; }
   .row.on .file span { font-weight: 700; }
   .row:hover, .row:focus-within { background: var(--hover); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .file { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-left: 12px; text-align: left; }
   .file i { flex: none; font-size: 16px; }
   .file span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/19px var(--mono); }
@@ -313,6 +313,6 @@
   .commit { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px 0 var(--in); text-align: left; }
   .commit small { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-3); }
   .commit:hover { background: var(--hover); }
-  .commit.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); width: calc(100% + 13px); }
+  .commit.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); width: calc(100% + 13px); }
   .commit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

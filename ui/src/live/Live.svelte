@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glideFrom, slide, strips, TIME } from "./motion";
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
   import { pull } from "./pull.ts";
@@ -866,6 +867,31 @@
     laid++;
     core.setLayout($state.snapshot(sizes)).catch(fail);
   }
+  // The left pane comes out from behind the views, and everything beside it glides along. The threads between the
+  // panes are drawn where things come to stand, once they stand there.
+  let cloth = $state<HTMLElement>();
+  let paneMoves = $state(false);
+  let settled = false; // nothing glides while weft starts
+  $effect(() => { if (ready) setTimeout(() => (settled = true)); });
+  let paneTimer = 0;
+  $effect.pre(() => {
+    void [leftShown, agentShown, terminalShown];
+    untrack(() => {
+      const main = settled && cloth?.querySelector(":scope > main");
+      if (!main) return;
+      paneMoves = true;
+      clearTimeout(paneTimer);
+      paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      const was = main.getBoundingClientRect().left;
+      tick().then(() => {
+        const by = was - main.getBoundingClientRect().left;
+        if (!by || !cloth) return;
+        glideFrom(cloth.querySelector(":scope > aside"), was - size("left"), { visibility: "visible" });
+        glideFrom(cloth.querySelector(":scope > .edge.up"), was - 13);
+        glideFrom(main, was);
+      });
+    });
+  });
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
     if (p === "bottom") { useTerminal(shown); return keepLayout(); }
     if (p === "left" && home) return void (homeLeft = shown);
@@ -3104,12 +3130,12 @@
 
 {#snippet lines(behind: boolean)}
   {@const v = threads.at.view}
-  <svg class="threads" class:gliding class:outside={!behind && facing === "canvas"} style:--hole={behind ? undefined : `path(evenodd, "M0 0H9999V9999H0ZM${v.x} ${v.y}h${v.width}v${v.height}h${-v.width}Z")`} aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
+  <svg class="threads" class:paneMoves class:gliding class:outside={!behind && facing === "canvas"} style:--hole={behind ? undefined : `path(evenodd, "M0 0H9999V9999H0ZM${v.x} ${v.y}h${v.width}v${v.height}h${-v.width}Z")`} aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
     {#each [light, ...pink] as t, i (i)}{#if t}{#if !behind && t.seam}<path class="cut" d={t.seam} /><path class="cut" d={"out" in t ? `M${t.out} ${t.y}h6` : `M${threads.at.right - 6.5} ${t.y}h6`} style:stroke-width="10" />{/if}<path class:agent={i > 0} class:waits={i > 0 && facing === "review"} d={t.d} />{/if}{/each}
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -3127,7 +3153,7 @@
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
+  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} ongone={(n) => (trashCount = n)} />{/key}
     {:else if left === "search" && project}
@@ -3423,7 +3449,7 @@
     {/if}
   </main>
   {#if agentShown}
-    <div class="right">
+    <div class="right" style:width="{size("right")}px" transition:slide={{ from: "right", now: !settled }}>
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Close the right pane" title="Close the right pane (Ctrl+Alt+B)" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
@@ -3448,8 +3474,8 @@
   {/if}
 
   {@render lines(false)}
-  <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+  <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
+  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
@@ -3481,42 +3507,54 @@
   .panes .icon:disabled { opacity: 1; }
   .panes i { font-size: 18px !important; }
   header .icon { width: 24px; height: 24px; }
-  .edge { position: absolute; top: 0; bottom: 0; width: 13px; pointer-events: none; }
+  .edge { position: absolute; z-index: 3; top: 0; bottom: 0; width: 13px; pointer-events: none; }
+  /* The lines go on through the title, and the one over the terminal meets them. */
+  .edge.up::before, .right::before, nav::before { content: ""; position: absolute; top: 0; left: 0; width: 13px; height: 36px; background: var(--seam-down); pointer-events: none; }
+  .right::before { top: -36px; }
+  nav::before { top: -36px; left: 42px; }
+  .mac nav::before, .mac .edge.bare::before { display: none; } /* there the window has its own buttons */
+  .edge.joint::after { content: ""; position: absolute; left: 3px; right: 0; bottom: calc(13px + var(--down)); height: 13px; background: var(--seam-across); animation: joins 0.1s 0.14s backwards; }
+  @keyframes joins { from { opacity: 0; } }
+  .edge:not(.up).joint::after { left: 0; right: 3px; }
   .edge > :global(*) { pointer-events: auto; }
-  aside.shut { visibility: hidden; border: 0; }
+  aside.shut { visibility: hidden; }
   .go.wide { display: block; width: calc(100% - 24px); margin: 10px 12px 14px; }
-  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-down) 0 0 / 13px 100% no-repeat; }
-  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
+  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
+  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
   .toggle.calls { gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tabs [role="tab"] { height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .tabs [role="tab"] { position: relative; height: 31px; padding: 0 14px; color: var(--ink-3); }
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
-  .tabs [aria-selected="true"] { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
+  .tabs [aria-selected="true"] { height: 43px; padding-bottom: 12px; color: var(--ink-hi); }
+  .tabs [aria-selected="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }
-  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; -webkit-app-region: drag; }
+  header { position: relative; z-index: 3; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; -webkit-app-region: drag; }
   header button { -webkit-app-region: no-drag; }
   header.mac-title .at { left: 80px; }
   header.mac-title h1 { padding: 0 116px; }
   h1 { margin: 0; max-width: 100%; padding: 0 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
-  nav { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat; }
+  nav { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat var(--panel); isolation: isolate; }
   nav button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink-3); }
   nav button i { font-size: 18px !important; }
   .badge { position: absolute; right: 2px; bottom: 3px; min-width: 16px; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 9px; font-weight: 600; line-height: 16px; }
   nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
   /* It lies over the seam and is one with its pane. */
-  nav button[aria-pressed="true"] { z-index: 1; width: 49px; padding-right: 13px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  nav button[aria-pressed="true"] { width: 49px; padding-right: 13px; }
+  nav button[aria-pressed="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   nav button[aria-pressed="true"] .badge { right: 15px; }
   nav button:disabled { opacity: 0.4; cursor: default; }
-  aside { padding-right: 13px; background: var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
+  aside { justify-self: end; padding-right: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat local, var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
   .bar-of { position: absolute; top: 36px; bottom: 26px; z-index: 6; width: 9px; pointer-events: none; }
   .bar-of > :global(*) { pointer-events: auto; }
   .threads { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--ink-hi); stroke-width: 2; }
   .weft > .threads { z-index: 4; }
   .threads.outside { clip-path: var(--hole); }
+  .threads { transition: opacity 0.12s ease-out; }
+  .threads.paneMoves { opacity: 0; transition: none; }
   .threads .agent { stroke: var(--orchil); }
   .threads .waits { stroke-dasharray: 6 5; }
   .threads .cut { stroke: var(--panel); stroke-width: 5; }
@@ -3531,15 +3569,15 @@
   .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.row:not(.on):hover { background: var(--hover); }
   /* What is chosen lies over the seam, and joins what it opens. */
-  .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
+  .row.on { position: relative; width: calc(100% + 13px); padding-right: 25px; color: var(--ink-hi); }
   .row.on .m { font-weight: 700; }
   .page .m { flex: 1 1 auto; min-width: 0; }
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
-  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; } /* hidden would still let the focus scroll it while the terminal comes up */
   .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: var(--ink); }
   form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 0; }
   input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .bar input { border-color: var(--edge-3); background: var(--over); }
+  .bar input { border-color: var(--edge-3); background: var(--field); }
   .bar input:focus { border-color: var(--ink-hi); }
   .bar input::placeholder { color: var(--ink-2); }
   input:placeholder-shown { text-overflow: ellipsis; }
@@ -3684,6 +3722,8 @@
   .world { --u: calc(1 / var(--z)); --around: 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent), inset 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; }
+  /* A quiet edge, so that a dark page does not run into the canvas. */
+  iframe:not(.on), .still { outline: calc(1px * var(--u)) solid var(--line-2); }
   iframe.failed { visibility: hidden; }
   .still { position: absolute; background: #fff; }
   .still.gone { pointer-events: none; }

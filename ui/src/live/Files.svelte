@@ -747,7 +747,7 @@
   .row.on span { font-weight: 700; }
   .row:hover { background: var(--hover); }
   .row.sel { background: var(--hover-2); color: var(--ink-hi); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .row.drop-target { outline: 1px solid var(--focus); outline-offset: -1px; background: var(--hover-2); }
   .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .letter { flex: none; margin-left: auto; color: var(--ink-3); }

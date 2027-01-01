@@ -34,7 +34,7 @@
   p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
   .row { display: flex; align-items: center; height: 26px; padding-right: 8px; }
   .row:hover { background: var(--hover); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-left: 12px; text-align: left; }
   .open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }

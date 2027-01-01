@@ -3,8 +3,8 @@
 :root {
   color-scheme: dark;
   --ink: #dadad8; --ink-hi: #f1f0ed; --ink-2: #c4c4c1; --ink-3: #a6a6a3; --off: #8c8c89;
-  --panel: #131313; --bg: #191919; --field: #0b0b0b; --well: #0b0b0b; --raised: #1f1f1f; --over: #2e2e2e; --table: #383838;
-  --line: #2e2e2e; --line-2: #505050; --rib: #505050; --edge: #7a7a7a; --edge-2: #8e8e8c; --edge-3: #9a9a98; --edge-off: #4a4a4a; /* 2 and 3 are for fields that lie over */
+  --panel: #131313; --bg: #191919; --field: #0b0b0b; --well: #0b0b0b; --raised: #1f1f1f; --over: #2e2e2e; --table: #131313;
+  --line: #2e2e2e; --line-2: #505050; --rib: #454545; --edge: #7a7a7a; --edge-2: #8e8e8c; --edge-3: #9a9a98; --edge-off: #4a4a4a; /* 2 and 3 are for fields that lie over */
   --hover: rgb(255 255 255 / 6%); --hover-2: rgb(255 255 255 / 11%); --sel: #2e2e2e;
   --blue: #f1f0ed; --blue-hover: #fff; --on: #131313; --focus: #f1f0ed; /* --blue is the accent, which the person can choose */
   --orchil: #e59bcb; --weld: #e8c95f; --madder: #f68c74; --lichen: #9dcb8e; --type: #9ecbff; --red: var(--madder);
@@ -25,6 +25,18 @@
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--panel); color: var(--ink); font: 13px/19px Inter, system-ui, sans-serif; font-feature-settings: "cv11", "cv05", "ss03", "tnum"; font-optical-sizing: none; user-select: none; }
 code, pre { font-feature-settings: "liga" 0, "calt" 0; }
+/* The strip over what is chosen. It slides to what is chosen next (motion.ts), so it lies behind all the names. */
+aside:not(.agent) { isolation: isolate; }
+aside .row.on::before, aside .commit.on::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sel); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+/* Their titles stand on the same line as the tabs beside them. */
+aside:not(.agent) > :is(.top, .title, h2):first-child, aside .trash-view > .top:first-child { height: 44px; padding-bottom: 13px; line-height: 31px; }
+@keyframes arrive { from { opacity: 0; } }
+@keyframes unfold { from { opacity: 0; translate: 0 var(--from, -4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  aside:not(.agent) > *, .right > .part { animation: arrive 0.16s ease-out; }
+  .menu, .drop, .picker { animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); }
+  .ways, .found { --from: 4px; animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); } /* these open upwards */
+}
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease; }
 button:active:enabled:not(.row, .pick, .head, .sum, .tab, [role="tab"], [role="menuitem"], [role="menuitemradio"]) { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:enabled { transform: none; } }

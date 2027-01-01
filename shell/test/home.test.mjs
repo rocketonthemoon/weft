@@ -156,7 +156,7 @@ test("a view's own button, the menu and the title bar shut and open the panes", 
   await button("Files").click();
   assert.equal(await button("Files").getAttribute("aria-pressed"), "true");
   await button("Files").click();
-  assert.equal(await win.locator(".weft > aside").isVisible(), false);
+  await until(async () => !(await win.locator(".weft > aside").isVisible()), "the view's own button shuts the left pane");
   await button("Pages and layers").click();
   assert.equal(await win.locator(".weft > aside").isVisible(), true);
   await menu("Left Pane");
@@ -252,7 +252,7 @@ test("sizes and shut panes are kept until the next start", async () => {
   await new Promise((r) => setTimeout(r, 300));
   await weft.close();
   await start();
-  assert.ok(await width(".weft > aside") < 20, "Home has the whole window");
+  assert.equal(await win.locator(".weft > aside").isVisible(), false, "Home has the whole window");
   await win.locator(".recent .one").first().click();
   await win.waitForSelector("iframe");
   await until(async () => (await width(".weft > aside")) === left, "the left pane has its size");

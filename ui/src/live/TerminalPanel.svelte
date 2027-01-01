@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slide } from "./motion";
   import type { Snippet } from "svelte";
   import type { Running } from "./api.ts";
   import State from "./State.svelte";
@@ -31,11 +32,13 @@
     chosen = processes[next].id;
     listEl?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
   }
+  // On its way out it lies over what has its room back already. Svelte draws no changes in what goes, so this is by hand.
+  const going = (e: Event, out: boolean) => { if (e.target === e.currentTarget) (e.target as HTMLElement).classList.toggle("going", out); };
 </script>
 
-<section aria-label="Terminal" style:height="{height}px">
+<section aria-label="Terminal" transition:slide|global={{ from: "below" }} onoutrostart={(e) => going(e, true)} onintrostart={(e) => going(e, false)} style:height="{height}px">
   {@render edge()}
-  <div class="head">
+  <div class="head" class:many={processes.length > 1}>
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="list" role="tablist" aria-label="Terminals" bind:this={listEl} use:tabRow={shown?.id} onkeydown={tabKey}>
       {#each processes as p (p.id)}
@@ -62,7 +65,9 @@
 
 <style>
   section { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 110px; padding-top: 13px; background: var(--seam-across) 0 0 / 100% 13px no-repeat; container-type: inline-size; }
-  .head { display: flex; align-items: flex-start; gap: 6px; height: 40px; flex: none; padding-right: 10px; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
+  .head { display: flex; align-items: flex-start; gap: 6px; height: 40px; flex: none; padding-right: 10px; }
+  .head.many { background: var(--seam-across) 0 29px / 100% 13px no-repeat; } /* under one alone there is nothing to tell apart */
+  section:global(.going) { position: absolute; inset: auto 0 0; z-index: 5; background-color: var(--panel); }
   .head > :global(svg), .dot-wrap { display: inline-flex; margin-top: 9.5px; margin-left: 8px; }
   .says { flex: none; margin: 0 4px 0 2px; line-height: 31px; }
   @container (max-width: 500px) { .says { display: none; } }
@@ -70,12 +75,13 @@
   .icon:hover:enabled { background: var(--hover-2); color: var(--ink-hi); }
   .icon:disabled { opacity: 0.4; cursor: default; }
   .space { flex: 1; }
-  .list { display: flex; gap: 3px; min-width: 0; height: 40px; padding-right: 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
-  .row { display: flex; align-items: center; gap: 8px; flex: none; max-width: 240px; min-width: 0; height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .list { isolation: isolate; display: flex; gap: 3px; min-width: 0; height: 40px; padding-right: 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%); }
+  .row { position: relative; display: flex; align-items: center; gap: 8px; flex: none; max-width: 240px; min-width: 0; height: 31px; padding: 0 14px; color: var(--ink-3); }
   .row i, .row small { flex: none; }
   .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row:hover { color: var(--ink-hi); }
-  .row.on { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
+  .row.on { height: 40px; padding-bottom: 9px; color: var(--ink-hi); }
+  .row.on::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   small { font-size: 12px; color: var(--ink-3); }
   .body { position: relative; display: flex; flex: 1; min-height: 0; }
   .pad { flex: 1; min-width: 0; padding: 9px 8px 8px 18px; }
