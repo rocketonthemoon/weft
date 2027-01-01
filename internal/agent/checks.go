@@ -46,6 +46,9 @@ type CheckRun struct {
 	Dir    string          // if non-empty, run approved checks in this directory (e.g. a helper worktree)
 }
 
+// CheckPages is the name of the one check that is no command: errors on the app's pages.
+const CheckPages = "Pages"
+
 // How a check went.
 const (
 	CheckRuns    = "running"
@@ -173,6 +176,9 @@ func (m *Manager) checkAfter(t *thread) bool {
 		return false
 	}
 	waits := slices.ContainsFunc(t.queue, func(r Request) bool { return !r.Kept })
+	if run && slices.ContainsFunc(t.repairing, func(c Check) bool { return c.Name == CheckPages }) {
+		t.unchecked = true // a page can be fine again without a changed file, such as after it loaded anew
+	}
 	if broken := t.repairing; broken != nil && !t.unchecked && !waits { // it changed nothing, so nothing is checked again
 		t.repairing = nil
 		m.entryChanged(t, t.add(&Entry{Type: "checks", Checks: broken, Text: "The agent changed nothing, so this still fails.", Repair: true}))

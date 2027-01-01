@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ type proof struct {
 	repair atomic.Bool
 	hold   chan struct{} // if set, a check waits for it
 	does   func()        // what a check does to the project
+	pages  atomic.Int32  // how often the pages still show an error
 }
 
 func (p *proof) check(ctx context.Context, how CheckRun, tell func(Check)) error {
@@ -39,6 +41,10 @@ func (p *proof) check(ctx context.Context, how CheckRun, tell func(Check)) error
 		c.Status, c.Output = CheckFailed, s
 	}
 	tell(c)
+	if !how.Before && p.pages.Load() > 0 {
+		p.pages.Add(-1)
+		tell(Check{Name: CheckPages, Status: CheckFailed, Output: "/ error: gone once it loads again", Fresh: true})
+	}
 	return ctx.Err()
 }
 
@@ -174,6 +180,14 @@ func TestRepairsEnd(t *testing.T) {
 		p.want(list, 1, CheckFailed, CheckFailed) // the second one only says so
 		if last := list[len(list)-1]; p.runs.Load() != n+1 || !strings.Contains(last.Text, "changed nothing") || !last.Repair {
 			t.Errorf("%d runs, and the person is told %+v", p.runs.Load()-n, last)
+		}
+	})
+	t.Run("a page is fine again without a change", func(t *testing.T) {
+		p := newProof(t, "ok", "say it was the reload")
+		p.pages.Store(1)
+		list := p.ask("write other.txt one")
+		if last := list[len(list)-1]; last.Type != "checks" || last.Repair || slices.ContainsFunc(last.Checks, func(c Check) bool { return c.Status != CheckPassed }) {
+			t.Errorf("the person is told %+v", last)
 		}
 	})
 	t.Run("switched off", func(t *testing.T) {

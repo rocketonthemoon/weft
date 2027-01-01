@@ -231,7 +231,8 @@ export function hands({ win, app, tell, ask }) {
   const logs = new Map(); // persistent slot key (origin+path+search or frame name) -> structured entries[]
   const frameSlots = new Map(); // frame name -> last slot key
   const came = new Map(); // slot key -> when what it shows began to load
-  const touched = new Set(); // names of the pages that were clicked or typed in since they loaded
+  const touched = new Set(); // names of the pages that the person clicked or typed in since they loaded
+  const used = new Set(); // and of those that an agent did: what stands there is not the person's
   const resolveFrame = (frame) => {
     try {
       let cur = frame;
@@ -356,9 +357,9 @@ export function hands({ win, app, tell, ask }) {
   });
   // The browser's own mark for this, userActivation, stays when a page loads again, and can be on a page that nobody touched.
   wc.on("did-frame-navigate", (_, _url, _code, _text, isMain, processId, routingId) => {
-    if (isMain) return touched.clear();
+    if (isMain) { touched.clear(); used.clear(); return; }
     const frame = wc.mainFrame?.frames?.find?.((f) => f.processId === processId && f.routingId === routingId);
-    if (frame) touched.delete(frame.name);
+    if (frame) { touched.delete(frame.name); used.delete(frame.name); }
   });
   wc.on("console-message", (e) => record(e.frame, {
     kind: "console",
@@ -620,6 +621,7 @@ export function hands({ win, app, tell, ask }) {
 
   const isFrameDirty = async (frame) => {
     if (touched.has(frame?.name)) return true;
+    if (used.has(frame?.name)) return false;
     if (typeof frame?.executeJavaScript !== "function") return true;
     try {
       const dirty = await within(500, frame.executeJavaScript(`(() => {
@@ -712,6 +714,7 @@ export function hands({ win, app, tell, ask }) {
       const keys = m.kind === "keys" ? readKeys(m.text) : undefined;
       if (m.kind === "keys" && !keys) return { no: "weft does not know these keys. Write them like Enter, ArrowDown or Control+a." };
       acting = name;
+      if (!touched.has(name)) used.add(name);
       wanted = "";
       let usedFocusSession = null;
       let failed = false;
@@ -862,13 +865,14 @@ export function hands({ win, app, tell, ask }) {
       const slot = slotForQuery(name, opts?.slot);
       const raw = logs.get(slot);
       if (raw) touchLru(logs, slot, raw);
+      for (let i = 0; i < 60 && acting; i++) await sleep(50); // the last click of an agent comes to its end
       const has = (from) => (logs.get(slot) ?? []).filter((l) =>
         l.first >= began &&
         l.last >= from &&
         ((l.kind === "console" && l.level === "error") || isAppNetworkError(l))
       );
       let found = has(Math.max(since, came.get(slot) ?? 0));
-      const frame = opts?.reload !== false && !acting && !borrowed && found.some((l) => l.last < since + SETTLES)
+      const frame = opts?.reload !== false && !acting && found.some((l) => l.last < since + SETTLES)
         ? wc.mainFrame?.frames?.find?.((f) => f.name === name)
         : null;
       if (frame && !(await isFrameDirty(frame))) {

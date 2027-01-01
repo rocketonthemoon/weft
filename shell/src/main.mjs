@@ -401,7 +401,7 @@ function followFrames() {
     if (m?.kind === "inner") { // in a page inside of a page
       let top = e.senderFrame;
       while (top?.parent && top.parent !== wc.mainFrame) top = top.parent;
-      if (top) agentHands.touch(top.name);
+      if (top && !agentHands.acts(top.name)) agentHands.touch(top.name);
       if (m.key !== true) agentHands.pressed();
       return;
     }
@@ -411,9 +411,9 @@ function followFrames() {
     if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
-      agentHands.touch(k.name);
       popupGuards.get(wc)?.limiter.recordGesture();
       const mine = agentHands.mine(k.name, m);
+      if (!mine) agentHands.touch(k.name);
       tell({ kind: "press", name: k.name, agent: mine });
     } else if (m?.kind === "links" && Array.isArray(m.links)) {
       tell({ kind: "links", name: k.name, links: m.links.slice(0, 200).filter((l) => typeof l === "string" && l.length < 2048 && originOf(l) === appOrigin) });
