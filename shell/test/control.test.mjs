@@ -332,6 +332,44 @@ test("keys stay in order when a page takes the focus and the window is slow", as
   await box.fill("");
 });
 
+test("a key that is still on its way is not overtaken when a page takes the focus", async () => {
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  let all = "";
+  for (let n = 0; n < 6; n++) {
+    await box.focus();
+    await win.waitForTimeout(100);
+    // Weft's page is busy. It still has the first key before it when a page takes the focus, and the second key comes after that.
+    await weft.evaluate(async ({ BrowserWindow }) => {
+      const wc = BrowserWindow.fromId(1).webContents;
+      const press = (k) => {
+        let kept = false;
+        const look = (e) => (kept = e.defaultPrevented);
+        wc.on("before-input-event", look);
+        wc.sendInputEvent({ type: "keyDown", keyCode: k });
+        wc.off("before-input-event", look);
+        if (!kept) for (const type of ["char", "keyUp"]) wc.sendInputEvent({ type, keyCode: k });
+      };
+      const busy = wc.executeJavaScript(`(() => {
+        const from = performance.now(), past = (ms) => { while (performance.now() - from < ms); };
+        past(150);
+        document.querySelector(".view iframe").focus();
+        past(400);
+      })()`);
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      await wait(50);
+      press("8");
+      for (let i = 0; i < 40 && wc.focusedFrame === wc.mainFrame; i++) await wait(10);
+      press("4");
+      await busy;
+    });
+    all += "84";
+    await until(async () => (await box.inputValue()).length >= all.length, "both keys are there");
+    assert.equal(await box.inputValue(), all);
+  }
+  await box.fill("");
+});
+
 test("what is typed while a message is being sent stays", async () => {
   const box = win.getByRole("combobox", { name: /^Message/ });
   await win.route("**/live/threads/ask*", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });

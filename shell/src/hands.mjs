@@ -497,13 +497,44 @@ export function hands({ win, app, tell, ask }) {
   let arrived; // weft's page has put the last one in its place
   let lining = false;
   const coming = []; // letters on their way to weft's own page, matched in FIFO order
+  const astray = []; // those that a page got in the way of: the focus went there before they were through
+  /** A letter is on its way to weft's own page. Resolves when it is there, or when nothing was heard of it in time. */
+  const onItsWay = (key, ms, lost = () => {}) => {
+    const wait = { key };
+    wait.there = new Promise((ok) => {
+      const timer = setTimeout(() => wait.ok(), ms);
+      wait.ok = (gone = false) => {
+        const i = coming.indexOf(wait);
+        if (i < 0) return;
+        coming.splice(i, 1);
+        clearTimeout(timer);
+        if (gone) lost();
+        ok();
+      };
+    });
+    coming.push(wait);
+    return wait.there;
+  };
+  /** Lets go of a key of the person. The next one may have to take another way, and must not overtake it. */
+  const passes = (input) => {
+    const k = keyOf(input);
+    if (input.type !== "keyDown" || !isLetter(k) || place()) return;
+    onItsWay(k.key, 600, () => { if (writing) { astray.push(k); if (!lining && !returning) inLine(); } });
+  };
+  /** Waits for the letters before the ones in this list, and puts those that went astray at its front. */
+  const after = async (list) => {
+    while (coming.length) await coming[0].there;
+    list.unshift(...astray.splice(0));
+  };
   const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
   // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
   const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
+  const isLetter = (k) => [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
   async function inLine(k) {
-    line.push(k);
+    if (k) line.push(k);
     if (lining) return;
     lining = true;
+    await after(line);
     while (line.length) {
       const next = line.shift();
       const at = place();
@@ -534,10 +565,10 @@ export function hands({ win, app, tell, ask }) {
     if (!borrowed && !acting && writing) {
       if (input.type === "keyDown" && input.key === "Tab") writing = false; // it may lead into a page. If not, weft says so at once
     }
-    if (!borrowed) return;
+    if (!borrowed) return passes(input);
     if (!acting && !returning && !queue.length && place() !== borrowed) {
       borrowed = ""; // they clicked somewhere else
-      return;
+      return passes(input);
     }
     // While the agent acts, the focus can be on its way to the page. A key would go with it, so it waits from the start.
     e.preventDefault();
@@ -547,23 +578,12 @@ export function hands({ win, app, tell, ask }) {
   });
   /** Presses a key of the person that was held back. */
   async function strike(k) {
-    const types = [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
+    const types = isLetter(k);
     if (types && (place() || !/^[ -~]$/.test(k.key))) return void (await wc.insertText(k.key).catch(() => {})); // into another page, or a letter that a made key can't carry
     const event = { keyCode: k.key === " " ? "Space" : k.key.replace(/^Arrow/, ""), modifiers: ["control", "meta", "alt", "shift"].filter((x) => k[x]) };
     // Just after the focus has moved, a letter that comes next can get between the parts of this one. So that one waits until
     // this is there. Weft's page is silent if it took the key for something else.
-    const there = types && new Promise((ok) => {
-      const wait = { key: k.key, ok: () => {} };
-      const done = () => {
-        const idx = coming.indexOf(wait);
-        if (idx >= 0) coming.splice(idx, 1);
-        clearTimeout(timer);
-        ok();
-      };
-      wait.ok = done;
-      const timer = setTimeout(done, 300);
-      coming.push(wait);
-    });
+    const there = types && onItsWay(k.key, 300);
     replaying = true;
     wc.sendInputEvent({ type: "keyDown", ...event });
     if (types) wc.sendInputEvent({ type: "char", ...event, keyCode: k.key });
@@ -571,20 +591,22 @@ export function hands({ win, app, tell, ask }) {
     replaying = false;
     await there;
   }
+  let handing = false;
+  /** Hands the person the keys that waited. New ones wait in the queue until those before them are through. */
+  async function hand() {
+    if (!returning || handing) return;
+    handing = true;
+    await after(queue);
+    while (queue.length) await strike(queue.shift());
+    handing = false;
+    if (!acting) borrowed = ""; // else the next step has it already
+    returning = false;
+  }
   function giveBack() {
     if (returning || !borrowed) return;
     returning = true;
     clearTimeout(returnTimer);
-    returnTimer = setTimeout(() => {
-      if (!returning) return;
-      returning = false;
-      const pending = queue;
-      queue = [];
-      if (!acting) borrowed = "";
-      (async () => {
-        for (const k of pending) await strike(k);
-      })();
-    }, 2000);
+    returnTimer = setTimeout(hand, 2000); // weft's page does not answer
     returnTimer.unref?.();
     tell({ kind: "back", name: borrowed });
   }
@@ -655,11 +677,8 @@ export function hands({ win, app, tell, ask }) {
     writes(on) { writing = on; },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
-    /** A letter has arrived in weft's own page. */
-    came(key) {
-      const idx = coming.findIndex((c) => c.key === key);
-      if (idx >= 0) coming[idx].ok();
-    },
+    /** A letter has arrived in weft's own page. gone: a page had the focus by then, so it is nowhere. */
+    came(key, gone = false) { coming.find((c) => c.key === key)?.ok(gone); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */
@@ -674,10 +693,7 @@ export function hands({ win, app, tell, ask }) {
       clearTimeout(returnTimer);
       // The browser hears of the focus a little later. Before that, a letter would take another way than the keys around it, and could overtake them.
       for (let i = 0; i < 50 && place() !== to; i++) await sleep(10);
-      // New keys wait in the queue until those before them are through.
-      while (queue.length) await strike(queue.shift());
-      if (!acting) borrowed = ""; // else the next step has it already
-      returning = false;
+      await hand();
     },
     /** @param {{ kind: "click" | "rightClick" | "hover" | "drag" | "wheel" | "text" | "keys", x?: number, y?: number, toX?: number, toY?: number, from?: { x: number, y: number }, to?: { x: number, y: number }, dx?: number, dy?: number, deltaX?: number, deltaY?: number, count?: number, element?: string | object, add?: boolean, text?: string, borrow?: boolean }} m  text: what is typed, or the keys */
     async act(name, m) {
@@ -696,7 +712,7 @@ export function hands({ win, app, tell, ask }) {
         for (let i = 0; i < 100 && returning; i++) await sleep(10);
         if (m.borrow === true || place() !== name) {
           // A key that was pressed just now is still on its way to where the person writes. It must arrive before the focus goes.
-          for (let i = 0; i < 40 && Date.now() - typed < 50; i++) await sleep(5);
+          for (let i = 0; i < 40 && Date.now() - typed < 50 || i < 120 && coming.length; i++) await sleep(5);
           borrowed = name;
         }
         if (m.kind === "text") {

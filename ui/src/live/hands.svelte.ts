@@ -89,7 +89,6 @@ export class Hands {
   #turns = new Map<string, Promise<unknown>>();
   #keysTurn: Promise<unknown> = Promise.resolve();
   #lastKey = 0; // timestamp of the most recent trusted human keydown outside iframes
-  #expectKeysUntil = 0; // arm keypress acks only while replayed keys may be in flight
   #wrote: HTMLElement | null = null; // what had the focus last in weft itself
   #home: HTMLElement | null = null; // where the person was writing
 
@@ -98,9 +97,8 @@ export class Hands {
     this.#weft = weft;
     addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
     addEventListener("keydown", (e) => { if (e.isTrusted && !(e.target instanceof HTMLIFrameElement)) this.#lastKey = Date.now(); }, true);
-    addEventListener("keypress", (e) => {
-      if (Date.now() < this.#expectKeysUntil || Object.keys(this.pages).length > 0) this.#shell?.hands("came", e.key);
-    }, true); // a letter that weft held back may be followed by the next
+    // The next letter may have to take another way, and waits for this one. If a page just took the focus, this one is nowhere.
+    addEventListener("keypress", (e) => { this.#shell?.hands("came", e.key, e.target instanceof HTMLIFrameElement); }, true);
   }
 
   leave(id: string) { this.#left.add(id); }
@@ -165,7 +163,6 @@ export class Hands {
   }
   /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
   took(key: string) {
-    this.#expectKeysUntil = Date.now() + 5000;
     const el = this.#wrote;
     if (el?.isConnected) {
       el.focus({ preventScroll: true });
@@ -213,7 +210,6 @@ export class Hands {
   }
   /** The person's next key goes back to where they were writing. */
   async back(from: string) {
-    this.#expectKeysUntil = Date.now() + 5000;
     const now = document.activeElement as HTMLElement | null;
     const theirs = now && now !== document.body && (now as HTMLIFrameElement).name !== from; // the page has not taken it yet, or they went somewhere else
     const el = theirs ? now : this.#home; // it stays: the next step can start before this is through
