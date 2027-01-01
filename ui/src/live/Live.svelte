@@ -2226,13 +2226,13 @@
       draft.marks.push(entry);
       const here = project?.id;
       const before = agents.marking;
-      const mine: Promise<void> = (async () => {
-        await before;
+      const looks = inTurn(async () => {
         const m = project?.id === here ? markOf(key) : undefined;
         if (!m) return;
         const data = await picture(onPage(detail.box, 24), a);
         if (data) setMarkCapture(key, here, data);
-      })().catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
+      });
+      const mine: Promise<void> = Promise.all([before, looks]).then(() => {}).catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
       agents.marking = mine;
     } else {
       draft.about = { page: a?.path ?? path, element: detail?.element, source };
@@ -2498,7 +2498,14 @@
     await tick();
     agentPanel?.focus();
   }
-  /** before: the places that were marked earlier. For a picture the canvas moves, so it is one after the other, and never while the person marks more. */
+  /** For a picture the canvas moves, so it is one after the other. None waits for what weft still looks up about an earlier place. */
+  let pictures: Promise<unknown> = Promise.resolve();
+  function inTurn(take: () => Promise<void>) {
+    const mine = pictures.then(take);
+    pictures = mine.catch(() => {});
+    return mine;
+  }
+  /** before: the places that were marked earlier; the message waits for all. No picture is taken while the person marks more. */
   async function fill(key: number, name: string, path: string, area: core.Rect, a: model.Artboard, label: string, before: Promise<void> | null, knownPlace?: number[]) {
     const here = project?.id;
     const add = (is: Partial<Mark>) => {
@@ -2523,16 +2530,15 @@
       }
       if (source) add({ source });
     };
-    const looks = async () => {
-      await before;
+    const looks = () => inTurn(async () => {
       const until = Date.now() + 10000;
       while ((collecting || mark) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 50));
       if (Date.now() >= until) collecting = false;
       if (!add({})) return; // taken out, sent, or another project
       const data = await picture(onPage(area, label === "Area" ? 0 : 24), a); // an element with a little of what is around it
       if (data) setMarkCapture(key, here, data);
-    };
-    await Promise.all([where(), looks()]);
+    });
+    await Promise.all([before, where(), looks()]);
   }
   /** The person let go of Shift: now they write. */
   async function collected() {

@@ -250,7 +250,7 @@ test("a click counts also in the moment that weft takes the picture of a place",
   }, [x, y]);
   await mark("a");
   const hit = await win.evaluate(() => Promise.race([window.hit, new Promise((ok) => setTimeout(ok, 8000, "no picture was taken"))]));
-  assert.equal(hit, "More", await win.locator(".composer").innerText());
+  assert.equal(hit, "More", `${await win.locator(".composer").innerText()} | pictures: ${await rows().locator("img").count()} | ${await win.locator(".problem").allTextContents()} | ${await win.evaluate(() => JSON.stringify([...document.querySelectorAll(".view, .world")].map((e) => [e.className, e.style.cssText])))}`);
   await taken();
   // On what lies over the window meanwhile.
   const clicked = weft.evaluate(async ({ BrowserWindow }, [x, y]) => {
@@ -270,6 +270,28 @@ test("a click counts also in the moment that weft takes the picture of a place",
   await until(async () => (await more.getAttribute("aria-expanded")) === "true", "the menu opened");
   await shut();
   await taken();
+});
+
+test("the picture of a place does not wait for what weft still looks up about an earlier one", async () => {
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+  await weft.evaluate(({ ipcMain }) => {
+    const ask = ipcMain._invokeHandlers.get("ask-page");
+    const held = new Promise((ok) => { globalThis.letGo = ok; });
+    ipcMain.removeHandler("ask-page");
+    let first = true;
+    ipcMain.handle("ask-page", async (e, name, what, args) => {
+      if (what === "spot" && first) { first = false; await held; }
+      return ask(e, name, what, args);
+    });
+  });
+  try {
+    for (const [i, selector] of ["h1", "a"].entries()) {
+      await tool().click();
+      await click(selector);
+      await until(async () => (await rows().locator("img").count()) === i + 1, `place ${i + 1} has its picture`);
+    }
+  } finally { await weft.evaluate(() => globalThis.letGo()); }
+  await until(async () => (await rows().getByText(/index\.html:\d/).count()) === 2, "weft says where both are in the code");
 });
 
 test("a picture that the system never gives holds nothing up", async () => {
