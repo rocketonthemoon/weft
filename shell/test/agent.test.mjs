@@ -168,17 +168,24 @@ test("a marked area goes to the agent with its picture, page and element", async
   for (const want of ["li.trip", "one of 2 alike", "08:15", "on the page /", "image/png"]) assert.ok(answer.includes(want), `${want} in ${answer.slice(0, 600)}`);
   assert.equal(await win.locator(".composer img").count(), 0);
   assert.equal(await win.locator(".mark").count(), 0);
+  await idle();
+  await say("rest 2000\nsay Looked.");
+  await win.locator(".note.busy").waitFor();
+  await idle();
+  await win.waitForTimeout(2000); // the pictures of before and after are there by then
+  assert.equal(await win.getByRole("button", { name: "Compare" }).count(), 0, "the page looks as before");
 });
 
 test("changes show at once; one is rejected, the turn is undone", async () => {
   await idle();
-  await say(`write index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
+  await say(`rest 2000\nwrite index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
   await win.locator(".edits").getByText("2 files").waitFor();
   await win.locator(".shine").waitFor(); // light runs over the page that changed
   const frame = () => win.locator("iframe").elementHandle().then((e) => e.contentFrame());
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15 Platform 3", "the page shows the change by itself");
   await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
   await idle();
+  await win.getByRole("button", { name: "Compare" }).waitFor();
   await shoot("chat");
   await win.getByRole("button", { name: "Review changes" }).click();
   await win.getByLabel("Review changes").getByRole("button", { name: "notes.txt" }).click();

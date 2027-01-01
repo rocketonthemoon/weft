@@ -1261,7 +1261,7 @@
 
   $effect(() => {
     const p = turnShots.pair;
-    if (p && !canvas.frames.some((f) => f.name === p.frame)) {
+    if (p && !canvas.artboards.some((a) => a.id === p.artboard)) {
       untrack(() => turnShots.clearPair());
     }
   });
@@ -1320,15 +1320,16 @@
         }
         const snapFrame = untrack(() => front);
         const snapPath = untrack(() => shown(snapFrame));
-        if (projId && snapFrame && !untrack(() => draw.path)) {
+        const artboard = untrack(() => canvas.frames.find((f) => f.name === snapFrame)?.artboard); // it stays when the page loads again
+        if (projId && artboard !== undefined && !untrack(() => draw.path)) {
           const seq = ++turnShotSeq;
           turnShotSeqByThread.set(t.id, seq);
           turnShots.discard(t.id);
           turnPic(snapFrame).then((data) => {
             if (!data || project?.id !== projId || turnShotSeqByThread.get(t.id) !== seq) return;
-            const frameNow = canvas.frames.find((f) => f.name === snapFrame);
+            const frameNow = canvas.frames.find((f) => f.artboard === artboard);
             if (!frameNow || frameNow.path !== snapPath) return;
-            turnShots.begin(t.id, projId, snapFrame, snapPath, seq, data);
+            turnShots.begin(t.id, projId, artboard, snapPath, seq, data);
           });
         }
       }
@@ -1352,14 +1353,14 @@
             turnShots.discard(t.id, pending.seq);
             return;
           }
-          const frameNow = canvas.frames.find((f) => f.name === pending.frame);
+          const frameNow = canvas.frames.find((f) => f.artboard === pending.artboard);
           if (!frameNow || frameNow.path !== pending.path || draw.path) {
             turnShots.discard(t.id, pending.seq);
             return;
           }
-          turnPic(pending.frame).then((data) => {
+          turnPic(frameNow.name).then((data) => {
             if (project?.id !== projId || turnShotSeqByThread.get(t.id) !== pending.seq) return;
-            const stillFrame = canvas.frames.find((f) => f.name === pending.frame);
+            const stillFrame = canvas.frames.find((f) => f.artboard === pending.artboard);
             if (!stillFrame || stillFrame.path !== pending.path || !data) {
               turnShots.discard(t.id, pending.seq);
               return;
@@ -3323,7 +3324,7 @@
           {/if}
         {/if}
         {#if !taking && turnShots.on && turnShots.pair}
-          {@const a = place(turnShots.pair.frame)}
+          {@const a = canvas.artboards.find((x) => x.id === turnShots.pair?.artboard)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
               <TurnOverlay pair={turnShots.pair} mode={turnShots.mode} split={turnShots.split} onchanged={(n) => { turnShots.changed = n; if (n !== null) turnShots.diffChanged = n; }} />
