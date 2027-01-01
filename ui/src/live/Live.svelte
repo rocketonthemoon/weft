@@ -1258,6 +1258,7 @@
   const turnShotSeqByThread = new Map<string, number>();
   let sendingDiff = $state(false);
   let wasWorking: Record<string, boolean> = {};
+  const began: Record<string, number> = {}; // when each thread's turn did
 
   $effect(() => {
     const p = turnShots.pair;
@@ -1313,6 +1314,7 @@
       const activeWork = t.status === "working";
       nextWorking[t.id] = activeWork;
       if (activeWork && !wasWorking[t.id]) {
+        began[t.id] = Date.now();
         const oldTimer = turnShotTimers.get(t.id);
         if (oldTimer !== undefined) {
           clearTimeout(oldTimer);
@@ -1371,7 +1373,7 @@
         turnShotTimers.set(t.id, timer);
       }
     }
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast, Math.min(...ended.map((t) => began[t.id] ?? Infinity))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -1928,6 +1930,7 @@
     if (!frame) return;
     if (m.kind === "moved") {
       changesReady = false;
+      tookUp = Date.now();
       started();
       if (design.over?.frame === m.name) design.over = null; // it was on the page before
       loads[m.name] = (loads[m.name] ?? 0) + 1;
@@ -1943,6 +1946,7 @@
       if (m.name === front) survey(m.name);
     } else if (m.kind === "changed") {
       changesReady = false;
+      tookUp = Date.now();
       if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
       if (m.name === front) survey(m.name, false);
       stills.changed(m.name);
@@ -2679,6 +2683,7 @@
   // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
   const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
   let refreshed = 0;
+  let tookUp = 0; // when a page last changed or loaded by itself
   async function hardReloadCanvas() {
     changesReady = false;
     await core.shell?.clearCache?.();
@@ -2692,7 +2697,8 @@
     ));
     return results.some((r) => (r?.swapped ?? 0) > 0) && results.every((r) => r !== null);
   }
-  function refresh(anyway = false, files?: string[]) {
+  /** from: when the work on the files began. A page that changed since then has them already. */
+  function refresh(anyway = false, files?: string[], from = Infinity) {
     if (!anyway && files?.length && files.every(isDesign)) return; // the app has nothing of them, and the canvas shows them by itself
     refreshed = Date.now();
     stills.all();
@@ -2716,7 +2722,7 @@
         if (swapped || project?.id !== projId) return;
         if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
           reloadAll();
-        } else if (canvas.artboards.length) {
+        } else if (canvas.artboards.length && tookUp < from) {
           changesReady = true;
         }
       });
@@ -2725,7 +2731,7 @@
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
       changesReady = false;
       reloadAll();
-    } else if (canvas.artboards.length) {
+    } else if (canvas.artboards.length && tookUp < from) {
       changesReady = true;
     }
   }
