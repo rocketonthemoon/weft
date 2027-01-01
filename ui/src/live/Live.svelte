@@ -1800,7 +1800,8 @@
   // The canvas is there again the next time as the person left it. What belongs to another app is not kept.
   let kept: Partial<model.Kept> | null = null;
   let keptText = "";
-  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? model.keep(canvas, active, byHand && !gliding ? $state.snapshot(cam) : null) : null);
+  // While weft takes a picture, the canvas stands somewhere else for a moment.
+  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? model.keep(canvas, active, byHand && !gliding ? $state.snapshot(taking && seenAs ? seenAs.cam : cam) : null) : null);
   function keepCanvas() {
     clearTimeout(keepTimer);
     const now = untrack(canvasNow);

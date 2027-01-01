@@ -533,3 +533,25 @@ test("/goal pause and /goal clear preserve pending draft marks", async () => {
   assert.equal(await rows().count(), 1, "/goal clear keeps draft marks");
   while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
 });
+
+test("the canvas is where the person left it, also if weft ends while it takes a picture", async () => {
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+  await still("h1");
+  const cam = () => win.locator(".world").evaluate((e) => e.style.transform);
+  const was = await cam();
+  await weft.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("capture");
+    ipcMain.handle("capture", () => new Promise(() => {})); // a slow computer
+  });
+  await tool().click();
+  await click("h1");
+  await win.locator(".view.closeUp").waitFor({ state: "attached" });
+  await win.waitForTimeout(900); // longer than weft waits before it keeps the canvas
+  assert.notEqual(await cam(), was, "the canvas did not move for the picture");
+  await weft.close();
+  await open();
+  await win.locator(".recent .one").first().click();
+  await win.locator("iframe").first().waitFor();
+  await still("h1");
+  assert.equal(await cam(), was);
+});

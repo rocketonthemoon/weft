@@ -66,7 +66,7 @@ test("a task is planned from the message, and runs in a thread of its own", asyn
   await page().getByLabel("Time").fill("17:30");
   await page().getByRole("button", { name: "Schedule", exact: true }).click();
   const x = task("say The timetable is fine.");
-  await x.getByText(/^Every Friday at \d?\d:30( PM)?\. Next (on Friday|today|tomorrow) at \d?\d:30( PM)?\.$/).waitFor();
+  await x.getByText(/^Every Friday at \d?\d:30( PM)?\. Next (on Friday|on \d?\d \w+|today|tomorrow) at \d?\d:30( PM)?\.$/).waitFor(); // a date on a Friday evening
   await x.getByRole("button", { name: "Run now" }).click();
   await says("The timetable is fine.");
   await win.getByRole("button", { name: /^Scheduled\. Every Friday at/ }).waitFor();
