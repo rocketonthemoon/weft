@@ -236,6 +236,60 @@ test("a picture arrives where it belongs, also if the person goes to another thr
   await until(async () => (await rows().count()) === had + 1 && (await rows().locator("img").count()) === had + 1, "all have their pictures");
 });
 
+test("a new thread stands in the list while it is being made, and nothing in the list moves when it is there", async () => {
+  const names = () => win.locator(".menu .item .pick > span").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
+  const list = async () => { await button("Threads").first().click(); await win.locator(".menu .item").first().waitFor(); };
+  const old = () => win.locator(".menu .item:not(.on) .pick").first().click();
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+  await box().fill("tell");
+  await box().press("Enter");
+  await win.locator(".thread .says").last().waitFor();
+  await until(async () => (await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).count()) === 0, "it is done");
+  let go;
+  const held = new Promise((ok) => (go = ok));
+  const made = /\/live\/threads\/new/;
+  await win.route(made, async (r) => { await held; await r.continue(); });
+  await button("New thread").first().click();
+  await box().fill("for the new one");
+  await list();
+  const before = await names();
+  assert.equal(before[0], "New thread");
+  await old();
+  await until(async () => (await box().inputValue()) === "", "the old thread has none of it");
+  await list();
+  assert.deepEqual(await names(), before);
+  await win.locator(".menu .item .pick").first().click();
+  await until(async () => (await box().inputValue()) === "for the new one", "back at the new one");
+  await list();
+  await old();
+  await list();
+  go();
+  await win.locator(".menu .item", { hasText: "Not sent" }).getByRole("button", { name: /^Delete/ }).waitFor(); // it is there now
+  assert.deepEqual(await names(), before);
+  await win.locator(".menu .item .pick").first().click();
+  await until(async () => (await box().inputValue()) === "for the new one", "what was written is in it");
+  await win.unroute(made);
+  await box().fill("");
+});
+
+test("New thread makes one, also while the old one still loads", async () => {
+  await pickModel(win);
+  await button("Threads").first().click();
+  await win.locator(".menu .item:not(.on) .pick").first().click();
+  await win.locator(".thread .says").last().waitFor();
+  await button("New thread").first().click();
+  await pickModel(win);
+  const one = /\/live\/thread\?/;
+  await win.route(one, async (r) => { await new Promise((ok) => setTimeout(ok, 800)); await r.continue().catch(() => {}); });
+  await button("Threads").first().click();
+  await win.locator(".menu .item:not(.on) .pick").first().click();
+  await button("New thread").first().click();
+  await win.waitForTimeout(1500);
+  assert.equal(await win.locator(".thread .says").count(), 0, "the old thread is still open");
+  await win.unroute(one);
+  await pickModel(win);
+});
+
 test("ten places fit, also in a small window, and all arrive", async () => {
   await weft.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).setBounds({ width: 960, height: 640 }));
   const had = await rows().count();
@@ -304,6 +358,7 @@ test("stacked marks do not cover each other's numbers", async () => {
   await click("p");
   await rows().nth(1).waitFor();
   await win.keyboard.up("Shift");
+  await until(async () => (await rows().locator("img").count()) === 2, "both have their pictures"); // a picture is taken without the marks
   await until(async () => (await win.locator(".world .mark-badge .num").count()) === 2, "two badges");
   const b0 = await win.locator(".world .mark-badge .num").nth(0).boundingBox();
   const b1 = await win.locator(".world .mark-badge .num").nth(1).boundingBox();
@@ -353,7 +408,13 @@ test("marks with permission questions: empty hint, mark-while-asking, mark-befor
   await asks().waitFor();
   await box().fill("say about the heading");
   await until(async () => !/first/.test((await button("Reject and say this").getAttribute("class")) || ""), "Reject and say this is not primary");
-  await asks().getByRole("button", { name: "Allow" }).click();
+  // The card can move in the moment of the click, as the message got its text. Then the click does not count, and a person clicks again.
+  await until(async () => {
+    if (!(await asks().count())) return true;
+    await asks().getByRole("button", { name: "Allow" }).click({ timeout: 2000 }).catch(() => {});
+    await win.waitForTimeout(200);
+    return !(await asks().count());
+  }, "it is allowed");
   await idle();
   await box().fill("");
   while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();

@@ -521,7 +521,7 @@
     preloadKey = key;
     preloadState = "loading";
     const seq = ++preloadSeq;
-    agents.start(agents.agent.id).then((id) => {
+    agents.soon(agents.agent.id).then((id) => {
       if (seq !== preloadSeq) return;
       preloadState = "idle";
       if (bad) clearHint();
@@ -566,7 +566,7 @@
     preloadKey = `${agents.project}:${agents.agent.id}`;
     preloadState = "loading";
     const pSeq = ++preloadSeq;
-    agents.start(agents.agent.id).then((id) => {
+    agents.soon(agents.agent.id).then((id) => {
       if (pSeq === preloadSeq) { preloadState = "idle"; if (bad) clearHint(); }
       if (seq !== wantSeq) return;
       if (agents.open === id) wantId = id;

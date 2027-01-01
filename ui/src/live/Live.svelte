@@ -446,6 +446,10 @@
     }
     others = rest;
   };
+  agents.arrived = (id) => {
+    const { "": left, ...rest } = others;
+    if (left) others = { ...rest, [id]: rest[id] ? joined(rest[id], left) : left };
+  };
   const joined = (a: Request, b: Request): Request => ({ text: [a.text, b.text].filter(Boolean).join("\n"), images: [...a.images, ...b.images], about: a.about ?? b.about, marks: [...a.marks, ...b.marks], files: [...new Set([...a.files, ...b.files])], more: [a.more, b.more].filter(Boolean).join("\n") || undefined });
   agents.back = (thread, r) => {
     if (thread === agents.open) draft = joined(r, $state.snapshot(draft) as Request);
