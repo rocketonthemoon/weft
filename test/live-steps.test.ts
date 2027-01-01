@@ -124,4 +124,8 @@ test("the pull requests that the agent opened", () => {
   const list = [out("gh pr list", "https://github.com/me/app/pull/3"), out("git push && gh pr create --fill", "remote: https://github.com/me/app/pull/new/x\nhttps://github.com/me/app/pull/12\n"),
     out("gh pr create", "https://github.com/me/app/pull/12"), out("gh pr create", "https://github.com/me/app/pull/13", { status: "failed" }), tool("other", { weft: "git_change", output: "The pull request is open: https://gitlab.com/a/b/c/-/merge_requests/4" })];
   assert.deepEqual(requests(list), [{ name: "#12", url: "https://github.com/me/app/pull/12" }, { name: "#4", url: "https://gitlab.com/a/b/c/-/merge_requests/4" }]);
+  const titled = (command: string) => requests([{ id: 1, type: "tool", tool: { id: "a", status: "completed", title: "x", kind: "execute", command, output: "https://github.com/me/app/pull/9" } } as unknown as Entry])[0].about;
+  assert.equal(titled('gh pr create --title "Say \\"hi\\"" --body x'), 'Say "hi"');
+  assert.equal(titled("gh pr create -t 'Less space' -b x"), "Less space");
+  assert.equal(titled("gh pr create --fill"), undefined);
 });

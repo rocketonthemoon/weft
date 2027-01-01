@@ -4,6 +4,7 @@
   import Says from "../live/Says.svelte";
   import { extractQuickChoices } from "../live/markdown.ts";
   import type { Entry, Thread, Tool } from "../live/agentTypes.ts";
+  import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
   import { gave, helps, input, now, requests, rows, step, together } from "../live/steps.ts";
@@ -2512,6 +2513,10 @@
 
   /** The pull requests that the agent opened in this thread. */
   const opened = $derived(requests(entries as unknown as Entry[]));
+  /** Plans and reports that the agent wrote. A design can't be drawn here. */
+  const made = $derived(isWorking ? [] : extractArtifacts(entries as unknown as Entry[]).filter((a) => a.kind !== "design" && a.body));
+  let endSheet = $state(""); // "requests", "artifacts", or the id of the one that is read
+  $effect(() => { void thread.id; endSheet = ""; });
 
   function toolIcon(t: Tool): string {
     if (memory(t)) return "book";
@@ -2947,7 +2952,7 @@
       </div>
     {/if}
 
-    {#if thread.changed || opened.length}
+    {#if thread.changed || opened.length || made.length}
       <div class="ends">
         {#if thread.changed}
           <button type="button" aria-label="Changes in {thread.changed} {thread.changed === 1 ? 'file' : 'files'}, {thread.plus ?? 0} lines added, {thread.minus ?? 0} removed" onclick={() => ondiffs()}>
@@ -2957,9 +2962,15 @@
             {#if thread.minus}<span class="mono idiff-del">−{thread.minus}</span>{/if}
           </button>
         {/if}
-        {#each opened as r (r.url)}
-          <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Pull request {r.name}, in your browser"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{opened.length > 1 ? "" : "Pull request "}{r.name}</span></a>
-        {/each}
+        {#if opened.length === 1}
+          {@const r = opened[0]}
+          <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Pull request {r.name}, in your browser"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>Pull request {r.name}</span></a>
+        {:else if opened.length}
+          <button type="button" aria-haspopup="dialog" onclick={() => (endSheet = "requests")}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>Pull requests</span><span class="mono">{opened.length}</span></button>
+        {/if}
+        {#if made.length}
+          <button type="button" aria-haspopup="dialog" onclick={() => (endSheet = made.length === 1 ? made[0].id : "artifacts")}><i aria-hidden="true" class="codicon codicon-book"></i>{#if made.length === 1}<span class="made">{made[0].title}</span>{:else}<span>Artifacts</span><span class="mono">{made.length}</span>{/if}</button>
+        {/if}
       </div>
     {/if}
 
@@ -4430,6 +4441,23 @@
         <button class="btn" type="button" onclick={() => (showAgentSheet = false)}>Close</button>
       </div>
     </div>
+  </MobileSheet>
+{/if}
+
+{#if endSheet}
+  {@const one = made.find((x) => x.id === endSheet)}
+  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} onclose={() => (endSheet = one && made.length > 1 ? "artifacts" : "")}>
+    {#if one}
+      <div class="agent-msg"><Says text={one.body.replace(/^\s*#{1,3}\s.*(?:\n|$)/, "")} /></div>
+    {:else if endSheet === "requests"}
+      {#each opened as r (r.url)}
+        <a class="end-row" href={r.url} target="_blank" rel="noopener noreferrer"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{r.about || "Pull request"} {r.name}</span><i aria-hidden="true" class="codicon codicon-link-external"></i></a>
+      {/each}
+    {:else}
+      {#each made as x (x.id)}
+        <button class="end-row" type="button" onclick={() => (endSheet = x.id)}><i aria-hidden="true" class="codicon codicon-book"></i><span>{x.title}</span><i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>
+      {/each}
+    {/if}
   </MobileSheet>
 {/if}
 
@@ -6908,6 +6936,12 @@
   .ends { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
   .ends > * { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font-size: 14px; text-decoration: none; }
   .ends > :active { border-color: var(--ink-hi); background: var(--raised); }
+  .ends .made { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .end-row { display: flex; align-items: center; gap: 12px; width: calc(100% + 32px); min-height: 52px; margin: 0 -16px; padding: 6px 16px; color: var(--ink-hi); font-size: 15px; text-align: left; text-decoration: none; }
+  .end-row:active { background: var(--over); }
+  .end-row i { flex: none; font-size: 16px; color: var(--ink-3); }
+  .end-row i:last-child { margin-left: auto; font-size: 14px; }
+  .end-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ends i { flex: none; font-size: 15px; color: var(--ink-3); }
   .ends .mono { font-size: 13px; }
 

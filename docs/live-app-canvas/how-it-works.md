@@ -473,6 +473,8 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
   else too stays a command, and a question always shows the whole command.
 - Under a thread whose agent changed files stands the next step in git: commit, push or create a pull request, one at a time. Pull requests that the agent opened are linked there. The phone
   shows the changed lines and the pull requests; it changes nothing in git by itself.
+- On the phone, the changes of a thread stand file under file, all open, with line numbers, quiet colours and how many lines lie between. A list
+  goes to a file. Several pull requests are one button with a list, and so are the plans and reports that the agent wrote.
 - Each step has its time and each turn what it used, under "Show details". The ring at the message box fills as the agent's memory does. Both only as far
   as the agent tells it.
 - `/usage` shows what the *provider* says is left ([quota](https://agentclientprotocol.com/rfds/quotas-and-limits) in the protocol). weft calculates none

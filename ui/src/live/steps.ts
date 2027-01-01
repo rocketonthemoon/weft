@@ -28,13 +28,14 @@ export const hands = (t: Tool) => !t.weft && t.title === "SendUserFile" && !!t.f
 export const gives = (t?: Tool) => (t?.status === "completed" ? t.design ?? "" : "");
 
 /** The pull requests that the agent opened, in their order. */
-export function requests(list: Entry[]): { name: string; url: string }[] {
-  const all = new Map<string, string>();
+export function requests(list: Entry[]): { name: string; url: string; about?: string }[] {
+  const all = new Map<string, { name: string; about?: string }>();
   for (const { tool: t } of list) {
     if (t?.status !== "completed" || !(t.weft === "git_change" || /\b(pr|mr) create\b/.test(t.command ?? "") || /create_(pull|merge)_request$/.test(t.title))) continue;
-    for (const [url, n] of (t.output ?? "").matchAll(/https:\/\/[\w.-]+(?:\/[\w.-]+)+\/(?:pull|merge_requests)\/(\d+)\b/g)) all.set(url, `#${n}`);
+    const title = typeof t.input?.title === "string" ? t.input.title : /\s(?:--title|-t)[\s=]+(?:"((?:\\.|[^"\\])*)"|'([^']*)')/.exec(t.command ?? "")?.slice(1).find((x) => x !== undefined)?.replace(/\\(["\\$`])/g, "$1");
+    for (const [url, n] of (t.output ?? "").matchAll(/https:\/\/[\w.-]+(?:\/[\w.-]+)+\/(?:pull|merge_requests)\/(\d+)\b/g)) all.set(url, { name: `#${n}`, ...(title && { about: title }) });
   }
-  return [...all].map(([url, name]) => ({ name, url }));
+  return [...all].map(([url, r]) => ({ ...r, url }));
 }
 
 export interface Step { did: string; what: string; code: boolean }

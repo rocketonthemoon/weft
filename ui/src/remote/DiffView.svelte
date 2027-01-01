@@ -1,6 +1,14 @@
+<script module lang="ts">
+  // What was seen last stands there at once when the view opens again, while weft is asked anew.
+  let last: { of: string; files: import("./api.ts").RemoteDiffFile[] } | null = null;
+</script>
+
 <script lang="ts">
-  // Diffs & Screenshot view for a thread, aligned with ui/src/live/DiffLines.svelte.
-  import { onDestroy } from "svelte";
+  // What a thread changed, file under file, and a picture of weft's window.
+  import { onDestroy, tick, untrack } from "svelte";
+  import { highlightCode } from "../live/markdown.ts";
+  import { find, langOf, nameOf, parts } from "./changes.ts";
+  import MobileSheet from "./MobileSheet.svelte";
   import {
     ApiError,
     getDiffs,
@@ -37,10 +45,11 @@
   let files = $state<RemoteDiffFile[]>([]);
   let loadingDiffs = $state(false);
   let diffError = $state("");
-  let expanded = $state<Record<string, boolean>>({});
+  let closed = $state<Record<string, boolean>>({}); // files that the person folded
   let wrapLines = $state(false);
-  let showAllFiles = $state(false);
-
+  let choosing = $state(false);
+  let more = $state(false);
+  const heads: Record<string, HTMLElement> = {};
   let shotUrl = $state("");
   let shotLoading = $state(false);
   let shotError = $state("");
@@ -51,43 +60,20 @@
   let diffsAbort: AbortController | null = null;
   let shotAbort: AbortController | null = null;
 
-  function matchTargetFile(list: RemoteDiffFile[], target: string): RemoteDiffFile | null {
-    if (!target) return null;
-    const norm = target.replace(/\\/g, "/");
-    return (
-      list.find((f) => f.path.replace(/\\/g, "/") === norm) ??
-      list.find((f) => {
-        const fp = f.path.replace(/\\/g, "/");
-        return fp.endsWith("/" + norm) || norm.endsWith("/" + fp);
-      }) ??
-      null
-    );
-  }
-
-  function fileBaseName(p: string): string {
-    const clean = p.replace(/\\/g, "/");
-    const i = clean.lastIndexOf("/");
-    return i >= 0 ? clean.slice(i + 1) : clean;
-  }
-
   async function loadDiffs() {
     diffsAbort?.abort();
     const ctrl = new AbortController();
     diffsAbort = ctrl;
+    files = last?.of === threadId ? last.files : [];
     loadingDiffs = true;
     diffError = "";
     try {
       const res = await getDiffs(threadId, ctrl.signal);
       if (disposed || ctrl.signal.aborted) return;
+      const first = !files.length;
       files = res?.files ?? [];
-      const matched = matchTargetFile(files, initialFile);
-      if (matched) {
-        expanded = { [matched.path]: true };
-      } else if (files.length === 1) {
-        expanded = { [files[0].path]: true };
-      } else {
-        expanded = {};
-      }
+      last = { of: threadId, files };
+      if (first) void show(initialFile);
     } catch (err) {
       if (disposed || ctrl.signal.aborted) return;
       if (err instanceof ApiError && err.status === 423) {
@@ -113,8 +99,11 @@
   $effect(() => {
     void threadId;
     void initialFile;
-    showAllFiles = !initialFile;
-    loadDiffs();
+    untrack(() => {
+      closed = {};
+      void loadDiffs();
+      void show(initialFile);
+    });
   });
 
   onDestroy(() => {
@@ -124,8 +113,17 @@
     if (shotUrl) URL.revokeObjectURL(shotUrl);
   });
 
-  function toggleFile(path: string) {
-    expanded = { ...expanded, [path]: !expanded[path] };
+  /** Goes to a file, and opens it if it was folded. */
+  async function show(path: string) {
+    const f = find(files, path);
+    if (!f) return;
+    closed = { ...closed, [f.path]: false };
+    await tick();
+    // The room of files further up is a guess until they were drawn: so it is looked at once more.
+    for (let i = 0; i < 3 && !disposed; i++) {
+      heads[f.path]?.scrollIntoView({ block: "start" });
+      await new Promise((ok) => requestAnimationFrame(ok));
+    }
   }
 
   async function fetchShot() {
@@ -170,41 +168,10 @@
     }
   }
 
-  interface ParsedLine {
-    kind: "add" | "del" | "hunk" | "meta" | "ctx";
-    op: string;
-    text: string;
-  }
-
-  function parsePatchLines(patch: string): ParsedLine[] {
-    const trimmed = patch.endsWith("\n") ? patch.slice(0, -1) : patch;
-    if (!trimmed) return [];
-    return trimmed.split("\n").map((line) => {
-      if (line.startsWith("+++") || line.startsWith("---")) {
-        return { kind: "meta", op: " ", text: line };
-      }
-      if (line.startsWith("@@")) {
-        return { kind: "hunk", op: "@", text: line };
-      }
-      if (line.startsWith("+")) {
-        return { kind: "add", op: "+", text: line.slice(1) || " " };
-      }
-      if (line.startsWith("-")) {
-        return { kind: "del", op: "−", text: line.slice(1) || " " };
-      }
-      if (line.startsWith(" ")) {
-        return { kind: "ctx", op: " ", text: line.slice(1) || " " };
-      }
-      return { kind: "ctx", op: " ", text: line || " " };
-    });
-  }
-
-  const matchedFile = $derived(matchTargetFile(files, initialFile));
-  const visibleFiles = $derived(
-    initialFile && !showAllFiles && matchedFile ? [matchedFile] : files,
-  );
-  const totalAdded = $derived(visibleFiles.reduce((sum, f) => sum + (f.added || 0), 0));
-  const totalRemoved = $derived(visibleFiles.reduce((sum, f) => sum + (f.removed || 0), 0));
+  const seen = $derived(files.map((f) => ({ ...f, ...nameOf(f.path), lang: langOf(f.path), parts: f.patch.startsWith("@@") ? parts(f.patch) : [] })));
+  const plus = $derived(files.reduce((n, f) => n + (f.added || 0), 0));
+  const minus = $derived(files.reduce((n, f) => n + (f.removed || 0), 0));
+  const allClosed = $derived(files.length > 0 && files.every((f) => closed[f.path]));
 </script>
 
 <div class="diff-view">
@@ -213,12 +180,17 @@
       <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
     </button>
     <div class="title-wrap">
-      <h1>{initialFile && !showAllFiles && matchedFile ? fileBaseName(matchedFile.path) : "Diffs & screenshot"}</h1>
-      <p class="subtitle" title={threadTitle || "Thread"}>{threadTitle || "Thread"}</p>
+      <h1 title={threadTitle || "Thread"}>{threadTitle || "Thread"}</h1>
+      {#if files.length}<p class="subtitle">{files.length} {files.length === 1 ? "file" : "files"} {@render counts(plus, minus)}</p>{/if}
     </div>
     {#if tab === "changes"}
-      <button class="icon-btn" type="button" aria-label="Refresh diffs" onclick={loadDiffs} disabled={loadingDiffs}>
-        <i aria-hidden="true" class="codicon codicon-refresh"></i>
+      {#if files.length > 1}
+        <button class="icon-btn" type="button" aria-label="Go to a file" onclick={() => (choosing = true)}>
+          <i aria-hidden="true" class="codicon codicon-list-unordered"></i>
+        </button>
+      {/if}
+      <button class="icon-btn" type="button" aria-label="More" onclick={() => (more = true)}>
+        <i aria-hidden="true" class="codicon codicon-ellipsis"></i>
       </button>
     {:else}
       <button class="icon-btn" type="button" aria-label="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
@@ -246,9 +218,6 @@
       onclick={() => (tab = "changes")}
     >
       <span>Changes</span>
-      {#if files.length}
-        <span class="tab-count mono">{files.length}</span>
-      {/if}
     </button>
     <button
       role="tab"
@@ -268,7 +237,7 @@
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
           <span>Loading changes…</span>
         </div>
-      {:else if diffError}
+      {:else if diffError && !files.length}
         <div class="notice bad" role="alert">
           <i aria-hidden="true" class="codicon codicon-error"></i>
           <span>{diffError}</span>
@@ -279,80 +248,35 @@
           <span>No file changes in this thread yet.</span>
         </div>
       {:else}
-        <div class="summary-bar">
-          <div class="sum-left">
-            <span>{visibleFiles.length} {visibleFiles.length === 1 ? "file" : "files"}</span>
-            <span class="counts mono">
-              {#if totalAdded}<span class="add">+{totalAdded}</span>{/if}
-              {#if totalRemoved}<span class="del">−{totalRemoved}</span>{/if}
-            </span>
-          </div>
-          <div class="sum-right">
-            {#if initialFile && !showAllFiles && matchedFile && files.length > 1}
-              <button
-                class="wrap-btn"
-                type="button"
-                onclick={() => (showAllFiles = true)}
-              >
-                All {files.length} files
-              </button>
-            {/if}
-            <button
-              class="wrap-btn"
-              type="button"
-              aria-pressed={wrapLines}
-              onclick={() => (wrapLines = !wrapLines)}
-            >
-              {wrapLines ? "Wrap: on" : "Wrap: off"}
-            </button>
-          </div>
-        </div>
+        {#if diffError}
+          <div class="notice bad" role="alert"><i aria-hidden="true" class="codicon codicon-error"></i><span>{diffError} These are the changes from before.</span></div>
+        {/if}
         <ul class="file-list">
-          {#each visibleFiles as file (file.path)}
-            {@const isOpen = !!expanded[file.path]}
-            <li class="file-item">
-              <button
-                class="file-head"
-                type="button"
-                aria-expanded={isOpen}
-                title={file.path}
-                onclick={() => toggleFile(file.path)}
-              >
-                <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'}"></i>
-                <span class="file-path mono"><bdi>{file.path}</bdi></span>
-                {#if file.redacted}
-                  <span class="pill warn">Redacted</span>
-                {/if}
-                <span class="counts mono">
-                  {#if file.added}<span class="add">+{file.added}</span>{/if}
-                  {#if file.removed}<span class="del">−{file.removed}</span>{/if}
+          {#each seen as f (f.path)}
+            <li class="file-item" bind:this={heads[f.path]} style:contain-intrinsic-size="auto {closed[f.path] ? 56 : 72 + f.parts.reduce((n, p) => n + p.lines.length * 21 + 36, 0)}px">
+              <button class="file-head" type="button" aria-expanded={!closed[f.path]} title={f.path} onclick={() => (closed = { ...closed, [f.path]: !closed[f.path] })}>
+                <span class="file-name">
+                  <span class="name"><b>{f.name}</b>{@render counts(f.added, f.removed)}{#if f.redacted}<span class="hid">Secrets hidden</span>{/if}</span>
+                  {#if f.folder}<span class="folder"><bdi>{f.folder}</bdi></span>{/if}
                 </span>
+                <i aria-hidden="true" class="codicon codicon-chevron-{closed[f.path] ? 'right' : 'down'}"></i>
               </button>
-              {#if isOpen}
-                <div class="patch-wrap">
-                  {#if file.truncated}
-                    <div class="trunc-note">
-                      <i aria-hidden="true" class="codicon codicon-info"></i>
-                      <span>Diff truncated to fit remote size limit. View the full diff on this computer.</span>
-                    </div>
-                  {/if}
-                  {#if file.patch}
-                    <div class="lines" class:wrap={wrapLines}>
-                      <div class="in">
-                        {#each parsePatchLines(file.patch) as line, i (i)}
-                          <div class="pline {line.kind}">
-                            {#if line.kind === "add" || line.kind === "del" || line.kind === "ctx"}
-                              <span class="op" aria-hidden="true">{line.op}</span>
-                            {/if}
-                            <span class="t">{line.text}</span>
-                          </div>
+              {#if !closed[f.path]}
+                {#if f.parts.length}
+                  <div class="lines" class:wrap={wrapLines}>
+                    <div class="in">
+                      {#each f.parts as p, k (k)}
+                        {#if p.gap}<div class="gap"><span>{p.gap.toLocaleString()} unchanged {p.gap === 1 ? "line" : "lines"}</span></div>{:else if k}<div class="gap"></div>{/if}
+                        {#each p.lines as l, i (i)}
+                          <div class="pline" class:add={l.op === "+"} class:del={l.op === "-"}><span class="n">{l.n}</span><span class="op">{l.op === "-" ? "−" : l.op}</span><span class="t">{#each highlightCode(l.text || " ", f.lang) as tok, x (x)}{#if tok.kind === "plain"}{tok.text}{:else}<span class="tok-{tok.kind}">{tok.text}</span>{/if}{/each}</span></div>
                         {/each}
-                      </div>
+                      {/each}
                     </div>
-                  {:else}
-                    <p class="no-patch">No patch text available.</p>
-                  {/if}
-                </div>
+                  </div>
+                {:else}
+                  <p class="no-patch">{f.redacted ? "This file may hold secrets, so its lines stay on your computer." : f.patch || "There is no text to show."}</p>
+                {/if}
+                {#if f.truncated}<p class="no-patch cut">The rest of this file's changes is on your computer.</p>{/if}
               {/if}
             </li>
           {/each}
@@ -407,6 +331,26 @@
     {/if}
   </main>
 </div>
+
+{#snippet counts(added: number, removed: number)}<span class="counts mono">{#if added}<span class="plus">+{added}</span>{/if}{#if removed}<span class="minus">−{removed}</span>{/if}</span>{/snippet}
+
+{#if choosing}
+  <MobileSheet label="Go to a file" onclose={() => (choosing = false)}>
+    {#each seen as f (f.path)}
+      <button class="pick" type="button" onclick={() => { choosing = false; void show(f.path); }}>
+        <span class="name"><b>{f.name}</b>{@render counts(f.added, f.removed)}</span>
+        {#if f.folder}<span class="folder"><bdi>{f.folder}</bdi></span>{/if}
+      </button>
+    {/each}
+  </MobileSheet>
+{/if}
+{#if more}
+  <MobileSheet label="Changes" onclose={() => (more = false)}>
+    <button class="pick one" type="button" role="switch" aria-checked={wrapLines} onclick={() => { wrapLines = !wrapLines; more = false; }}><span>Wrap long lines</span>{#if wrapLines}<i aria-hidden="true" class="codicon codicon-check"></i>{/if}</button>
+    {#if files.length > 1}<button class="pick one" type="button" onclick={() => { const to = !allClosed; closed = Object.fromEntries(files.map((f) => [f.path, to])); more = false; }}>{allClosed ? "Open all files" : "Fold all files"}</button>{/if}
+    <button class="pick one" type="button" disabled={loadingDiffs} onclick={() => { more = false; void loadDiffs(); }}>Look again</button>
+  </MobileSheet>
+{/if}
 
 <style>
   .diff-view {
@@ -505,62 +449,11 @@
     font-weight: 600;
   }
 
-  .tab-count {
-    font-size: 11px;
-    color: var(--ink-2);
-    padding: 0 5px;
-    background: var(--raised);
-    border: 1px solid var(--line-2);
-    border-radius: 2px;
-  }
-
   .content {
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .summary-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 44px;
-    padding: 4px 8px 4px 16px;
-    background: var(--raised);
-    border-bottom: 1px solid var(--line);
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-
-  .sum-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .sum-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .wrap-btn {
-    min-height: 44px;
-    padding: 0 12px;
-    border: 1px solid var(--line-2);
-    border-radius: 2px;
-    background: var(--panel);
-    color: var(--ink-2);
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  .wrap-btn[aria-pressed="true"] {
-    border-color: var(--ink-hi);
-    color: var(--ink-hi);
   }
 
   .counts {
@@ -571,13 +464,8 @@
     font-size: 12px;
   }
 
-  .add {
-    color: var(--lichen);
-  }
-
-  .del {
-    color: var(--madder);
-  }
+  .plus { color: var(--lichen); }
+  .minus { color: var(--madder); }
 
   .file-list {
     margin: 0;
@@ -585,29 +473,29 @@
     list-style: none;
   }
 
+  /* A file is drawn once it is near what is seen, so many of them scroll as easily as one. */
   .file-item {
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
+    content-visibility: auto;
+    border-bottom: 1px solid var(--line-2);
   }
 
   .file-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 48px;
-    padding: 8px 14px;
+    min-height: 56px;
+    padding: 8px 14px 8px 16px;
+    background: var(--raised);
     text-align: left;
   }
 
-  .file-head:active {
-    background: var(--hover);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .file-head:hover {
-      background: var(--hover);
-    }
+  .file-head:active,
+  .pick:active {
+    background: var(--over);
   }
 
   .file-head i {
@@ -616,43 +504,52 @@
     font-size: 14px;
   }
 
-  .file-path {
+  .file-name {
     flex: 1;
     min-width: 0;
-    font-size: 12px;
+  }
+
+  .name {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .name b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
     color: var(--ink-hi);
+  }
+
+  .hid {
+    flex: none;
+    font-size: 12px;
+    color: var(--weld);
+  }
+
+  .folder {
+    display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     direction: rtl;
     text-align: left;
-  }
-
-  .patch-wrap {
-    border-top: 1px solid var(--line);
-    background: var(--panel);
-  }
-
-  .trunc-note {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 12px;
-    background: var(--warn);
-    border-bottom: 1px solid var(--weld);
-    color: var(--weld);
     font-size: 12px;
     line-height: 17px;
+    color: var(--ink-3);
   }
 
   .lines {
     overflow-x: auto;
-    padding: 6px 0;
-    background: var(--panel);
+    overscroll-behavior-x: contain;
     font: 12px/21px var(--mono);
     user-select: text;
     -webkit-user-select: text;
-    -webkit-overflow-scrolling: touch;
   }
 
   .in {
@@ -665,9 +562,20 @@
     color: var(--ink);
   }
 
+  .n {
+    flex: none;
+    width: 42px;
+    padding-right: 8px;
+    border-right: 1px solid var(--line);
+    text-align: right;
+    color: var(--off);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   .op {
     flex: none;
-    width: 28px;
+    width: 22px;
     text-align: center;
     font-weight: 700;
     user-select: none;
@@ -675,50 +583,64 @@
   }
 
   .t {
-    padding-right: 12px;
+    padding-right: 16px;
   }
 
-  .lines.wrap .in {
+  .wrap .in {
     min-width: 0;
   }
 
-  .lines.wrap .t {
+  .wrap .t {
     min-width: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  .pline.add {
-    background: var(--diff-add-bg);
-    color: var(--ink-hi);
-  }
+  .pline.add { background: var(--diff-add-bg); }
+  .pline.del { background: var(--diff-del-bg); }
+  .pline.add .n { border-right-color: var(--lichen); color: var(--ink-2); }
+  .pline.del .n { border-right-color: var(--madder); color: var(--ink-2); }
+  .pline.add .op { color: var(--lichen); }
+  .pline.del .op { color: var(--madder); }
 
-  .pline.add .op {
-    color: var(--lichen);
-  }
-
-  .pline.del {
-    background: var(--diff-del-bg);
-    color: var(--ink-hi);
-  }
-
-  .pline.del .op {
-    color: var(--madder);
-  }
-
-  .pline.hunk {
-    padding: 0 12px;
-    background: var(--raised);
-    color: var(--type);
-  }
-
-  .pline.meta {
-    padding: 0 12px;
+  .gap {
+    min-height: 12px;
+    background: var(--well);
     color: var(--ink-3);
+    font: 12px/32px var(--sans);
+    user-select: none;
+    -webkit-user-select: none;
   }
 
-  .pline.ctx {
-    color: var(--ink-2);
+  /* It stays where it can be read while the lines are pushed sideways. */
+  .gap span {
+    position: sticky;
+    left: 16px;
+    margin-left: 16px;
+  }
+
+  /* The same quiet colours as in weft's editor. */
+  .tok-kw { color: var(--ink-hi); font-weight: 700; }
+  .tok-str { color: #b7cca0; }
+  .tok-num { color: #e0be9a; }
+  .tok-com { color: #969693; }
+  .tok-type { color: #a5c6d4; }
+
+  .pick {
+    display: block;
+    width: calc(100% + 32px);
+    min-height: 52px;
+    margin: 0 -16px;
+    padding: 7px 16px;
+    text-align: left;
+  }
+
+  .pick.one {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 15px;
+    color: var(--ink-hi);
   }
 
   .no-patch {
@@ -726,6 +648,10 @@
     padding: 12px 14px;
     color: var(--ink-3);
     font-size: 13px;
+  }
+
+  .cut {
+    border-top: 1px solid var(--line);
   }
 
   .empty {
