@@ -229,7 +229,7 @@ test("a start that fails: without an agent the question waits, then it is asked 
 
 test("with two agents the question waits until one is chosen, and goes there", async () => {
   await button("More").click();
-  await button("Agent settings").click();
+  await win.getByRole("group", { name: "More" }).getByRole("button", { name: "Agent settings" }).click(); // a notice can have one too
   await addAgent("Bosun");
   await button("Threads").click();
   await win.locator(".menu .item.two").first().hover();

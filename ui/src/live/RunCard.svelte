@@ -3,6 +3,7 @@
   import { onMount, tick } from "svelte";
   import type { Process } from "./api.ts";
   import { AimGuard } from "./aim.ts";
+  import { watchMove } from "./move.ts";
 
   let { name, plan, busy, from = "weft", changedScripts = [], onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; changedScripts?: string[]; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
 
@@ -71,14 +72,10 @@
       const now = Date.now();
       if (aimGuard.noteRect(readRect(), now)) scheduleSettle(aimGuard.remainingMs(now));
     };
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(checkShift) : null;
-    ro?.observe(el);
-    if (el.parentElement) ro?.observe(el.parentElement);
-    window.addEventListener("resize", checkShift, { passive: true });
+    const still = watchMove(el, checkShift);
     return () => {
       clearSettleTimer();
-      ro?.disconnect();
-      window.removeEventListener("resize", checkShift);
+      still();
     };
   });
 </script>
@@ -112,7 +109,7 @@
     <button type="button" class="second" disabled={busy} onclick={onagent}>Let your agent find out</button>
     <div class="end">
       {#if oncancel}<button type="button" class="second" disabled={busy} onclick={oncancel}>Cancel</button>{/if}
-      <button class="go" class:settling={!settled} disabled={!ready || busy} title={!ready ? "Enter a command first" : ""} onclick={onRunClick}>{busy ? "Starting" : "Run"}</button>
+      <button class="go" class:settling={!settled} aria-disabled={!settled || undefined} disabled={!ready || busy} title={!ready ? "Enter a command first" : ""} onclick={onRunClick}>{busy ? "Starting" : "Run"}</button>
     </div>
   </footer>
 </form>

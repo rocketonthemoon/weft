@@ -11,12 +11,12 @@ const quotePs = (text) => `'${String(text).replaceAll("'", "''")}'`;
 
 /**
  * Resolves a project directory passed on the command line (launch or second-instance).
- * In unpackaged mode (`electron . [dir]`), skips argv[0] (electron) and argv[1] (app path).
+ * From the repository (`electron [flags] . [dir]`) weft's own folder is an argument too; `appPath` says which, and it is no project.
  * Returns the resolved directory path, or "" if none is present or valid.
  */
-export function resolveLaunchFolder(argv, { cwd = process.cwd(), isPackaged = true, statFn = statSync } = {}) {
+export function resolveLaunchFolder(argv, { cwd = process.cwd(), appPath = "", statFn = statSync } = {}) {
   if (!Array.isArray(argv)) return "";
-  const args = argv.slice(isPackaged ? 1 : 2);
+  const args = argv.slice(1);
   let afterSeparator = false;
   for (const raw of args) {
     if (typeof raw !== "string" || !raw) continue;
@@ -25,6 +25,7 @@ export function resolveLaunchFolder(argv, { cwd = process.cwd(), isPackaged = tr
       if (raw.startsWith("-")) continue;
     }
     const candidate = path.resolve(cwd, raw);
+    if (appPath && candidate === path.resolve(appPath)) continue;
     try {
       if (statFn(candidate).isDirectory()) return candidate;
     } catch {

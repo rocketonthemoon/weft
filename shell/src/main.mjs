@@ -1270,7 +1270,7 @@ function hurry() {
   setTimeout(() => { ending = false; }, 60_000); // another program can stop a shutdown
 }
 
-let pendingFolder = resolveLaunchFolder(process.argv, { cwd: process.cwd(), isPackaged: app.isPackaged });
+let pendingFolder = resolveLaunchFolder(process.argv, { cwd: process.cwd(), appPath: app.isPackaged ? "" : app.getAppPath() });
 let rendererReady = false;
 ipcMain.handle("take-launch-folder", (e) => {
   if (!fromWeft(e)) return "";
@@ -1337,7 +1337,7 @@ else {
   ]));
   protocol.registerSchemesAsPrivileged([film]);
   app.on("second-instance", (_, commandLine, workingDirectory) => {
-    const folder = resolveLaunchFolder(commandLine, { cwd: workingDirectory || process.cwd(), isPackaged: app.isPackaged });
+    const folder = resolveLaunchFolder(commandLine, { cwd: workingDirectory || process.cwd(), appPath: app.isPackaged ? "" : app.getAppPath() });
     if (folder) {
       if (rendererReady && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
         win.webContents.mainFrame.send("open-folder", folder);

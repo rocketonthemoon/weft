@@ -10,6 +10,8 @@ import path from "node:path";
 export async function windowOf(weft, state) {
   const win = await weft.firstWindow({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\n${await since(weft, state)}`); });
   await weft.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true); });
+  // For half a second after it appears or moves, a question takes no click. A person sees that, and so does a test.
+  await win.addLocatorHandler(win.locator('[data-settled="false"]').first(), () => {});
   return win;
 }
 

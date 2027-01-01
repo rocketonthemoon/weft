@@ -175,9 +175,7 @@ func formatMotionSummary(page string, selector string, r motionReport) string {
 	if missed > 0 {
 		lines = append(lines, fmt.Sprintf("%d frame%s could not be captured (blank).", missed, plural(missed)))
 	}
-	for _, hint := range motionJankHints(r) {
-		lines = append(lines, hint)
-	}
+	lines = append(lines, motionJankHints(r)...)
 	return strings.Join(lines, "\n")
 }
 

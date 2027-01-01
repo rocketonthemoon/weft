@@ -33,17 +33,18 @@ test("resolveLaunchFolder handles packaged, unpackaged, flags, and invalid paths
     writeFileSync(file, "hello");
 
     // Packaged: argv[1] is candidate
-    assert.equal(resolveLaunchFolder(["/Applications/weft.app/Contents/MacOS/weft", proj], { isPackaged: true }), proj);
-    assert.equal(resolveLaunchFolder(["weft", "--no-sandbox", "--user-data-dir=/tmp/x", "my project"], { cwd: tmp, isPackaged: true }), proj);
-    assert.equal(resolveLaunchFolder(["weft", "--", proj], { isPackaged: true }), proj);
-    assert.equal(resolveLaunchFolder(["weft", file], { isPackaged: true }), "");
-    assert.equal(resolveLaunchFolder(["weft", path.join(tmp, "missing")], { isPackaged: true }), "");
-    assert.equal(resolveLaunchFolder(["weft"], { isPackaged: true }), "");
+    assert.equal(resolveLaunchFolder(["/Applications/weft.app/Contents/MacOS/weft", proj]), proj);
+    assert.equal(resolveLaunchFolder(["weft", "--no-sandbox", "--user-data-dir=/tmp/x", "my project"], { cwd: tmp }), proj);
+    assert.equal(resolveLaunchFolder(["weft", "--", proj]), proj);
+    assert.equal(resolveLaunchFolder(["weft", file]), "");
+    assert.equal(resolveLaunchFolder(["weft", path.join(tmp, "missing")]), "");
+    assert.equal(resolveLaunchFolder(["weft"]), "");
 
-    // Unpackaged: argv[1] is app path (`electron .`), so it must NOT be treated as a folder to open
-    assert.equal(resolveLaunchFolder(["electron", "."], { cwd: tmp, isPackaged: false }), "");
-    assert.equal(resolveLaunchFolder(["electron", ".", "my project"], { cwd: tmp, isPackaged: false }), proj);
-    assert.equal(resolveLaunchFolder(["electron", "/app", "--no-sandbox", proj], { isPackaged: false }), proj);
+    // From the repository weft's own folder is an argument too, with flags on either side of it.
+    assert.equal(resolveLaunchFolder(["electron", "."], { cwd: tmp, appPath: tmp }), "");
+    assert.equal(resolveLaunchFolder(["electron", "--inspect=0", "--no-sandbox", tmp], { appPath: tmp }), "");
+    assert.equal(resolveLaunchFolder(["electron", "--no-sandbox", ".", "my project"], { cwd: tmp, appPath: tmp }), proj);
+    assert.equal(resolveLaunchFolder(["electron", tmp, "--no-sandbox", proj], { appPath: tmp }), proj);
   });
 });
 

@@ -8,6 +8,7 @@
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
   import { AimGuard } from "./aim.ts";
+  import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
 
   let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
@@ -115,17 +116,10 @@
       const now = Date.now();
       if (aimGuard.noteRect(readRect(), now)) scheduleSettle(aimGuard.remainingMs(now));
     };
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(checkShift) : null;
-    ro?.observe(el);
-    if (el.parentElement) ro?.observe(el.parentElement);
-    const scroller = el.closest(".thread");
-    scroller?.addEventListener("scroll", checkShift, { passive: true });
-    window.addEventListener("resize", checkShift, { passive: true });
+    const still = watchMove(el, checkShift);
     return () => {
       clearSettleTimer();
-      ro?.disconnect();
-      scroller?.removeEventListener("scroll", checkShift);
-      window.removeEventListener("resize", checkShift);
+      still();
     };
   });
 </script>
@@ -200,11 +194,11 @@
     <div class="ask" role="group" aria-label="The agent asks">
       {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
         {@const guarded = !c.kind.startsWith("reject")}
-        <button class:settling={guarded && !settled} title={c.name + keys(c.kind)} onclick={(e) => (guarded ? guardApprove(e, () => onanswer(c.id)) : onanswer(c.id))}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
+        <button class:settling={guarded && !settled} aria-disabled={(guarded && !settled) || undefined} title={c.name + keys(c.kind)} onclick={(e) => (guarded ? guardApprove(e, () => onanswer(c.id)) : onanswer(c.id))}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
       {/each}
     </div>
-    {#if always}<p><button class="always" class:settling={!settled} title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={(e) => guardApprove(e, () => onanswer(always.id))}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
-    {#if canAllowTurn}<p><button class="always" class:settling={!settled} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
+    {#if always}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={(e) => guardApprove(e, () => onanswer(always.id))}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#if canAllowTurn}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
 {:else}

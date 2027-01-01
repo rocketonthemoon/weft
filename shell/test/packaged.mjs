@@ -35,7 +35,7 @@ try {
   const opened = await win.evaluate(async (folder) => (await fetch("/live/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder }) })).status, project);
   assert.equal(opened, 200);
   await win.reload(); // the choice was not made in the window
-  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
+  await win.locator('.card[data-settled="true"]').getByRole("button", { name: "Run", exact: true }).click();
   await win.frameLocator("iframe").getByText("The harbor is open").waitFor({ timeout: 20_000 });
   console.log(`${path.basename(program)} works`);
 } finally {
