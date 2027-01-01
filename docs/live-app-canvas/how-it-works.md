@@ -28,9 +28,8 @@ ui/src/live       the interface (Svelte), in weft's own design language, "Over a
 | Terminals in Go | `github.com/aymanbagabas/go-pty` | MIT | One library for Mac, Linux and Windows |
 | Terminal view | `@xterm/xterm` | MIT | |
 | Code and diff view | `monaco-editor` | MIT | VS Code's own editor. Loaded only when a file opens |
-| WebSocket | `github.com/coder/websocket` | already used | |
+| WebSocket | `github.com/coder/websocket` | ISC | |
 | State | `modernc.org/sqlite` | BSD 3-Clause | SQLite written in Go, so no C compiler is needed to build for three systems |
-| Icons | `@vscode/codicons` | CC BY 4.0 | Needs a credit in the app and the README |
 
 ## What everything depends on
 

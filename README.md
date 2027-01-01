@@ -19,7 +19,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
 
 - **Your agent, your choice.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Google Antigravity,
   Claude or Codex, and sign in with the plan you have. Several can work side by side, each in a thread of its own.
-- **Model, effort & access in the prompt box.** Start a blank thread without typing first, pick a model and effort level, check your Usage badge
+- **Model, effort & access in the prompt box.** Start a blank thread without typing first, pick a model and effort level, check the circle that says how full its memory is
   (or run `/usage`), and toggle **Ask always**, **Ask for risky**, or **Full access**.
 - **It sees its work.** It can use your running app on the canvas, read its console errors, take pictures, restart it, commit, search the web, or
   delegate work to subagents. You see each step, and a click of yours takes over.
@@ -40,7 +40,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
   (`127.0.0.1:4747`) reachable only over your private Tailscale network — no public ports, no cloud account.
 - **QR pairing & scoped access.** Scan a one-time 8-character QR code, approve the phone on your computer, and pick **Read-only**, **Approve**, or
   **Full prompt** per device. Revoke or Lock all devices anytime.
-- **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, Usage badge, `/`, `@`, inline colored diffs with Wrap toggle,
+- **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, the circle for the memory and `/usage`, `/`, `@`, inline colored diffs with Wrap toggle,
   project file previews (`.md`, `.pdf`, images, downloads up to 100 MiB with secret redaction), window screenshots, camera/HEIC upload, Android Back
   gestures, and stacked queues with **Send all**.
 - Full setup guide: [weftdesign.vercel.app/remote.html](https://weftdesign.vercel.app/remote.html).
@@ -145,5 +145,5 @@ choose [`language.weft`](docs/live-app-canvas/design/language.weft) under Design
 ## Licence
 
 [Apache 2.0](LICENSE). The licences of the software and icons that weft contains come with every installer, in the folder `resources`.
-The icons are [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0). The fonts are [Inter](https://github.com/rsms/inter) and
+weft's icons are its own; the code editor brings [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0). The fonts are [Inter](https://github.com/rsms/inter) and
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (both SIL Open Font License 1.1).
