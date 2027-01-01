@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mentions } from "./mention.ts";
-  import { getContext, tick, untrack, type ComponentProps } from "svelte";
+  import { getContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
   import { parts, type Agents, type Entry, type Request, type Thread, type Waiting } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
@@ -8,7 +8,7 @@
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import VariationBar from "./VariationBar.svelte";
-  import { has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
+  import { gives, has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
@@ -25,7 +25,8 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+    ideas: Snippet<[string]>; // what a design looks like, from its file
     behindShown: string; onbehind: (e: Entry) => void;
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
@@ -108,6 +109,8 @@
     const list = agents.entries.filter((e) => e.id === agents.question?.id || (!wrong || wentWrong(e)) && (!words.trim() || has(e, words.trim())));
     return sought ? list : rows(list, true);
   });
+  // A design that was given several times shows where it was given last.
+  const given = $derived(new Map(agents.entries.flatMap((e) => (gives(e.tool) ? [[gives(e.tool), e.id] as const] : []))));
   let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
@@ -320,6 +323,8 @@
   /** A new thread with this agent. */
   export const begin = (agent: string) => fresh(agent);
   export const focus = () => composer?.focus();
+  /** Something was sent for the person: the end of the thread shows. */
+  export function toEnd() { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
   export const needsModel = () => composer?.needsModelSelection() ?? false;
   export const promptModel = () => composer?.promptModel();
 
@@ -555,6 +560,8 @@
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
           <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          {@const idea = gives(e.tool)}
+          {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -798,7 +805,7 @@
       />
     {/each}
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 

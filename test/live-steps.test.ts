@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
-import { gave, has, now, part, rows, ruleWords, step, together } from "../ui/src/live/steps.ts";
+import { extractArtifacts } from "../ui/src/live/artifacts.ts";
+import { gave, gives, has, now, part, rows, ruleWords, step, together } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
@@ -87,4 +88,12 @@ test("what a step gave shows without the marks around it", () => {
   assert.equal(gave("/liked as it is now.[Image: source: /home/a/b.png]"), "/liked as it is now.");
   assert.equal(gave("a ``` b"), "a ``` b");
   assert.equal(gave(), "");
+});
+
+test("a design that the agent gives stands by itself, and is one artifact however often it is given", () => {
+  const show = (design: string, more: object = {}) => tool("other", { weft: "show", words: `Show ${design}`, design, ...more });
+  const list = [said("user"), tool("read"), tool("search"), show("a/queue.weft"), show("menu.weft"), show("a/queue.weft"), show("gone.weft", { status: "failed" })];
+  assert.deepEqual(list.map((e) => gives(e.tool)).filter(Boolean), ["a/queue.weft", "menu.weft", "a/queue.weft"]);
+  assert.equal(shown(list)[1], "Read a file, searched once", "it is not folded into the steps before it");
+  assert.deepEqual(extractArtifacts(list).map((a) => [a.kind, a.title, a.path]), [["design", "menu", "menu.weft"], ["design", "queue", "a/queue.weft"]]);
 });

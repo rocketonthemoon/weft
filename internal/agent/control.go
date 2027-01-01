@@ -187,6 +187,7 @@ type Wish struct {
 	Rule   string // what "always" would remember; "" if it is asked each time
 	Always string // the same in words
 	Diffs  []Diff // what a file would be like
+	Design string // the design file that it gives the person
 	// A command, its folder in the project, and what else belongs to it.
 	Command, Dir, More string
 }
@@ -216,13 +217,13 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	own := false
 	if e == nil {
 		if !ask {
-			t.early = append(t.early, early{w.Tool, Plain(w.Words), time.Now()}) // the agent tells its thread in a moment
+			t.early = append(t.early, early{w.Tool, Plain(w.Words), Plain(w.Design), time.Now()}) // the agent tells its thread in a moment
 			return nil
 		}
 		own = true
 		e = t.add(&Entry{Type: "tool", Tool: &Tool{ID: "weft:" + rand.Text(), Kind: "other", Status: "in_progress"}})
 	}
-	e.Tool.Words, e.Tool.Weft = Plain(w.Words), w.Tool
+	e.Tool.Words, e.Tool.Weft, e.Tool.Design = Plain(w.Words), w.Tool, Plain(w.Design)
 	if !ask {
 		m.entryChanged(t, e)
 		return nil
@@ -353,20 +354,20 @@ func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 
 // early is a use of weft's tool that the agent has not told its thread about yet.
 type early struct {
-	tool, words string
-	at          time.Time
+	tool, words, design string
+	at                  time.Time
 }
 
 // said takes the words of a use that came before the agent told about it, if there is one from just now. m.mu is held.
-func (t *thread) said(tool string) (words string) {
+func (t *thread) said(tool string) (words, design string) {
 	t.early = slices.DeleteFunc(t.early, func(x early) bool {
 		if words == "" && x.tool == tool && time.Since(x.at) < 5*time.Second {
-			words = x.words
+			words, design = x.words, x.design
 			return true
 		}
 		return time.Since(x.at) >= 5*time.Second
 	})
-	return words
+	return words, design
 }
 
 // entry is the running call of a tool in the thread, if the agent told about it. m.mu is held.

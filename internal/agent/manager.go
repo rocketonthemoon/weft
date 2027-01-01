@@ -1585,7 +1585,7 @@ const weftIntro = "[You are running inside weft (weft MCP server). Prefer its to
 	"- page_open/page_read/page_do/page_picture/page_log: inspect live pages.\n" +
 	"- ask_question: let the person choose between options.\n" +
 	"- Checks (types/lint/build/tests): reply with ```weft-checks JSON array [{\"name\",\"command\",\"dir\",\"slow\"}] without running or editing unless asked.\n" +
-	"- Designs (no app): edit *.weft HTML/CSS (<section data-board=\"Name\"> artboards, no scripts); preview with design_picture or show.]"
+	"- Ideas and mockups: when the person asks, or to show an idea before you build it, draw freely in a *.weft file of its own (HTML/CSS, no scripts; a <section data-board=\"Name\" style=\"left:0;top:0;width:1440px;height:900px\"> per idea, side by side). Check it with design_picture, then hand it over with show: the person gets it on the canvas and as an artifact, and chooses what to build.]"
 
 // command says whether the person wrote one of the agent's own commands, such as /review. "/about is too wide" is not one.
 func (r *Request) command(list []Command) bool {

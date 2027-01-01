@@ -93,6 +93,9 @@ export function hex(colour: string): string {
   return `#${[m[1], m[2], m[3], ...(m[4] ? [String(+m[4] * 255)] : [])].map((n) => Math.round(+n).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** An artboard whose place is written on it. */
+const placed = (b: El) => ["left", "right", "top", "bottom"].some((p) => b.style.getPropertyValue(p));
+
 export class Draw {
   path = $state(""); // the design on the canvas; "" while the app is there
   tool = $state<Tool>("select");
@@ -104,6 +107,8 @@ export class Draw {
   made = $state(0); // grows when the layers change, and not when the canvas moves
   edits = $state(0); // grows with every change of the design, and not when the canvas moves
   boards = $state.raw<El[]>([]);
+  #places: CSSStyleSheet | null = null;
+  #laid: { e: El; x: number; y: number }[] = []; // the artboards that weft gave a place
   why = $state.raw<{ text: string; line: number } | null>(null); // why nothing can be changed on the canvas
   refused = $state(false); // the last change was not written, as it would have changed other parts too
   left = $state.raw<string[]>([]); // what the file has and weft does not show
@@ -202,7 +207,8 @@ export class Draw {
     const sheet = new w.CSSStyleSheet();
     sheet.replaceSync("body { position: absolute !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; margin: 0 !important; overflow: visible !important; transform-origin: 0 0 !important; } html { overflow: hidden !important; } html, body { background: none !important; } :where([data-board]) { position: absolute; }");
     sheet.insertRule(`[${HELD}] {}`, 1);
-    d.adoptedStyleSheets = [sheet];
+    this.#places = new w.CSSStyleSheet();
+    d.adoptedStyleSheets = [sheet, this.#places];
     this.#rule = (sheet.cssRules[0] as CSSStyleRule).style;
     this.#carry = (sheet.cssRules[1] as CSSStyleRule).style;
     this.#watch.disconnect();
@@ -210,7 +216,45 @@ export class Draw {
     this.look(this.cam);
     this.read();
   }
-  detach() { this.land(); this.#watch.disconnect(); this.#version = -1; this.#frame = this.#rule = this.#carry = null; this.#size = { w: 0, h: 0 }; }
+  /**
+   * Artboards that nobody gave a place would lie on top of each other, as an agent often leaves them. They stand side by
+   * side on the canvas, by rules that never come into the file. Once the person moves one, all of them keep their place.
+   */
+  #lay() {
+    const sheet = this.#places;
+    if (!sheet) return;
+    sheet.replaceSync("");
+    this.#laid = [];
+    const all = this.boards.map((e) => ({ e, x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight }));
+    type Box = (typeof all)[number];
+    const close = (a: Box, b: Box) => a.x < b.x + b.w + 20 && b.x < a.x + a.w + 20 && a.y < b.y + b.h + 20 && b.y < a.y + a.h + 20;
+    const loose = all.filter((b, i) => !placed(b.e) && all.slice(0, i).some((o) => close(o, b)));
+    if (!loose.length) return;
+    const fixed = all.filter((b) => !loose.includes(b));
+    const columns = fixed.length > 1 || all.length < 4 ? Infinity : Math.ceil(Math.sqrt(all.length));
+    const left = Math.min(...fixed.map((b) => b.x));
+    let [x, y, high] = [Math.max(...fixed.map((b) => b.x + b.w)) + 80, Math.min(...fixed.map((b) => b.y)), Math.max(...fixed.map((b) => b.h))];
+    loose.forEach((b, i) => {
+      if ((i + 1) % columns === 0) [x, y, high] = [left, y + high + 120, 0];
+      const n = [...b.e.parentElement!.children].indexOf(b.e) + 1;
+      sheet.insertRule(`body > :nth-child(${n}) { position: absolute; left: ${px(x)}; top: ${px(y)}; }`);
+      this.#laid.push({ e: b.e, x, y });
+      [x, high] = [x + b.w + 80, Math.max(high, b.h)];
+    });
+  }
+  /** What weft gave a place keeps it, now that the person moves one. */
+  #fasten() {
+    const laid = this.#laid;
+    this.#laid = [];
+    this.#places?.replaceSync("");
+    for (const { e, x, y } of laid) {
+      if (!e.isConnected) continue;
+      if (!this.isFree(e)) this.set(e, "position", "absolute");
+      this.set(e, "left", px(x));
+      this.set(e, "top", px(y));
+    }
+  }
+  detach() { this.land(); this.#watch.disconnect(); this.#version = -1; this.#frame = this.#rule = this.#carry = this.#places = null; this.#size = { w: 0, h: 0 }; }
   /** The canvas has another size, such as beside the code. All of the design still shows, or what was in the middle stays there. */
   resized(w: number, h: number) {
     const was = this.#size;
@@ -331,7 +375,10 @@ export class Draw {
   #survey() {
     this.#note();
     const boards = [...(this.doc?.body?.children ?? [])].filter((e) => e.hasAttribute("data-board")) as El[];
-    if (boards.length !== this.boards.length || boards.some((b, i) => b !== this.boards[i])) this.boards = boards;
+    const other = boards.length !== this.boards.length || boards.some((b, i) => b !== this.boards[i]);
+    if (other) this.boards = boards;
+    // Also when undo took their places away again.
+    if (other || boards.length > 1 && boards.some((b) => !placed(b) && !this.#laid.some((l) => l.e === b))) this.#lay();
     this.at++;
     this.edits++;
     if (this.#layers) this.made++;
@@ -853,6 +900,7 @@ export class Draw {
   /** Where those stand that stand freely. */
   spots(list: El[]) { return list.filter((e) => this.isFree(e)).map((e) => ({ e, ...this.spot(e) })); }
   place(e: El, x: number, y: number) {
+    if (this.#laid.length && this.isBoard(e)) this.#fasten();
     if (e.style.right) this.set(e, "right", "");
     if (e.style.bottom) this.set(e, "bottom", "");
     this.set(e, "left", px(x));
@@ -1302,7 +1350,11 @@ export async function artboards(text: string, path: string, project: number): Pr
   const rule = page.createElement("meta");
   rule.httpEquiv = "Content-Security-Policy";
   rule.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
-  page.head.prepend(rule);
+  // As on the canvas: the page has no edge of its own, which would stand in the picture, and an artboard stands freely.
+  const bare = page.createElement("style");
+  bare.textContent = ":where([data-board]) { position: absolute; }";
+  page.head.prepend(rule, bare);
+  for (const side of ["margin", "padding"]) page.body.style.setProperty(side, "0", "important");
   const all = [...page.body.querySelectorAll<El>(":scope > [data-board]")];
   return all.map((b) => {
     b.style.left = b.style.top = "0px";

@@ -304,8 +304,8 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
-			if words := t.said(name); words != "" {
-				x.Words, x.Weft = words, name
+			if words, design := t.said(name); words != "" {
+				x.Words, x.Weft, x.Design = words, name, design
 			}
 		}
 	} else {

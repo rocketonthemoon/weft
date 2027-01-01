@@ -159,7 +159,7 @@ func (s *Server) windowTools() {
 		Page string `json:"page,omitempty" about:"canvas page"`
 		View string `json:"view,omitempty" one:"pages|files|search|images|run|git|terminal|changes" about:"weft view (changes: review)"`
 	}
-	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft.",
+	add(s, "show", "Show something", usual, "Shows the person a file, a page or a part of weft. A .weft design becomes an artifact.",
 		func(_ context.Context, u use, in showing) (words, error) {
 			if in.File != "" && strings.TrimSpace(in.File) == "" {
 				return words{}, tools.Mistake("A file path can't be empty.")
@@ -205,7 +205,14 @@ func (s *Server) windowTools() {
 			if view != "" && !slices.Contains(validViews, view) {
 				return words{}, tools.Mistake("Unknown view: " + oneLine(view))
 			}
-			return words{text: "Show " + oneLine(file+page+view)}, nil
+			say := words{text: "Show " + oneLine(file+page+view)}
+			if strings.EqualFold(filepath.Ext(file), ".weft") {
+				if filepath.IsAbs(file) {
+					file, _ = filepath.Rel(u.ss.project.Folder, file) // it was looked at above
+				}
+				say.design = filepath.ToSlash(filepath.Clean(file))
+			}
+			return say, nil
 		},
 		func(ctx context.Context, u use, in showing) (tools.Result, error) { return window("show")(ctx, u, in) })
 	type pages struct {

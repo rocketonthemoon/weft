@@ -826,6 +826,11 @@ artboard. `left`, `top`, `width` and `height` in its style say where it lies on 
 - **One text, three ways in.** The text in the code tab is the truth. The canvas (`draw.svelte.ts`) shows it, and writes back what the person
   draws as one step that can be undone. So saving, drafts, History, the check for changes from outside and git work as for any other file.
   An agent uses its own file tools, and `design_picture` shows it an artboard.
+- **Ideas as an artifact.** An agent may draw a mockup by itself, also in a project with an app: one `.weft`, one artboard per
+  idea, and then `show`. weft opens it on the canvas beside what the agent says, and puts a card in the thread and in the
+  Artifact tab: a picture of each artboard as the file is now, and **Build this**, which sends that one to the agent and brings
+  the app back. Artboards without a place of their own stand side by side on the canvas. That place comes into the file only
+  once the person moves one.
 - **Nothing in a design runs.** The canvas is a frame without scripts. `<script>`, `<iframe>`, `<object>`, `<embed>` and `on…` attributes are
   left out, and the person is told. They stay in the file. Nothing is loaded from the internet.
 - **Only what changed is written.** `designText.ts` knows where each part stands in the text, and `styleText.ts` does the same for a style, so all else

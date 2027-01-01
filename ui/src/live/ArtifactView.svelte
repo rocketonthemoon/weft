@@ -1,7 +1,7 @@
 <script lang="ts">
   // Persistent Artifact tab: renders plans, reports, and structured markdown emitted or referenced by the agent,
   // with an interactive Proceed / Revise feedback gate when the artifact asks for confirmation.
-  import { getContext, onDestroy, untrack, type ComponentProps } from "svelte";
+  import { getContext, onDestroy, untrack, type ComponentProps, type Snippet } from "svelte";
   import type { Artifact } from "./artifacts.ts";
   import type { Process } from "./api.ts";
   import Says from "./Says.svelte";
@@ -18,6 +18,7 @@
     onpropose,
     onnote,
     onerror,
+    design,
   }: {
     artifacts: Artifact[];
     decisions: Record<string, "proceed" | "revise">;
@@ -29,6 +30,7 @@
     onpropose?: ComponentProps<typeof Says>["onpropose"];
     onnote: (s: string, brief?: boolean) => void;
     onerror: (e: unknown) => void;
+    design: Snippet<[string]>; // what a design looks like, from its file
   } = $props();
 
   const openFile = getContext<((path: string, line?: number) => void) | undefined>("file");
@@ -45,7 +47,7 @@
   const active = $derived(artifacts.find((a) => a.id === pickedId) ?? artifacts.at(-1) ?? null);
   const decision = $derived(active ? decisions[active.id] : undefined);
   const showGate = $derived(!!active && active.requestFeedback);
-  const kindLabel: Record<Artifact["kind"], string> = { plan: "Plan", report: "Report", markdown: "Artifact" };
+  const kindLabel: Record<Artifact["kind"], string> = { plan: "Plan", report: "Report", markdown: "Artifact", design: "Design" };
 
   $effect(() => {
     const curThread = thread;
@@ -113,7 +115,7 @@
       <div class="bar-left">
         <span class="kind">{kindLabel[active.kind]}</span>
         <b title={active.title}>{active.title}</b>
-        {#if active.path && openFile}
+        {#if active.path && openFile && active.kind !== "design"}
           <button class="file-btn" title="Open {active.path}" onclick={() => openFile(active.path!)}>
             <i aria-hidden="true" class="codicon codicon-go-to-file"></i><span>{active.path.split(/[\\/]/).at(-1)}</span>
           </button>
@@ -130,7 +132,7 @@
             <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
           </div>
         {/if}
-        <button class="act" class:ok={copied} onclick={copy}>{copied ? "Copied" : "Copy"}</button>
+        {#if active.kind !== "design"}<button class="act" class:ok={copied} onclick={copy}>{copied ? "Copied" : "Copy"}</button>{/if}
       </div>
     </div>
 
@@ -169,15 +171,16 @@
     {/if}
 
     <div class="doc">
-      <div class="doc-inner">
+      {#if active.kind === "design"}{@render design(active.path!)}
+      {:else}<div class="doc-inner">
         <Says text={active.body} {onplan} {onpropose} />
-      </div>
+      </div>{/if}
     </div>
   {:else}
     <div class="empty">
       <i aria-hidden="true" class="codicon codicon-book"></i>
       <h3>No artifact yet</h3>
-      <p>Plans, reports, and structured markdown emitted or referenced by the agent appear here.</p>
+      <p>Plans, reports and mockups from your agent appear here. To get one, ask for it, such as “Show me two ideas for the menu”.</p>
     </div>
   {/if}
 </section>

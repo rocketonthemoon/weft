@@ -56,6 +56,7 @@
   import NotePopover from "./NotePopover.svelte";
   import { placeTitle, setNote } from "./markNotes.ts";
   import ArtifactView from "./ArtifactView.svelte";
+  import Ideas from "./Ideas.svelte";
   import { extractArtifacts, type Artifact } from "./artifacts.ts";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
   import { settings as chosenSettings } from "./settings.svelte.ts";
@@ -266,7 +267,13 @@
       if (i.file) {
         const p = inProject(i.file);
         if (!p) throw new No("That file is not in this project.");
-        await core.call("POST", `/live/file?project=${project!.id}`, { path: p }).catch((e) => { throw new No(e.message); });
+        const f = await core.call<{ text?: string; no?: string }>("POST", `/live/file?project=${project!.id}`, { path: p }).catch((e) => { throw new No(e.message); });
+        if (isDesign(p)) {
+          if (f.no) throw new No(/does not exist/i.test(f.no) ? `File not found: ${p}` : f.no);
+          const names = listArtboards(f.text ?? "").map((b) => b.name);
+          if (!names.length) throw new No('It has no artboard. Each one is a <section data-board="Name"> right in the body.');
+          return { text: `${offer(m.by, p, () => showIdea(p))} They have it as an artifact too: ${names.join(", ")}. They can choose one to build, or say what to change.` };
+        }
         return { text: offer(m.by, p, () => openFile(p, i.line ?? 0)) };
       }
       if (i.page) {
@@ -611,6 +618,34 @@
   function openDesign(path: string) {
     toCanvas();
     return draw.open(path).then(() => { if (draw.path === path) side = "design"; }, fail);
+  }
+  /** A design from an agent is on the canvas, and what the agent says of it stays beside it. */
+  function showIdea(path: string, board?: string) {
+    toCanvas();
+    return draw.open(path).then(() => {
+      const b = board !== undefined && draw.path === path && draw.boards.find((x) => x.dataset.board === board);
+      if (b) draw.fit([b]);
+    }, fail);
+  }
+  /** The person chose an idea: their agent builds it. */
+  async function buildIdea(path: string, board: string) {
+    if (sendingArtifact || agents.busy) return;
+    const id = project?.id;
+    sendingArtifact = true;
+    try {
+      if (code.dirty.some((t) => t.path === path)) await code.save(path); // the agent reads the file
+      if (id !== project?.id) return;
+      await agents.send({ text: `Build the artboard “${board}” of ${path} into this app, with the app's own framework, components and styles.`, images: [], about: null, marks: [], files: [path] });
+      if (id !== project?.id) return;
+      openSide("agent");
+      if (canvas.artboards.length) { toCanvas(); draw.close(); } // now it is the app that changes
+      await tick();
+      agentPanel?.toEnd();
+    } catch (e) {
+      fail(e);
+    } finally {
+      sendingArtifact = false;
+    }
   }
   let beginning = false; // a new design is on its way
   /** A folder with designs and no app that weft can start opens with a design, not with a question about commands. */
@@ -1940,7 +1975,7 @@
     if (project && ownApp && canvas.origin && canvas.origin !== ownApp) list.push({ key: "other", kind: "calm", text: `This is ${hostOf(canvas.origin)}, not ${project.name}.`, acts: [{ name: `Back to ${project.name}`, go: () => act(core.openApp(ownApp)) }] });
     if (wish) list.push({ key: "wish", kind: "calm", icon: "hubot", text: `${wish.by} wants to show you ${wish.what}.`, acts: [{ name: "Show", go: () => { wish!.go(); wish = null; } }], shut: () => (wish = null) });
     if (notice && !waiting && !actionable) list.push({ key: "notice", kind: "calm", text: notice, shut: () => clearNotice() });
-    if (changesReady && live && !covered) list.push({ key: "changes-ready", kind: "calm", icon: "refresh", text: "Files changed on disk.", acts: [{ name: "Hard reload", first: true, go: () => hardReloadCanvas() }], shut: () => (changesReady = false) });
+    if (changesReady && live && !covered && !draw.path) list.push({ key: "changes-ready", kind: "calm", icon: "refresh", text: "Files changed on disk.", acts: [{ name: "Hard reload", first: true, go: () => hardReloadCanvas() }], shut: () => (changesReady = false) });
     if (!bad && approved && live && own.length && own.every((p) => p.status === "ended")) list.push({ key: "stopped", kind: "calm", icon: "debug-stop", text: `${project?.name} is stopped, so its pages don't answer.`, acts: [{ name: "Start", go: () => act(core.restart()) }] });
     return list;
   });
@@ -2728,6 +2763,7 @@
     return results.some((r) => (r?.swapped ?? 0) > 0) && results.every((r) => r !== null);
   }
   function refresh(anyway = false, files?: string[]) {
+    if (!anyway && files?.length && files.every(isDesign)) return; // the app has nothing of them, and the canvas shows them by itself
     refreshed = Date.now();
     stills.all();
     const projId = project?.id;
@@ -3123,6 +3159,8 @@
 <svelte:document onkeydowncapture={(e) => { if (["Enter", " ", "Escape"].includes(e.key)) keepFocus(); }} onfullscreenchange={() => { const el = document.fullscreenElement; if (el?.tagName === "IFRAME") { full?.showPopover(); clearTimeout(fullFor); fullFor = window.setTimeout(() => full?.hidePopover(), 6000); } else full?.hidePopover(); }} />
 <!-- A page can look like anything when it has the whole screen. -->
 <p class="full" popover="manual" role="status" bind:this={full}>{canvas.origin.replace(/^https?:\/\//, "")} is in full screen. Press Esc to leave.</p>
+{#snippet ideas(path: string)}<Ideas {path} project={project!.id} fresh={[saves, agents.look, agents.busy]} busy={agents.busy || sendingArtifact} onopen={showIdea} onbuild={buildIdea} />{/snippet}
+{#snippet largeIdeas(path: string)}<Ideas {path} project={project!.id} fresh={[saves, agents.look, agents.busy]} busy={agents.busy || sendingArtifact} large onopen={showIdea} onbuild={buildIdea} />{/snippet}
 <svelte:window bind:innerWidth={wide} bind:innerHeight={high} onkeydowncapture={(e) => { if (!e.shiftKey) collecting = false; fileKeys(e); }} onbeforeunload={(e) => { if (!drafts.now()) e.preventDefault(); }} onkeydown={(e) => { altHeld = e.key === "Alt" && !e.ctrlKey && !e.metaKey; key(e); }} onkeyup={(e) => { if (e.code === "Space") spaceHeld = false; if (e.key === "Shift") collected(); if (e.key === "Alt") { altHeld = false; e.preventDefault(); } }} onblur={() => { collecting = false; code.left("window"); spaceHeld = false; if (!document.hasFocus()) altHeld = false; }} />
 
 {#snippet where()}
@@ -3437,7 +3475,7 @@
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
         {:else if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
-        {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} thread={agents.open} busy={agents.busy || sendingArtifact} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} />
+        {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} thread={agents.open} busy={agents.busy || sendingArtifact} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} design={largeIdeas} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
         {:else if facing === "schedules"}<Schedules {agents} list={schedules} bind:draft={scheduleDraft} onthread={showThread} onsettings={() => openSettings("agents")} onerror={fail} onnote={say} />
         {:else if facing === "changes" && shownDiff}<DiffPanel {git} bind:shown={shownDiff} onopen={openChanged} onerror={fail} />
@@ -3468,7 +3506,7 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          {#key project.id}<AgentPanel bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+          {#key project.id}<AgentPanel {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
