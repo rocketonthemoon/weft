@@ -502,3 +502,28 @@ func TestBeginRejectsEmptyText(t *testing.T) {
 	b.must(b.m.Stop(b.thread))
 	b.until(Idle)
 }
+
+// The agent calls weft on one line and tells its thread on another, so either can be first.
+func TestWordsOfAUseThatCameBeforeTheAgentToldOfIt(t *testing.T) {
+	b, _ := guard(t, AskRisky, &Control{Address: "http://127.0.0.1:1", Known: func(s string) (string, bool) {
+		return map[string]string{"page_picture": "Take a picture of a page"}[s], false
+	}})
+	th := b.of(b.thread)
+	h := &Hand{b.m, th}
+	tell := func(id string) *Tool {
+		b.must((&client{m: b.m, t: th}).SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.StartToolCall(acp.ToolCallId(id), "mcp__weft__page_picture", acp.WithStartStatus(acp.ToolCallStatusInProgress))}))
+		b.m.mu.Lock()
+		defer b.m.mu.Unlock()
+		x := *th.tool(id).Tool
+		return &x
+	}
+	b.must(h.May(t.Context(), Wish{Tool: "page_picture", Words: "Take a picture of /liked", Looks: true}))
+	if x := tell("one"); x.Words != "Take a picture of /liked" || x.Weft != "page_picture" {
+		t.Errorf("the first says %q (%s)", x.Words, x.Weft)
+	}
+	if x := tell("two"); x.Words != "Take a picture of a page" {
+		t.Errorf("the second got the words of the first: %q", x.Words)
+	}
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}

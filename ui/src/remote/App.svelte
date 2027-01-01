@@ -1255,6 +1255,7 @@
     children={threadChildren}
     scope={me?.scope ?? "read"}
     projectFolder={remoteState.project?.folder ?? ""}
+    allowScreenshots={!!me?.allowScreenshots}
     {agents}
     {conn}
     drawerOpen={showDrawer}

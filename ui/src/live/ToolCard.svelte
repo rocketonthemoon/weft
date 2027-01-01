@@ -1,9 +1,10 @@
 <script lang="ts">
-  // Something the agent did or wants to do. Looking around is a line; what changes something is a card.
+  // Something the agent did or wants to do: a line that says it, and what is behind it once it is opened.
   import { getContext } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
-  import { isQuiet } from "./steps.ts";
+  import { gave, helps, input, step } from "./steps.ts";
+  import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
@@ -11,9 +12,8 @@
   import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
 
-  let { tool, by, may, note, full = false, onanswer, onallowturn }: { tool: Tool; full?: boolean; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
+  let { tool, by, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onanswer, onallowturn }: { tool: Tool; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
-  let open = $state<Record<string, boolean>>({});
   let picked = $state<string[]>([]);
   let otherText = $state("");
 
@@ -35,12 +35,12 @@
   }
 
   // Open is what the person opened, or everything while they look at each step.
-  const isOpen = (k: string) => open[k] ?? full;
-  const turn = (k: string) => (open[k] = !isOpen(k));
+  const isOpen = (k: string) => open[`${at}${tool.id} ${k}`] ?? full;
+  const turn = (k: string) => (open[`${at}${tool.id} ${k}`] = !isOpen(k));
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
-  const icon = $derived(tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
+  const icon = $derived(helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
@@ -57,12 +57,22 @@
   const isEditPermission = $derived(!tool.command && !tool.outside && (tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete")));
   const allowOnceChoice = $derived(tool.choices?.find((c) => c.kind === "allow_once"));
   const canAllowTurn = $derived(isEditPermission && !!allowOnceChoice && !!onallowturn);
-  const quiet = $derived(isQuiet(tool));
+  const it = $derived(step(tool));
+  const output = $derived(gave(tool.output));
+  // A line for each thing that the agent gave, unless the step says all of it.
+  const got = $derived(tool.kind === "execute" || tool.command ? tool.command || title : tool.words && it.what === tool.words ? "" : Object.keys(tool.input ?? {}).length > 1 || !it.what ? input(tool) : "");
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!busy || !began) return;
+    now = Date.now();
+    const id = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(id);
+  });
   // A title that does not fit opens too.
   let name: HTMLElement | undefined = $state();
   let wide = $state(0);
-  const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > wide + 1));
-  const opens = $derived(!tool.choices && (!!tool.output || cut || isOpen("out")));
+  const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > name.clientWidth + 1));
+  const opens = $derived(!tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
 
@@ -124,6 +134,17 @@
   });
 </script>
 
+{#snippet box(what: string, text: string)}
+  <div class="part"><div class="of"><span>{what}</span><button class="icon" aria-label="Copy the {what.toLowerCase()}" title="Copy" onclick={() => oncopy?.(text)}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
+    <pre class="more">{text}</pre></div>
+{/snippet}
+
+{#snippet behind()}
+  {#if got}{@render box(tool.kind === "execute" || tool.command ? "Command" : "Input", got)}{/if}
+  {#each tool.images ?? [] as p, i (i)}<img src="data:{p.mime};base64,{p.data}" alt="What the agent saw" />{/each}
+  {#if output}{@render box("Output", output)}{:else if !busy && !tool.output && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
+{/snippet}
+
 {#if tool.questionFallback}
   <div class="line subtle">
     <i aria-hidden="true" class="codicon codicon-question"></i>
@@ -167,14 +188,6 @@
     <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span>{tool.question.text}</span></div>
     {#if tool.question.answer}<div class="qdone-ans"><State is="done" /><span>{tool.question.answer}</span></div>{/if}
   </div>
-{:else if quiet}
-  <div class="line" class:bad={status === "failed"}>
-    {#if !read}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}
-    {#if read}<span class="verb">Read</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line ? `:${f.line}` : ""}</button>{/each}
-    {:else}<span class="file" title={title}>{title}</span>{/if}
-    {#if status === "failed"}<span class="verb">did not work</span>{:else if status === "stopped"}<span class="verb">stopped</span>{/if}
-    {#if full && tool.output}<pre class="more">{tool.output}</pre>{/if}
-  </div>
 {:else if tool.choices?.length}
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks" bind:this={askEl} data-settled={settled ? "true" : "false"}>
@@ -215,23 +228,21 @@
       </div>
     {:else}
       <div class="card plain">
-        <button class="head" aria-expanded={isOpen("out")} disabled={!opens} title={title} onclick={() => turn("out")}>
-          {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
-          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name" class:mono={tool.kind === "execute"} class:whole={isOpen("out")} bind:this={name} bind:clientWidth={wide}>{title}</span>{/if}
-          {#if busy}<span class="sr">{says}</span><State is="working" />{:else if says && tool.kind === "edit" && tool.status === "completed"}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
-          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i>{/if}
-        </button>
-        {#if isOpen("out") && tool.output}<pre class="more">{tool.output}</pre>{/if}
+        <div class="head" class:whole={isOpen("out") && !it.code}>
+          {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
+          {:else if read}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="did" class:now={busy}>{it.did}</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line && f.line > 1 ? `:${f.line}` : ""}</button>{/each}
+          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if status === "completed" && (it.did || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={() => turn("out")}></button>{/if}
+        </div>
+        {#if opens && isOpen("out")}<div class="behind">{@render behind()}</div>{/if}
       </div>
     {/each}
   </div>
 {/if}
 
 <style>
-  .line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7px; min-width: 0; }
-  .line i { color: var(--ink-3); font-size: 14px; }
-  .verb { color: var(--ink-3); }
-  .file { min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.file { color: var(--ink-hi); font: 12px/19px var(--mono); }
   button.file:hover { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .cards { display: flex; flex-direction: column; gap: 7px; }
@@ -242,8 +253,16 @@
   .plain .name.mono { color: var(--ink-hi); }
   .plain .head:hover:enabled .name { color: var(--ink-hi); }
   .plain .more { margin-top: 6px; }
-  .twist { opacity: 0; }
-  .head:hover .twist, .head:focus-visible .twist, .head[aria-expanded="true"] .twist { opacity: 1; }
+  div.head { position: relative; }
+  /* The whole line opens the step. What is a button of its own lies over that. */
+  .all { position: absolute; inset: 0; cursor: pointer; }
+  .plain .head:hover:has(.all) :is(.name, .did, .twist) { color: var(--ink-hi); }
+  .plain .head.whole { align-items: flex-start; }
+  .behind { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 8px; }
+  .behind img { display: block; max-width: 100%; border: 1px solid var(--edge); }
+  .of { display: flex; align-items: center; justify-content: space-between; min-height: 24px; color: var(--ink-3); }
+  .behind .none { margin: 0; color: var(--ink-3); }
+  .time { font-variant-numeric: tabular-nums; }
   .did { flex: none; color: var(--ink-3); }
   .did.now { color: var(--ink); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -256,7 +275,6 @@
   .plus { color: var(--lichen); }
   .minus { color: var(--madder); }
   .more { margin: 0; max-height: 280px; overflow: auto; background: var(--well); }
-  .line .more { flex: 0 0 100%; }
   pre.more { padding: 6px 8px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }

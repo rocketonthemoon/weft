@@ -116,6 +116,7 @@ type thread struct {
 	hurry       bool          // it was stopped for the next message
 	agreed      []agreed      // what the person said yes to in this turn, when the agent asked by itself
 	uses        int           // of weft's tools in this turn
+	early       []early       // uses that the agent has not told of yet
 	turn        int           // the entry of the running request
 	stopping    bool
 	replay      bool
@@ -1224,7 +1225,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	t.head.Stopping = false
 	t.agreed = nil
 	t.lost, t.back = nil, nil
-	t.uses, t.head.Uses, t.holds = 0, 0, 0
+	t.uses, t.head.Uses, t.holds, t.early = 0, 0, 0, nil
 	if t.head.ToolReach != nil && t.head.ToolReach.Hint {
 		t.head.ToolReach.Hint = false
 	}

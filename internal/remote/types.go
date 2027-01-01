@@ -363,6 +363,8 @@ type EntryView struct {
 	From       string          `json:"from,omitempty"`
 	Began      int64           `json:"began,omitempty"`
 	Ended      int64           `json:"ended,omitempty"`
+	Waited     int64           `json:"waited,omitempty"` // for the person, in ms
+	Midway     bool            `json:"midway,omitempty"` // read while the agent worked on the message before
 	Tool       json.RawMessage `json:"tool,omitempty"`
 	Plan       json.RawMessage `json:"plan,omitempty"`
 	Checks     json.RawMessage `json:"checks,omitempty"`
@@ -494,7 +496,8 @@ type Host interface {
 	State(ctx context.Context) (RemoteState, error)
 	OpenProject(ctx context.Context, folder string) (RemoteState, error)
 	Thread(ctx context.Context, id string, redact bool) (ThreadDetail, error)
-	ThreadImage(ctx context.Context, threadID string, entryID, idx int) ([]byte, string, error)
+	// ThreadImage gives a picture of a message, or with step one that a step of the agent gave.
+	ThreadImage(ctx context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
