@@ -582,6 +582,16 @@
   let openTools = $state<Record<string, boolean>>({}); // steps, and the lines that hold several of them
   // The same lines as in weft's window: several steps are one, and a turn ends with how long it took.
   const shown = $derived(rows(entries as unknown as Entry[]));
+  /** The answer that a turn ended with: what was said last before its end. */
+  function answerOf(end: number): RemoteEntry | undefined {
+    for (let i = shown.findIndex((r) => r.id === end) - 1; i >= 0; i--) {
+      const r = shown[i];
+      if ("fold" in r) continue;
+      if ("end" in r || (r.type === "user" && !r.midway)) return undefined;
+      if (r.type === "text" && r.text) return r as unknown as RemoteEntry;
+    }
+    return undefined;
+  }
   let copiedPart = $state("");
   let copyPartTimer: number | undefined;
   let openThoughts = $state<Record<string, boolean>>({});
@@ -2620,17 +2630,21 @@
       {:else if "end" in row}
         {@const key = `end ${row.id}`}
         {@const time = `Worked for ${took(Math.max(0, (row.end.ended ?? 0) - (row.end.began ?? 0) - (row.end.waited ?? 0)))}`}
-        <div class="on-thread">
+        {@const answer = answerOf(row.id)}
+        <div class="on-thread turn-end">
+          <div class="turn-line">
           {#if row.did.length}
             <button class="fold-head" type="button" aria-expanded={!!openTools[key]} title="Every step of this turn" onclick={() => toggleTool(key)}>
               <span class="fold-text">{time}</span>
               <i aria-hidden="true" class="codicon codicon-chevron-{openTools[key] ? 'down' : 'right'}"></i>
             </button>
-            {#if openTools[key]}
-              <div class="fold-steps">{#each row.did as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "all ")}{/each}</div>
-            {/if}
           {:else}
             <p class="fold-head">{time}</p>
+          {/if}
+          {#if answer}{@render copyAnswer(answer)}{/if}
+          </div>
+          {#if row.did.length && openTools[key]}
+            <div class="fold-steps">{#each row.did as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "all ")}{/each}</div>
           {/if}
         </div>
       {:else}
@@ -2667,18 +2681,8 @@
           {#if (entry.imageCount ?? 0) > 0}
             {@render entryImages(entry)}
           {/if}
-          {#if entry.text}
-            <div class="agent-msg-foot">
-              <button
-                class="icon-btn msg-copy-btn"
-                type="button"
-                aria-label={copiedEntryId === entry.id ? "Copied" : "Copy message"}
-                title={copiedEntryId === entry.id ? "Copied" : "Copy"}
-                onclick={() => void copyAssistantText(entry.id, entry.text ?? "")}
-              >
-                <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
-              </button>
-            </div>
+          {#if entry.text && !isWorking && row === shown.at(-1)}
+            <div class="agent-msg-foot">{@render copyAnswer(entry)}</div>
           {/if}
         </article>
         {#if quickChoices && entry.id === lastEntry?.id}
@@ -4429,6 +4433,18 @@
   </MobileSheet>
 {/if}
 
+{#snippet copyAnswer(entry: RemoteEntry)}
+  <button
+    class="icon-btn msg-copy-btn"
+    type="button"
+    aria-label={copiedEntryId === entry.id ? "Copied" : "Copy answer"}
+    title={copiedEntryId === entry.id ? "Copied" : "Copy"}
+    onclick={() => void copyAssistantText(entry.id, entry.text ?? "")}
+  >
+    <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
+  </button>
+{/snippet}
+
 <style>
   .file-strip {
     display: flex;
@@ -4862,6 +4878,21 @@
     align-items: center;
     gap: 6px;
     flex: none;
+  }
+
+  /* One line under the answer. The space that a finger needs reaches into the gap above it. */
+  .turn-end {
+    margin-top: -8px;
+  }
+
+  .turn-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .turn-line .msg-copy-btn {
+    margin-right: -4px;
   }
 
   .agent-msg-foot {
@@ -5401,7 +5432,7 @@
     max-width: 100%;
     min-height: 44px;
     margin: 0;
-    padding: 0 4px;
+    padding: 0;
     color: var(--ink-3);
     font-size: 13px;
     text-align: left;
