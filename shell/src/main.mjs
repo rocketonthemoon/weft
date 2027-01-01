@@ -1049,13 +1049,21 @@ ipcMain.handle("open-web", (e, address) => {
 
 // For a sharp picture weft shows a part of a page larger for a moment. The person is not to see that: until it is over, a
 // picture of the window as it was lies on top. `capture` takes what is below it.
+// What is clicked on it meanwhile is done when it is gone.
 let still;
 let stillTimer;
+let clicked = [];
 function unstill() {
   clearTimeout(stillTimer);
-  if (still && win && !win.isDestroyed()) win.contentView.removeChildView(still);
-  still?.webContents?.close(); // gone already if the window was closed
-  still = undefined;
+  const [was, clicks] = [still, clicked];
+  [still, clicked] = [undefined, []];
+  if (!was) return;
+  const there = win && !win.isDestroyed();
+  const focus = there && was.webContents?.isFocused();
+  if (there) win.contentView.removeChildView(was);
+  was.webContents?.close(); // gone already if the window was closed
+  if (focus) win.webContents.focus();
+  if (there) for (const c of clicks) win.webContents.sendInputEvent(c);
 }
 ipcMain.handle("still", async (e, on) => {
   if (!fromWeft(e)) return;
@@ -1065,6 +1073,11 @@ ipcMain.handle("still", async (e, on) => {
   const mine = (still = new WebContentsView({ webPreferences: { session: session.fromPartition("still"), nodeIntegration: false, contextIsolation: true, sandbox: true } }));
   const { width, height } = win.getContentBounds();
   mine.setBackgroundColor("#00000000"); // nothing of it shows before the picture is there
+  mine.webContents.on("before-mouse-event", (ev, m) => {
+    if (still !== mine || (m.type !== "mouseDown" && m.type !== "mouseUp")) return;
+    ev.preventDefault();
+    clicked.push({ type: m.type, x: m.x, y: m.y, button: m.button, clickCount: m.clickCount, modifiers: m.modifiers });
+  });
   mine.setBounds({ x: 0, y: 0, width, height });
   const [image] = await Promise.all([win.webContents.capturePage(), mine.webContents.loadURL("about:blank")]);
   if (still !== mine || image.isEmpty() || !win || win.isDestroyed() || mine.webContents.isDestroyed()) {

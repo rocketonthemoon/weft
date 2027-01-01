@@ -25,11 +25,16 @@
   let making = $state<string | null>(null);
   let makingKind = $state<"file" | "folder">("file");
 
+  const asked = new Map<string, number>(); // what was asked last of a folder counts: an older answer can come later
   async function read(dir: string) {
+    const n = (asked.get(dir) ?? 0) + 1;
+    asked.set(dir, n);
     try {
       const list = await code.tree(dir);
+      if (asked.get(dir) !== n) return;
       if (JSON.stringify(list) !== JSON.stringify(known.get(dir))) known.set(dir, list);
     } catch (e) {
+      if (asked.get(dir) !== n) return;
       known.delete(dir); // the folder is gone
       open.delete(dir);
       if (!dir) onerror(e);

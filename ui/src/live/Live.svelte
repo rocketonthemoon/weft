@@ -3656,6 +3656,7 @@
   .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--canvas, var(--table)); }
   .view.closeUp { position: fixed; inset: 0; z-index: 50; }
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
+  .view.closeUp, .view.closeUp :global(*) { pointer-events: none !important; } /* it lies over the panes, and a click is for them */
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }

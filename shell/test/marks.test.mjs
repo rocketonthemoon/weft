@@ -236,6 +236,41 @@ test("a picture arrives where it belongs, also if the person goes to another thr
   await until(async () => (await rows().count()) === had + 1 && (await rows().locator("img").count()) === had + 1, "all have their pictures");
 });
 
+test("a click counts also in the moment that weft takes the picture of a place", async () => {
+  while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click(); // a marked place gets no second picture
+  const more = button("More").first();
+  const at = await more.boundingBox();
+  const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+  const shut = async () => { await win.keyboard.press("Escape"); await until(async () => (await more.getAttribute("aria-expanded")) === "false", "the menu is shut"); };
+  const taken = () => until(async () => (await rows().count()) === (await rows().locator("img").count()), "the picture is there");
+  const mark = async (selector) => { await taken(); await tool().click(); await click(selector); };
+  // On the page of weft, as a program for people who can't see sends it.
+  await win.evaluate(([x, y]) => {
+    window.hit = new Promise((ok) => new MutationObserver((_, o) => { if (document.querySelector(".view.closeUp")) { o.disconnect(); ok(document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label")); } }).observe(document.querySelector(".view"), { attributes: true, attributeFilter: ["class"] }));
+  }, [x, y]);
+  await mark("a");
+  assert.equal(await win.evaluate(() => window.hit), "More");
+  await taken();
+  // On what lies over the window meanwhile.
+  const clicked = weft.evaluate(async ({ BrowserWindow }, [x, y]) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.isVisible());
+    for (let i = 0; i < 600; i++) {
+      const over = w.contentView.children.find((v) => v.webContents && v.webContents !== w.webContents && v.webContents.getURL() === "about:blank" && v.getBounds().width === w.getContentBounds().width);
+      if (over) {
+        for (const type of ["mouseDown", "mouseUp"]) over.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1 });
+        return true;
+      }
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+    return false;
+  }, [Math.round(x), Math.round(y)]);
+  await mark("h1");
+  assert.equal(await clicked, true, "nothing lay over the window");
+  await until(async () => (await more.getAttribute("aria-expanded")) === "true", "the menu opened");
+  await shut();
+  await taken();
+});
+
 test("a new thread stands in the list while it is being made, and nothing in the list moves when it is there", async () => {
   const names = () => win.locator(".menu .item .pick > span").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
   const list = async () => { await button("Threads").first().click(); await win.locator(".menu .item").first().waitFor(); };
