@@ -831,7 +831,13 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   assert.equal(reloadCalls, 0);
   fakeFrame.reload = () => { reloadCalls++; fakeWc.emit("did-start-navigation", { frame: fakeFrame, url: fakeFrame.url }); return true; };
   fakeWc.emit("did-frame-navigate", {}, fakeFrame.url, 200, "", false, 7, 9);
-  assert.deepEqual(await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 }), [], "what does not come again was of half a change");
+  // Also if it came in the very millisecond in which the page loads again.
+  const [clock, at] = [Date.now, Date.now()];
+  Date.now = () => at;
+  try {
+    fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:8080/same", statusCode: 500 });
+    assert.deepEqual(await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 }), [], "what does not come again was of half a change");
+  } finally { Date.now = clock; }
   assert.equal(reloadCalls, 1);
   assert.equal(h.log("weft-1").total > 0, true);
 

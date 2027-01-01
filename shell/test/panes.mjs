@@ -133,7 +133,11 @@ export async function pickModel(win) {
     // The menu opens by itself once the models are there. A second click at that moment would close it.
     if (opened === "pick") await menu.waitFor({ timeout: 2000 }).catch(() => pick.click());
   } else {
-    await pick.click();
+    // The same: a click just when it opens by itself would close it.
+    for (let i = 0; i < 3 && !(await menu.isVisible()); i++) {
+      await pick.click();
+      await menu.waitFor({ timeout: 2000 }).catch(() => {});
+    }
   }
   await menu.waitFor();
   await menu.locator("button").first().click();
