@@ -180,13 +180,14 @@
 {/if}
 
 <style>
-  .files { display: flex; flex: none; gap: 3px; height: 40px; min-width: 0; padding-right: 18px; overflow-x: auto; scrollbar-width: none; background: var(--seam-across) 0 29px / 100% 13px no-repeat; mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%); }
+  .files { display: flex; flex: none; gap: 3px; height: 40px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--seam-across) 0 29px / 100% 13px no-repeat; isolation: isolate; }
   .tab { position: relative; display: flex; align-items: center; flex: none; height: 31px; color: var(--ink-3); }
   .first { position: sticky; left: 0; z-index: 3; }
   .first:not(.on)::before { position: absolute; inset: 0; z-index: 0; background: var(--panel); content: ""; } /* the way back is always there */
   .first .name { position: relative; z-index: 1; }
   /* It cuts the three lines and is one with what it opens. */
-  .tab.on { height: 40px; padding-bottom: 9px; background: var(--front, var(--bg)); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
+  .tab.on { height: 40px; padding-bottom: 9px; color: var(--ink-hi); }
+  .tab.on::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--front, var(--bg)); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   .first.on { --front: var(--canvas, var(--table)); }
   .tab.dragging { opacity: 0.45; }
   .tab.drop-left::after, .tab.drop-right::after { content: ""; position: absolute; top: 4px; bottom: 4px; z-index: 5; width: 2px; background: var(--focus); pointer-events: none; }

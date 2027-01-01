@@ -204,6 +204,55 @@ test("files are renamed and deleted, with what is typed in them, and come back",
   await win.getByRole("button", { name: "Don't save" }).click();
 });
 
+test("a slow answer about a folder does not take files out of the list", async () => {
+  await win.evaluate(() => {
+    const own = window.fetch;
+    window.fetch = async (address, o) => {
+      const r = await own(address, o);
+      if (!String(address).includes("/live/tree") || window.letGo) return r;
+      await new Promise((ok) => (window.letGo = ok)); // it was read before the file was there
+      window.fetch = own;
+      return r;
+    };
+  });
+  const again = win.getByRole("button", { name: "Read the folders again" });
+  await again.click();
+  await until(() => win.evaluate(() => !!window.letGo), "the first answer waits");
+  writeFileSync(full("late.txt"), "late\n");
+  await again.click();
+  await file("late.txt").focus();
+  await win.evaluate(() => window.letGo());
+  await win.waitForTimeout(300);
+  assert.equal(await file("late.txt").evaluate((e) => e === document.activeElement), true, "it went away, and the keys with it");
+  rmSync(full("late.txt"));
+  await again.click();
+  await file("late.txt").waitFor({ state: "detached" });
+});
+
+test("a file has the focus under its new name, also when its folder is read again meanwhile", async () => {
+  writeFileSync(full("early.txt"), "early\n");
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("early.txt").focus();
+  await win.evaluate(() => {
+    const own = window.fetch;
+    let n = 0;
+    window.fetch = async (address, o) => {
+      const r = await own(address, o);
+      if (String(address).includes("/live/tree")) await new Promise((ok) => setTimeout(ok, ++n * 200)); // the newest answer comes last
+      return r;
+    };
+    window.sooner = () => (window.fetch = own);
+  });
+  await win.keyboard.press("F2");
+  await win.getByLabel("New name of early.txt").fill("later.txt");
+  await win.keyboard.press("Enter");
+  await until(() => file("later.txt").evaluate((e) => e === document.activeElement, null, { timeout: 500 }), "the keys go on there");
+  await win.evaluate(() => window.sooner());
+  rmSync(full("later.txt"));
+  await win.getByRole("button", { name: "Read the folders again" }).click();
+  await file("later.txt").waitFor({ state: "detached" });
+});
+
 test("a design stays on the canvas when it gets another name, and comes back when its deletion is undone", async () => {
   const design = (name) => win.getByRole("region", { name: `Design ${name}` });
   writeFileSync(full("plan.weft"), '<!doctype html>\n<html><head></head><body>\n<section data-board="One" style="position: absolute; width: 300px; height: 200px"></section>\n</body></html>\n');

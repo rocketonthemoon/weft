@@ -34,6 +34,9 @@
     type RemoteWsEvent,
     type SubagentSummary,
   } from "./api.ts";
+  import { fade } from "svelte/transition";
+  import { slide, still, TIME } from "../live/motion.ts";
+  import { overlay, pull } from "./move.ts";
   import DiffView from "./DiffView.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import PairView from "./PairView.svelte";
@@ -194,6 +197,12 @@
   let navHandlingPop = false;
   let navDepth = 0;
 
+  /** Pulls the next screen in. What ended the session meanwhile wins. */
+  function goTo(next: Screen, way: "on" | "back") {
+    const here = screen;
+    if (here !== next) pull(way, () => { if (screen === here) screen = next; });
+  }
+
   function pushNav(layer: string) {
     if (navHandlingPop) return;
     try {
@@ -203,7 +212,9 @@
     }
   }
 
-  function handlePopState() {
+  function handlePopState(e: PopStateEvent) {
+    // The browser's own swipe back has shown the movement already.
+    const back = (to: Screen) => { if ((e as { hasUAVisualTransition?: boolean }).hasUAVisualTransition) screen = to; else goTo(to, "back"); };
     navHandlingPop = true;
     try {
       if (navDepth > 0) navDepth--;
@@ -227,10 +238,10 @@
         showDrawer = false;
       } else if (screen === "diffs") {
         diffTargetFile = "";
-        screen = "thread";
+        back("thread");
       } else if (screen === "thread") {
         threadError = "";
-        screen = "home";
+        back("home");
         void refreshState();
       }
     } finally {
@@ -252,7 +263,7 @@
     showNewThread = true;
   }
 
-  function setupDrawer(node: HTMLElement) {
+  const setupDrawer = (node: HTMLElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
     const panel = node.querySelector<HTMLElement>(".drawer") ?? node;
     const getFocusable = () =>
@@ -291,21 +302,19 @@
     };
 
     node.addEventListener("keydown", onKeyDown);
-    return {
-      destroy() {
-        node.removeEventListener("keydown", onKeyDown);
-        if (
-          !showProjects &&
-          !showNewThread &&
-          !showLockConfirm &&
-          !showLogoutConfirm &&
-          before?.isConnected
-        ) {
-          before.focus();
-        }
-      },
+    return () => {
+      node.removeEventListener("keydown", onKeyDown);
+      if (
+        !showProjects &&
+        !showNewThread &&
+        !showLockConfirm &&
+        !showLogoutConfirm &&
+        before?.isConnected
+      ) {
+        before.focus();
+      }
     };
-  }
+  });
 
   function handleGlobalKey(e: KeyboardEvent) {
     if (showDrawer && e.key === "Escape") {
@@ -959,6 +968,7 @@
 
   async function openThread(id: string) {
     const fromHome = screen === "home";
+    const covered = showDrawer || showNewThread; // that slides away, and shows the thread behind it
     showDrawer = false;
     diffTargetFile = "";
     ensureDraftKey(id);
@@ -969,7 +979,8 @@
     threadChildren = [];
     threadError = "";
     if (fromHome) pushNav("thread");
-    screen = "thread";
+    if (covered) screen = "thread";
+    else goTo("thread", "on");
     await loadThread(id);
   }
 
@@ -1236,7 +1247,7 @@
     {conn}
     onback={() => {
       diffTargetFile = "";
-      screen = "thread";
+      goTo("thread", "back");
     }}
     onrefresh={() => {
       void loadThread(activeThreadId, true);
@@ -1272,13 +1283,13 @@
     onRotateIdempotencyKey={(tid) => rotateThreadKey(tid)}
     onback={() => {
       threadError = "";
-      screen = "home";
+      goTo("home", "back");
       void refreshState();
     }}
     ondiffs={(filePath) => {
       diffTargetFile = filePath ?? "";
       if (screen !== "diffs") pushNav("diffs");
-      screen = "diffs";
+      goTo("diffs", "on");
     }}
     onopenDrawer={() => {
       drawerSearch = "";
@@ -1498,8 +1509,9 @@
       tabindex="-1"
       aria-label="Close menu"
       onclick={() => (showDrawer = false)}
+      transition:fade={{ duration: still() ? 0 : TIME }}
     ></button>
-    <aside class="drawer">
+    <aside class="drawer" transition:slide={{ from: "left" }}>
       <div class="drawer-head">
         <span class="drawer-brand">weft</span>
         <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">

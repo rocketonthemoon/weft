@@ -407,18 +407,26 @@
   $effect(() => { if (menu !== "list") sure = ""; });
   const remove = (id: string) => { sure = ""; agents.ask("POST", "/live/threads/remove", { thread: id }).catch(onerror); };
 
-  async function fresh(agent: string) {
+  function fresh(agent: string) {
     menu = "";
-    if (!(t && !agents.entries.length && t.agent === agent)) await agents.start(agent).catch(onerror); // an empty one is new already
-    focus();
+    if (!(t && agents.empty && t.agent === agent)) agents.start(agent).catch(onerror); // an empty one is new already
+    focus(); // at once: when the thread is there, the person can be somewhere else
   }
 
-  /** The agent for what the person wrote. It goes there at once. Of a marked area alone it would not know what to do. */
+  /** The agent for what the person wrote. It goes there as soon as the agent has started: only then weft knows whether a model must be chosen first. */
+  let sendsIn = $state(""); // the thread that it goes to
   async function choose(agent: string) {
-    await agents.start(agent).catch(onerror);
-    if (agents.thread?.agent === agent && draft.text.trim()) composer?.send();
-    focus();
+    const id = await agents.start(agent).catch(onerror);
+    if (!id || agents.open !== id) return; // the person went on to another thread
+    await focus(); // before it is sent, as the choice of a model shuts when the focus leaves it
+    if (draft.text.trim()) sendsIn = id;
   }
+  $effect(() => {
+    if (!sendsIn || (agents.open === sendsIn && agents.thread?.status === "starting")) return;
+    const there = agents.open === sendsIn;
+    sendsIn = "";
+    if (there) untrack(() => composer?.send());
+  });
   function none() {
     if (!agents.list.length) return onsettings();
     tick().then(() => document.querySelector<HTMLElement>(".which-agent .choose")?.focus());
@@ -590,6 +598,9 @@
           {#if menu === "new"}
             {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
           {:else if menu === "list"}
+            {@const coming = agents.making && (!agents.open || unsent.has("")) ? agents.making : null}
+            <!-- From the first moment, so that the others do not move when it is there. -->
+            {#if coming}<div class="item two" class:on={!agents.open}><button class="pick" onclick={() => { menu = ""; agents.toNew(); }}><span>New thread<small>{agentName(coming.agent)}</small></span><small>{unsent.has("") ? "Not sent" : "Starting"}</small></button></div>{/if}
             {#each agents.threads.filter((x) => x.title || x.id === agents.open || unsent.has(x.id)) as x (x.id)}
               {#if sure === x.id}
               <!-- svelte-ignore a11y_autofocus -->
@@ -600,7 +611,7 @@
                 <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => (sure = x.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
               </div>
               {/if}
-            {:else}<p>No threads in this project yet.</p>{/each}
+            {:else}{#if !coming}<p>No threads in this project yet.</p>{/if}{/each}
           {:else}
             {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
             {#if t?.canLogout && t.status !== "signin"}

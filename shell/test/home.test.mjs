@@ -36,9 +36,10 @@ const menu = (label) => weft.evaluate(({ Menu }, l) => { for (const m of Menu.ge
  * told too when the mouse enters a page, so its first move there and the hover prove nothing. The next move does.
  */
 async function rest(name) {
-  const b = await edge(name).boundingBox();
-  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  let x, y;
   await until(async () => {
+    const b = await edge(name).boundingBox(); // each time, as its pane can still be on its way
+    [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
     await win.mouse.move(x - 1, y);
     await edge(name).evaluate((e) => { window.felt = false; e.onpointermove = () => (window.felt = true); });
     await win.mouse.move(x, y);
@@ -156,7 +157,7 @@ test("a view's own button, the menu and the title bar shut and open the panes", 
   await button("Files").click();
   assert.equal(await button("Files").getAttribute("aria-pressed"), "true");
   await button("Files").click();
-  assert.equal(await win.locator(".weft > aside").isVisible(), false);
+  await until(async () => !(await win.locator(".weft > aside").isVisible()), "the view's own button shuts the left pane");
   await button("Pages and layers").click();
   assert.equal(await win.locator(".weft > aside").isVisible(), true);
   await menu("Left Pane");
@@ -252,7 +253,7 @@ test("sizes and shut panes are kept until the next start", async () => {
   await new Promise((r) => setTimeout(r, 300));
   await weft.close();
   await start();
-  assert.ok(await width(".weft > aside") < 20, "Home has the whole window");
+  assert.equal(await win.locator(".weft > aside").isVisible(), false, "Home has the whole window");
   await win.locator(".recent .one").first().click();
   await win.waitForSelector("iframe");
   await until(async () => (await width(".weft > aside")) === left, "the left pane has its size");

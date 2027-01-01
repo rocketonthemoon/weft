@@ -25,15 +25,26 @@
   let making = $state<string | null>(null);
   let makingKind = $state<"file" | "folder">("file");
 
-  async function read(dir: string) {
-    try {
-      const list = await code.tree(dir);
+  // What was asked last of a folder counts: an older answer can come later. Who waits for the older one waits for the last one.
+  const asked = new Map<string, { done: Promise<void> }>();
+  function read(dir: string) {
+    const mine = { done: Promise.resolve() };
+    asked.set(dir, mine);
+    return (mine.done = look(dir, mine));
+  }
+  async function look(dir: string, mine: object): Promise<void> {
+    let list: Item[] | undefined;
+    let wrong: unknown;
+    try { list = await code.tree(dir); } catch (e) { wrong = e; }
+    const last = asked.get(dir);
+    if (last && last !== mine) return last.done;
+    if (list) {
       if (JSON.stringify(list) !== JSON.stringify(known.get(dir))) known.set(dir, list);
-    } catch (e) {
-      known.delete(dir); // the folder is gone
-      open.delete(dir);
-      if (!dir) onerror(e);
+      return;
     }
+    known.delete(dir); // the folder is gone
+    open.delete(dir);
+    if (!dir) onerror(wrong);
   }
   let goneTurn = 0;
   let alive = true;
@@ -747,7 +758,7 @@
   .row.on span { font-weight: 700; }
   .row:hover { background: var(--hover); }
   .row.sel { background: var(--hover-2); color: var(--ink-hi); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .row.drop-target { outline: 1px solid var(--focus); outline-offset: -1px; background: var(--hover-2); }
   .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .letter { flex: none; margin-left: auto; color: var(--ink-3); }

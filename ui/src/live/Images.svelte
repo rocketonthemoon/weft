@@ -153,7 +153,7 @@
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 12px; text-align: left; }
   .row span { font: 12px/19px var(--mono); }
   .row:hover { background: var(--hover); }
-  .row.on { position: relative; width: calc(100% + 13px); margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; width: calc(100% + 13px); margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .row span, .what b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .row img, .big { background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }

@@ -9,7 +9,7 @@
   import { Shine } from "./shine.svelte.ts";
   import { hex, type Draw, type Edge, type Guide, type Rect, type Tool } from "./draw.svelte.ts";
 
-  let { draw, code, gone, space, worked, oncode, onerror, onnote }: { draw: Draw; code: Code; gone: boolean; space: boolean; worked: () => boolean; oncode: (line: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
+  let { draw, code, gone, space, worked, wrote, oncode, onerror, onnote }: { draw: Draw; code: Code; gone: boolean; space: boolean; worked: () => boolean; wrote: string[]; oncode: (line: number) => void; onerror: (e: unknown) => void; onnote: (s: string) => void } = $props();
 
   let root: HTMLElement;
   let frame: HTMLIFrameElement;
@@ -55,12 +55,22 @@
     since: async (i) => (changed[i] ? Math.max(0, Date.now() - changed[i]) : Infinity),
     path: () => "", one: () => {},
   });
+  const lights = (l: number[]) => {
+    void shine.wrote();
+    for (const i of l) changed[i] = Date.now() + 1;
+  };
+  let early: { at: number; path: string; boards: number[] } | null = null; // the file can be here before the word that an agent wrote it
+  $effect(() => {
+    if (!wrote.includes(draw.path) || early?.path !== draw.path || Date.now() - early.at > 3000) return;
+    lights(early.boards);
+    early = null;
+  });
   $effect(() => {
     const d = draw;
     const handler = (l: number[]) => {
-      if (!worked() || document.activeElement?.closest(".monaco-editor")) return;
-      void shine.wrote();
-      for (const i of l) changed[i] = Date.now() + 1;
+      if (document.activeElement?.closest(".monaco-editor")) return;
+      early = worked() ? null : { at: Date.now(), path: d.path, boards: l };
+      if (!early) lights(l);
     };
     d.onchanged = handler;
     return () => { if (d.onchanged === handler) d.onchanged = null; };

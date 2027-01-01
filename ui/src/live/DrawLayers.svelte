@@ -90,7 +90,7 @@
   p { margin: 0; padding: 2px 12px; color: var(--ink-3); }
   .cap { font-size: 12px; padding-top: 4px; }
   .row:hover, .row.over { background: var(--hover); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .row > span { flex: none; }
   .open { margin-right: 6px; display: grid; place-items: center; flex: none; width: 16px; height: 22px; }
   .open.none { visibility: hidden; }

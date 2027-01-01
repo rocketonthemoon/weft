@@ -48,7 +48,9 @@
     if (ms > 0) {
       settleTimer = window.setTimeout(() => {
         settleTimer = 0;
-        const left = aimGuard.remainingMs(Date.now());
+        const now = Date.now();
+        aimGuard.noteRect(form?.getBoundingClientRect() ?? null, now); // it can have moved while the window was busy
+        const left = aimGuard.remainingMs(now);
         if (left > 0) scheduleSettle(left);
         else settled = true;
       }, ms);

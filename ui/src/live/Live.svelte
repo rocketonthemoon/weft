@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glideFrom, slide, strips, TIME } from "./motion";
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
   import { pull } from "./pull.ts";
@@ -445,6 +446,10 @@
     }
     others = rest;
   };
+  agents.arrived = (id) => {
+    const { "": left, ...rest } = others;
+    if (left) others = { ...rest, [id]: rest[id] ? joined(rest[id], left) : left };
+  };
   const joined = (a: Request, b: Request): Request => ({ text: [a.text, b.text].filter(Boolean).join("\n"), images: [...a.images, ...b.images], about: a.about ?? b.about, marks: [...a.marks, ...b.marks], files: [...new Set([...a.files, ...b.files])], more: [a.more, b.more].filter(Boolean).join("\n") || undefined });
   agents.back = (thread, r) => {
     if (thread === agents.open) draft = joined(r, $state.snapshot(draft) as Request);
@@ -866,6 +871,31 @@
     laid++;
     core.setLayout($state.snapshot(sizes)).catch(fail);
   }
+  // The left pane comes out from behind the views, and everything beside it glides along. The threads between the
+  // panes are drawn where things come to stand, once they stand there.
+  let cloth = $state<HTMLElement>();
+  let paneMoves = $state(false);
+  let settled = false; // nothing glides while weft starts
+  $effect(() => { if (ready) setTimeout(() => (settled = true)); });
+  let paneTimer = 0;
+  $effect.pre(() => {
+    void [leftShown, agentShown, terminalShown];
+    untrack(() => {
+      const main = settled && cloth?.querySelector(":scope > main");
+      if (!main) return;
+      paneMoves = true;
+      clearTimeout(paneTimer);
+      paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      const was = main.getBoundingClientRect().left;
+      tick().then(() => {
+        const by = was - main.getBoundingClientRect().left;
+        if (!by || !cloth) return;
+        glideFrom(cloth.querySelector(":scope > aside"), was - size("left"), { visibility: "visible" });
+        glideFrom(cloth.querySelector(":scope > .edge.up"), was - 13);
+        glideFrom(main, was);
+      });
+    });
+  });
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
     if (p === "bottom") { useTerminal(shown); return keepLayout(); }
     if (p === "left" && home) return void (homeLeft = shown);
@@ -1051,7 +1081,8 @@
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
   let agentWrote = 0;
-  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); shine.wrote(given[agents.news!.thread]); }); });
+  let wroteLast = $state.raw<string[]>([]); // the files that it wrote, as far as the last word tells
+  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); wroteLast = t.diffs!.map((d) => d.path); shine.wrote(given[agents.news!.thread]); }); });
   let followed = { thread: "", id: 0, key: "" };
   $effect(() => {
     const news = agents.news;
@@ -1375,7 +1406,7 @@
         turnShotTimers.set(t.id, timer);
       }
     }
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(false, ended.flatMap((t) => t.files.map((f) => f.path))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -2195,13 +2226,13 @@
       draft.marks.push(entry);
       const here = project?.id;
       const before = agents.marking;
-      const mine: Promise<void> = (async () => {
-        await before;
+      const looks = inTurn(async () => {
         const m = project?.id === here ? markOf(key) : undefined;
         if (!m) return;
         const data = await picture(onPage(detail.box, 24), a);
         if (data) setMarkCapture(key, here, data);
-      })().catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
+      });
+      const mine: Promise<void> = Promise.all([before, looks]).then(() => {}).catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
       agents.marking = mine;
     } else {
       draft.about = { page: a?.path ?? path, element: detail?.element, source };
@@ -2467,7 +2498,14 @@
     await tick();
     agentPanel?.focus();
   }
-  /** before: the places that were marked earlier. For a picture the canvas moves, so it is one after the other, and never while the person marks more. */
+  /** For a picture the canvas moves, so it is one after the other. None waits for what weft still looks up about an earlier place. */
+  let pictures: Promise<unknown> = Promise.resolve();
+  function inTurn(take: () => Promise<void>) {
+    const mine = pictures.then(take);
+    pictures = mine.catch(() => {});
+    return mine;
+  }
+  /** before: the places that were marked earlier; the message waits for all. No picture is taken while the person marks more. */
   async function fill(key: number, name: string, path: string, area: core.Rect, a: model.Artboard, label: string, before: Promise<void> | null, knownPlace?: number[]) {
     const here = project?.id;
     const add = (is: Partial<Mark>) => {
@@ -2492,16 +2530,15 @@
       }
       if (source) add({ source });
     };
-    const looks = async () => {
-      await before;
+    const looks = () => inTurn(async () => {
       const until = Date.now() + 10000;
       while ((collecting || mark) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 50));
       if (Date.now() >= until) collecting = false;
       if (!add({})) return; // taken out, sent, or another project
       const data = await picture(onPage(area, label === "Area" ? 0 : 24), a); // an element with a little of what is around it
       if (data) setMarkCapture(key, here, data);
-    };
-    await Promise.all([where(), looks()]);
+    });
+    await Promise.all([before, where(), looks()]);
   }
   /** The person let go of Shift: now they write. */
   async function collected() {
@@ -3104,12 +3141,12 @@
 
 {#snippet lines(behind: boolean)}
   {@const v = threads.at.view}
-  <svg class="threads" class:gliding class:outside={!behind && facing === "canvas"} style:--hole={behind ? undefined : `path(evenodd, "M0 0H9999V9999H0ZM${v.x} ${v.y}h${v.width}v${v.height}h${-v.width}Z")`} aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
+  <svg class="threads" class:paneMoves class:gliding class:outside={!behind && facing === "canvas"} style:--hole={behind ? undefined : `path(evenodd, "M0 0H9999V9999H0ZM${v.x} ${v.y}h${v.width}v${v.height}h${-v.width}Z")`} aria-hidden="true" width="100%" height="100%" viewBox={behind ? `${v.x} ${v.y} ${v.width} ${v.height}` : undefined} preserveAspectRatio="none">
     {#each [light, ...pink] as t, i (i)}{#if t}{#if !behind && t.seam}<path class="cut" d={t.seam} /><path class="cut" d={"out" in t ? `M${t.out} ${t.y}h6` : `M${threads.at.right - 6.5} ${t.y}h6`} style:stroke-width="10" />{/if}<path class:agent={i > 0} class:waits={i > 0 && facing === "review"} d={t.d} />{/if}{/each}
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -3127,7 +3164,7 @@
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} aria-label={names[left]} bind:this={list}>
+  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} ongone={(n) => (trashCount = n)} />{/key}
     {:else if left === "search" && project}
@@ -3396,7 +3433,7 @@
       {#if altHeld && !choosing && !commenting && canvas.artboards.length}<div class="layer" onpointermove={measuring ? (e) => under(e).catch(fail) : undefined} onpointerleave={measuring ? () => (design.over = null) : undefined} onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 && !e.shiftKey ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
-      {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
+      {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} wrote={wroteLast} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
         {:else if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
@@ -3423,7 +3460,7 @@
     {/if}
   </main>
   {#if agentShown}
-    <div class="right">
+    <div class="right" style:width="{size("right")}px" transition:slide={{ from: "right", now: !settled }}>
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Close the right pane" title="Close the right pane (Ctrl+Alt+B)" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
@@ -3448,8 +3485,8 @@
   {/if}
 
   {@render lines(false)}
-  <div class="edge" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+  <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
+  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
@@ -3481,42 +3518,54 @@
   .panes .icon:disabled { opacity: 1; }
   .panes i { font-size: 18px !important; }
   header .icon { width: 24px; height: 24px; }
-  .edge { position: absolute; top: 0; bottom: 0; width: 13px; pointer-events: none; }
+  .edge { position: absolute; z-index: 3; top: 0; bottom: 0; width: 13px; pointer-events: none; }
+  /* The lines go on through the title, and the one over the terminal meets them. */
+  .edge.up::before, .right::before, nav::before { content: ""; position: absolute; top: 0; left: 0; width: 13px; height: 36px; background: var(--seam-down); pointer-events: none; }
+  .right::before { top: -36px; }
+  nav::before { top: -36px; left: 42px; }
+  .mac nav::before, .mac .edge.bare::before { display: none; } /* there the window has its own buttons */
+  .edge.joint::after { content: ""; position: absolute; left: 3px; right: 0; bottom: calc(13px + var(--down)); height: 13px; background: var(--seam-across); animation: joins 0.1s 0.14s backwards; }
+  @keyframes joins { from { opacity: 0; } }
+  .edge:not(.up).joint::after { left: 0; right: 3px; }
   .edge > :global(*) { pointer-events: auto; }
-  aside.shut { visibility: hidden; border: 0; }
+  aside.shut { visibility: hidden; }
   .go.wide { display: block; width: calc(100% - 24px); margin: 10px 12px 14px; }
-  .right { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-down) 0 0 / 13px 100% no-repeat; }
-  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; background: var(--seam-across) 0 29px / 100% 13px no-repeat; }
+  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
+  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
   .toggle.calls { gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tabs [role="tab"] { height: 31px; padding: 0 14px; color: var(--ink-3); }
+  .tabs [role="tab"] { position: relative; height: 31px; padding: 0 14px; color: var(--ink-3); }
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
-  .tabs [aria-selected="true"] { height: 40px; padding-bottom: 9px; background: var(--panel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
+  .tabs [aria-selected="true"] { height: 43px; padding-bottom: 12px; color: var(--ink-hi); }
+  .tabs [aria-selected="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
   .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }
-  header { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; -webkit-app-region: drag; }
+  header { position: relative; z-index: 3; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; -webkit-app-region: drag; }
   header button { -webkit-app-region: no-drag; }
   header.mac-title .at { left: 80px; }
   header.mac-title h1 { padding: 0 116px; }
   h1 { margin: 0; max-width: 100%; padding: 0 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }
-  nav { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat; }
+  nav { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat var(--panel); isolation: isolate; }
   nav button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink-3); }
   nav button i { font-size: 18px !important; }
   .badge { position: absolute; right: 2px; bottom: 3px; min-width: 16px; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 9px; font-weight: 600; line-height: 16px; }
   nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
   /* It lies over the seam and is one with its pane. */
-  nav button[aria-pressed="true"] { z-index: 1; width: 49px; padding-right: 13px; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  nav button[aria-pressed="true"] { width: 49px; padding-right: 13px; }
+  nav button[aria-pressed="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
   nav button[aria-pressed="true"] .badge { right: 15px; }
   nav button:disabled { opacity: 0.4; cursor: default; }
-  aside { padding-right: 13px; background: var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
+  aside { justify-self: end; padding-right: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat local, var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
   .bar-of { position: absolute; top: 36px; bottom: 26px; z-index: 6; width: 9px; pointer-events: none; }
   .bar-of > :global(*) { pointer-events: auto; }
   .threads { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--ink-hi); stroke-width: 2; }
   .weft > .threads { z-index: 4; }
   .threads.outside { clip-path: var(--hole); }
+  .threads { transition: opacity 0.12s ease-out; }
+  .threads.paneMoves { opacity: 0; transition: none; }
   .threads .agent { stroke: var(--orchil); }
   .threads .waits { stroke-dasharray: 6 5; }
   .threads .cut { stroke: var(--panel); stroke-width: 5; }
@@ -3531,15 +3580,15 @@
   .row span, .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.row:not(.on):hover { background: var(--hover); }
   /* What is chosen lies over the seam, and joins what it opens. */
-  .row.on { position: relative; z-index: 3; width: calc(100% + 13px); padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(-3px 0); }
+  .row.on { position: relative; width: calc(100% + 13px); padding-right: 25px; color: var(--ink-hi); }
   .row.on .m { font-weight: 700; }
   .page .m { flex: 1 1 auto; min-width: 0; }
   .from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font: 11px/19px var(--mono); color: var(--ink-3); }
-  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; } /* hidden would still let the focus scroll it while the terminal comes up */
   .bar { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; flex: none; padding: 0 12px 0 22px; background: var(--canvas, var(--table)); color: var(--ink); }
   form { display: flex; flex: 0 1 var(--address, 250px); gap: 6px; min-width: 0; }
   input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); font: inherit; user-select: text; }
-  .bar input { border-color: var(--edge-3); background: var(--over); }
+  .bar input { border-color: var(--edge-3); background: var(--field); }
   .bar input:focus { border-color: var(--ink-hi); }
   .bar input::placeholder { color: var(--ink-2); }
   input:placeholder-shown { text-overflow: ellipsis; }
@@ -3614,6 +3663,7 @@
   .view { position: relative; flex: 1; min-height: 120px; overflow: clip; background: var(--canvas, var(--table)); }
   .view.closeUp { position: fixed; inset: 0; z-index: 50; }
   .view.closeUp > :global(:not(.world)) { visibility: hidden; }
+  .view.closeUp, .view.closeUp :global(*) { pointer-events: none !important; } /* it lies over the panes, and a click is for them */
   .view.grab { cursor: grab; }
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
@@ -3684,6 +3734,8 @@
   .world { --u: calc(1 / var(--z)); --around: 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent), inset 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--panel) 85%, transparent); position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .world.gliding { transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), --z 0.25s cubic-bezier(0.2, 0, 0, 1); }
   iframe { position: absolute; border: 0; background: #fff; }
+  /* A quiet edge, so that a dark page does not run into the canvas. */
+  iframe:not(.on), .still { outline: calc(1px * var(--u)) solid var(--line-2); }
   iframe.failed { visibility: hidden; }
   .still { position: absolute; background: #fff; }
   .still.gone { pointer-events: none; }

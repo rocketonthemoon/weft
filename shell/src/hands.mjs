@@ -874,10 +874,11 @@ export function hands({ win, app, tell, ask }) {
       if (frame && !(await isFrameDirty(frame))) {
         const at = Date.now();
         const later = found.filter((l) => l.last >= since + SETTLES);
+        const before = new Map((logs.get(slot) ?? []).map((l) => [l, l.times])); // the clock can't tell apart what comes in the same millisecond
         if (frame.reload?.()) {
           for (let i = 0; i < 80 && !(came.get(slot) >= at); i++) await sleep(50);
           await sleep(SETTLES / 2);
-          found = [...later, ...has(at)];
+          found = [...new Set([...later, ...has(at).filter((l) => l.times > (before.get(l) ?? 0))])];
         }
       }
       const { entries } = filterEntries(found, {

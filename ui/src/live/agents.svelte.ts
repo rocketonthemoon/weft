@@ -34,6 +34,11 @@ export class Agents {
   details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
   #started: Promise<Thread> | null = null;
+  /** The thread that is being made, also if the person looks at another one meanwhile. */
+  making = $state.raw<{ agent: string; seq: number; done: Promise<Thread> } | null>(null);
+  /** The thread whose entries are all here. Before that, no entries does not mean that it is empty. */
+  #read = $state("");
+  get empty() { return !!this.open && this.#read === this.open && !this.entries.length; }
 
   readonly thread = $derived(this.threads.find((t) => t.id === this.open));
   readonly agent = $derived(this.list.find((a) => a.id === (this.thread?.agent ?? (this.#coming || this.first))));
@@ -65,6 +70,8 @@ export class Agents {
 
   /** Another thread is shown. carry: what the person typed goes along. */
   opens: (from: string, to: string, carry: boolean) => void = () => {};
+  /** A new thread is there, but the person went on to another one. What they left for it belongs to it. */
+  arrived: (id: string) => void = () => {};
 
   /** Another project is open, or the core answers again after a break. */
   async show(project: number) {
@@ -73,6 +80,7 @@ export class Agents {
       this.#startSeq++;
       this.#coming = "";
       this.#started = null;
+      this.making = null;
       this.news = null;
       this.threads = [];
       this.every = [];
@@ -112,6 +120,20 @@ export class Agents {
     if (project !== this.#project || this.open !== id) return;
     this.#head(r.thread);
     this.#merge(r.entries);
+    this.#read = id;
+  }
+
+  /** The thread that is being made, or else a new one: never two agents for one wish. */
+  soon = (agent: string) => (this.making ? this.making.done.then((t) => t.id) : this.start(agent));
+
+  /** Back to the thread that is being made. */
+  toNew() {
+    if (!this.making || !this.open) return;
+    this.opens(this.open, "", false);
+    this.open = "";
+    this.every = [];
+    this.question = undefined;
+    [this.#coming, this.#started, this.#startSeq] = [this.making.agent, this.making.done, this.making.seq];
   }
 
   /** Takes what the core tells. */
@@ -180,19 +202,21 @@ export class Agents {
     this.#coming = agent;
     const coming = this.ask<Thread>("POST", "/live/threads/new", { agent });
     this.#started = coming;
+    const mine = (this.making = { agent, seq, done: coming });
     try {
       const t = await coming;
       if (project !== this.#project) return t.id;
       this.#head(t);
       if (seq === this.#startSeq && !this.open) {
         this.opens("", t.id, true);
-        this.open = t.id;
-      }
+        this.open = this.#read = t.id;
+      } else if (this.making === mine && this.open) this.arrived(t.id);
       return t.id;
     } catch (e) {
       if (project === this.#project && seq === this.#startSeq && !this.open) this.read(before, true).catch(() => {});
       throw e;
     } finally {
+      if (this.making === mine) this.making = null;
       if (seq === this.#startSeq) {
         this.#coming = "";
         this.#started = null;

@@ -75,7 +75,7 @@
 <style>
   .row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 12px; cursor: pointer; }
   .row:hover { background: var(--hover); }
-  .row.on { position: relative; margin-right: -13px; padding-right: 25px; background: var(--sel); color: var(--ink-hi); box-shadow: 0 -3px var(--panel), 0 3px var(--panel); }
+  .row.on { position: relative; margin-right: -13px; padding-right: 25px; color: var(--ink-hi); }
   .twist { flex: none; display: grid; width: 16px; height: 22px; place-items: center; }
   i { flex: none; font-size: 16px; color: var(--ink-hi); }
   .twist i { color: var(--ink-3); }

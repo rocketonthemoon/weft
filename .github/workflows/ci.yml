@@ -76,7 +76,7 @@ jobs:
   shell:
     name: Desktop window (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35 # Windows needs 15 to 20, by how fast the machine is
+    timeout-minutes: 50 # Windows needs 26 to 36, by how fast the machine is
     strategy:
       fail-fast: false
       matrix:

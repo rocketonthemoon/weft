@@ -16,7 +16,7 @@ export async function wipeSession(session) {
 const ID = /^[\w-]{1,64}$/;
 const WORLD = 1000; // weft reads a page beside the page's own scripts, which so can't change how it reads
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const within = (ms, p, late = null) => {
+export const within = (ms, p, late = null) => {
   let timer;
   return Promise.race([p, new Promise((ok) => { timer = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(timer));
 };
