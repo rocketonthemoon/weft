@@ -13,6 +13,7 @@ test("a turn's before and after tell which pixels changed and where", () => {
   const d = diffPixels(before, px(white, white, white, [0, 0, 0, 255]), 2, 2);
   assert.equal(d.changed, 1);
   assert.deepEqual(d.box, { x: 1, y: 1, width: 1, height: 1 });
-  assert.deepEqual([...d.out.slice(12, 16)], [255, 40, 90, 230], "painted red");
-  assert.equal(d.out[3], 70, "what is the same stays, but dim");
+  assert.deepEqual([...d.out.slice(12, 16)], [255, 40, 90, 255], "painted red");
+  assert.ok(d.out[0] > 0 && d.out[0] < 128, "what is the same stays, but dim");
+  assert.equal(d.out[3], 255, "and the page under it does not show through");
 });
