@@ -281,6 +281,34 @@ test("several steps are one line, which says what runs and opens to all of them"
   await shoot("steps");
 });
 
+test("what goes on behind the talk is listed, opens in a tab and can be stopped", async () => {
+  await idle();
+  await say("helper 60000 Look at the pages; note It reads the first one.\nhelper 1500 Count the words\nbackground 2500 3 npm run slow\nsay It all runs now.");
+  const list = win.getByRole("region", { name: "Background work" });
+  await list.getByText("3 running").waitFor();
+  const pick = (name) => list.locator(".pick", { hasText: name });
+  await pick("npm run slow").click();
+  const command = win.getByRole("region", { name: "Command npm run slow" });
+  await command.getByText("begins").waitFor(); // while it runs
+  assert.equal(await command.getByRole("button", { name: "Stop" }).count(), 0, "this one can't be stopped by itself");
+  await pick("Look at the pages").click();
+  const sub = win.getByRole("region", { name: "Subagent Look at the pages" });
+  await sub.getByText("Your work: Look at the pages").waitFor();
+  await sub.getByText("It reads the first one.").waitFor();
+  assert.equal(await win.locator(".thread .says", { hasText: "It reads the first one." }).count(), 0, "its steps are not in the talk");
+  await pick("npm run slow").getByText("Failed").waitFor();
+  await pick("npm run slow").click();
+  await command.getByText("ends").waitFor();
+  await command.getByText(/^Failed with code 3/).waitFor();
+  await win.locator(".thread").getByText("Finished: Count the words").waitFor();
+  await shoot("behind");
+  await list.getByRole("button", { name: "Stop Look at the pages" }).click();
+  await win.locator(".thread").getByText("Stopped: Look at the pages").waitFor();
+  await idle();
+  await list.waitFor({ state: "hidden" }); // nothing runs any more, and the talk holds all three
+  for (const name of ["npm run slow", "Look at the pages"]) await win.getByRole("button", { name: `Close ${name}` }).click();
+});
+
 test("the phone app shows the same lines", async () => {
   const ask = (what, body = {}) => win.evaluate(async ([what, body]) => {
     const r = await fetch(`/live/remote/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -312,6 +340,21 @@ test("the phone app shows the same lines", async () => {
     await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
     if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
     assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
+    await say("helper 60000 Look again; note It looks.\nbackground 8000 0 npm run long");
+    const work = phone.getByRole("region", { name: "Background work" });
+    await work.getByRole("button", { name: "2 running" }).click();
+    await work.getByRole("button", { name: /npm run long/ }).click();
+    await phone.getByRole("dialog").getByText("begins").waitFor();
+    await phone.getByRole("button", { name: "Close" }).click();
+    await work.getByRole("button", { name: /Look again/ }).click();
+    await phone.getByRole("dialog").getByText("It looks.").waitFor();
+    assert.equal(await phone.getByRole("button", { name: /^Stop/ }).count(), 0, "this phone may only read");
+    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-behind.png") });
+    await phone.getByRole("button", { name: "Close" }).click();
+    await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click(); // the subagent; a command in the background goes on to its end
+    await work.getByText("1 running").waitFor();
+    await work.waitFor({ state: "hidden" });
+    await phone.getByText("Finished: npm run long").waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
   } finally {
     await phone.close();

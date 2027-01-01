@@ -81,7 +81,7 @@
   <div class="top"><State is={({ working: "working", asks: "asks", done: "done", failed: "failed", stopped: "loose" } as const)[is]} /><h2 class:mono={!e.sub} title={name}>{name}</h2><small class:bad={is === "failed"}>{says}</small>
     {#if going && e.sub?.canStop}<button class="stop" disabled={stopping} onclick={stop}>{stopping ? "Stopping" : "Stop"}</button>{/if}</div>
   {#if !e.sub}
-    <div class="cmd"><code>{command}</code><button class="icon" aria-label="Copy the command" title="Copy the command" onclick={() => copy(command)}><i aria-hidden="true" class="codicon codicon-copy"></i></button>{#if lines.length}<button class="icon" aria-label="Copy the output" title="Copy the output" onclick={() => copy(text)}><i aria-hidden="true" class="codicon codicon-output"></i></button>{/if}</div>
+    <div class="cmd"><code>{command}</code><button class="icon" aria-label="Copy the command" title="Copy the command" onclick={() => copy(command)}><i aria-hidden="true" class="codicon codicon-copy"></i></button>{#if lines.length}<button class="icon" aria-label="Copy the output" title="Copy the output" onclick={() => copy(text)}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}</div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="out" role="region" aria-label="What it prints" tabindex="0" bind:this={box} onscroll={() => (atEnd = box!.scrollTop + box!.clientHeight > box!.scrollHeight - 24)}>
       {#if cut}<p class="none">Only the end shows. The rest is longer than weft keeps.</p>{/if}
