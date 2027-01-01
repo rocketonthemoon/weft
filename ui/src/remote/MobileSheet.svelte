@@ -1,6 +1,8 @@
 <script lang="ts">
   // Bottom-sheet modal for mobile weft remote, matching ui/src/live/Sheet.svelte chrome.
   import type { Snippet } from "svelte";
+  import { slide } from "../live/motion.ts";
+  import { overlay } from "./move.ts";
 
   let {
     label,
@@ -16,21 +18,26 @@
     children: Snippet;
   } = $props();
 
-  function setup(node: HTMLDialogElement) {
+  const setup = (node: HTMLDialogElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
+    if (node.matches(":popover-open")) node.hidePopover();
+    node.removeAttribute("popover");
     node.showModal();
     const first =
       node.querySelector<HTMLElement>(":checked, [data-first]") ??
       node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
       node.querySelector<HTMLElement>("button:not(:disabled)");
     first?.focus();
-    return {
-      destroy() {
-        node.close();
-        if (before?.isConnected) before.focus();
-      },
+    return () => {
+      node.close();
+      if (!node.isConnected) { if (before?.isConnected) before.focus(); return; }
+      // It slides away over the rest, which can be used already.
+      node.inert = true;
+      node.setAttribute("popover", "manual");
+      node.showPopover?.();
+      if (before?.isConnected) before.focus();
     };
-  }
+  });
 
   function onBackdropClick(e: MouseEvent) {
     if (e.target === e.currentTarget) onclose();
@@ -41,6 +48,7 @@
   class="sheet"
   aria-label={label}
   use:setup
+  transition:slide={{ from: "below" }}
   onclick={onBackdropClick}
   oncancel={(e) => {
     e.preventDefault();
@@ -94,6 +102,11 @@
 
   .sheet::backdrop {
     background: var(--scrim);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet::backdrop { animation: shade 0.22s ease-out; }
+    .sheet:global(.going)::backdrop { animation: shade 0.22s ease-in reverse both; }
   }
 
   .sheet-body {

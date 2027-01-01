@@ -789,6 +789,17 @@ agents change, as this is also what Undo is made of.
 is at the bottom. The canvas goes on below them, so no page loads again. What is chosen for the canvas (a page, a layer, a result on a
 page) brings it to the front; what an agent does there does not. The text of a design has a tab only while its code is shown.
 
+## One cloth
+
+All of weft is one surface with lines through the whole window, and what changes glides (`motion.ts`).
+
+- **The layout is final at once, only the picture glides there.** So nothing waits for a movement, and each one can turn round halfway.
+- Panes and the terminal come from behind their edge, and the canvas glides along. The strip over what is chosen slides to what is chosen next.
+- A pane that is on its way out is `inert`: it can't be clicked, and a screen reader passes over it.
+- With "reduce motion" on the computer, and while an edge is dragged, nothing glides.
+- **On the phone** (`ui/src/remote/move.ts`) a screen pulls the next one in, by a view transition. A sheet and the menu slide, and give the focus
+  back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time.
+
 ## The tools on the canvas
 
 Use the app (V), Choose an element (S), Move the canvas (H) and Comment (C). The first three stay until another one is chosen;

@@ -9,15 +9,15 @@
   --ink-3: #a6a6a3;
   --off: #8c8c89;
   --panel: #131313;
-  --bg: #191919;
+  --bg: #131313;
   --field: #0b0b0b;
   --well: #0b0b0b;
   --raised: #1f1f1f;
   --over: #2e2e2e;
-  --table: #383838;
+  --table: #131313;
   --line: #2e2e2e;
   --line-2: #505050;
-  --rib: #505050;
+  --rib: #454545;
   --edge: #7a7a7a;
   --edge-2: #8e8e8c;
   --edge-3: #9a9a98;
@@ -126,6 +126,26 @@ button:disabled {
   button:active:enabled {
     transform: none;
   }
+}
+
+/* One screen pulls the next one in, as one cloth (move.ts). */
+@keyframes shade { from { opacity: 0; } }
+@keyframes unfold { from { opacity: 0; translate: 0 -4px; } }
+@keyframes to-left { to { translate: -100% 0; } }
+@keyframes from-right { from { translate: 100% 0; } }
+@keyframes to-right { to { translate: 100% 0; } }
+@keyframes from-left { from { translate: -100% 0; } }
+::view-transition { pointer-events: none; }
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+[data-pull="on"]::view-transition-old(root) { animation: to-left 0.26s cubic-bezier(0.2, 0, 0, 1) both; }
+[data-pull="on"]::view-transition-new(root) { animation: from-right 0.26s cubic-bezier(0.2, 0, 0, 1) both; }
+[data-pull="back"]::view-transition-old(root) { animation: to-right 0.26s cubic-bezier(0.2, 0, 0, 1) both; }
+[data-pull="back"]::view-transition-new(root) { animation: from-left 0.26s cubic-bezier(0.2, 0, 0, 1) both; }
+@media (prefers-reduced-motion: no-preference) {
+  .fold-steps, .tool-part { animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); }
 }
 
 ::-webkit-scrollbar {

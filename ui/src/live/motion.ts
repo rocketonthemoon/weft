@@ -6,13 +6,13 @@ import { cubicOut } from "svelte/easing";
 export const TIME = 220;
 const EASE = "cubic-bezier(0.2, 0, 0, 1)";
 /** Who asked the computer for less motion gets none, and who drags an edge moves it by hand. */
-const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("sizing");
+export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("sizing");
 
 /** A pane that comes and goes over an edge of the window. It can turn round on its way. */
-export const slide = (_: Element, { from, now = false }: { from: "right" | "below"; now?: boolean }) => ({
+export const slide = (_: Element, { from, now = false }: { from: "left" | "right" | "below"; now?: boolean }) => ({
   duration: now || still() ? 0 : TIME,
   easing: cubicOut,
-  css: (_t: number, u: number) => `translate: ${from === "right" ? `${u * 100}% 0` : `0 ${u * 100}%`}`,
+  css: (_t: number, u: number) => `translate: ${from === "below" ? `0 ${u * 100}%` : `${from === "left" ? -u * 100 : u * 100}% 0`}`,
 });
 
 const moving = new WeakMap<Element, Animation>();
