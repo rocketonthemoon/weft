@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -25,7 +26,12 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	of := "" // the subagent that this is from
+	if t.subs[string(n.SessionId)] != nil {
+		of = string(n.SessionId)
+	}
 	switch {
+	case of != "": // its settings are not those of the thread
 	case u.AvailableCommandsUpdate != nil:
 		t.head.Commands = []Command{}
 		for _, x := range u.AvailableCommandsUpdate.AvailableCommands {
@@ -57,23 +63,60 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		}
 	case u.UsageUpdate != nil:
 		t.head.Used, t.head.Size = u.UsageUpdate.Used, u.UsageUpdate.Size
+		if u.UsageUpdate.Cost != nil { // agents tell what it cost once they are done
+			t.heardFrom(true)
+		}
 		m.headChanged(t)
 	}
 	if t.replay { // the agent tells an old thread again; weft has its own copy
 		return nil
 	}
-	defer m.hand(t)
+	if of == "" {
+		if (!t.inTurn || t.stopping) && time.Now().Before(t.hush) && (u.AgentMessageChunk != nil || u.AgentThoughtChunk != nil || u.ToolCall != nil) {
+			// It would go on by itself, because its subagents were stopped. The person stopped it too.
+			if p := t.proc; p != nil && time.Since(t.hushed) > time.Second {
+				t.hushed = time.Now()
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					_ = p.conn.Cancel(ctx, acp.CancelNotification{SessionId: n.SessionId})
+				}()
+			}
+			return nil
+		}
+		defer m.hand(t)
+		if u.AgentMessageChunk != nil || u.AgentThoughtChunk != nil || u.ToolCall != nil {
+			if !t.open || u.ToolCall != nil || !t.saying(u) { // not within a sentence
+				m.tellOver(t)
+			}
+			if t.heardFrom(false); !t.inTurn && time.Since(t.backAt) < 2*time.Minute { // it took longer to begin
+				m.goesOn(t, "The agent goes on by itself")
+			}
+		}
+	}
 	switch {
+	case u.SubagentUpdate != nil:
+		m.subagent(t, of, u.SubagentUpdate)
+	case u.SessionMessage != nil:
+		if of != "" {
+			m.letter(t, of, u.SessionMessage)
+		}
 	case u.AgentMessageChunk != nil:
-		m.hears(t, chunkOf(u.AgentMessageChunk.MessageId), false)
-		m.say(t, "text", u.AgentMessageChunk.Content)
+		if of == "" {
+			m.hears(t, chunkOf(u.AgentMessageChunk.MessageId), false)
+		}
+		m.say(t, of, "text", u.AgentMessageChunk.Content)
 	case u.AgentThoughtChunk != nil:
-		m.hears(t, "", false)
-		m.say(t, "thought", u.AgentThoughtChunk.Content)
+		if of == "" {
+			m.hears(t, "", false)
+		}
+		m.say(t, of, "thought", u.AgentThoughtChunk.Content)
 	case u.ToolCall != nil:
 		x := u.ToolCall
-		m.hears(t, "", true)
-		e := t.tool(string(x.ToolCallId))
+		if of == "" {
+			m.hears(t, "", true)
+		}
+		e := t.tool(of, string(x.ToolCallId))
 		set := acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: acp.PatchSet(x.Title)}
 		if x.Kind != "" {
 			set.Kind = acp.PatchSet(x.Kind)
@@ -95,14 +138,24 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		m.entryChanged(t, e)
 	case u.ToolCallUpdate != nil:
 		x := u.ToolCallUpdate
-		e := t.tool(string(x.ToolCallId))
+		meta, _ := x.Meta.Value()
+		e := t.behind(of, string(x.ToolCallId))
+		if e != nil && e.Tool.Status == "completed" { // it goes on after its turn
+			if m.prints(t, e, meta) {
+				m.goesOn(t, e.Tool.ended())
+				m.save(t)
+			}
+			return nil
+		}
+		e = t.tool(of, string(x.ToolCallId))
+		m.prints(t, e, meta)
 		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations, RawInput: x.RawInput}, diffs)
 		m.looked(t, e, seen)
 		m.entryChanged(t, e)
 	case u.Plan != nil:
-		e := t.last("plan")
+		e := t.last(of, "plan")
 		if e == nil {
-			e = t.add(&Entry{Type: "plan"})
+			e = t.add(&Entry{Type: "plan", Of: of})
 		}
 		e.Plan = nil
 		for _, p := range u.Plan.Entries {
@@ -120,7 +173,7 @@ const (
 
 var tooLongBytes = []byte(tooLong)
 
-func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
+func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
 	text := ""
 	var img *Image
 	switch {
@@ -134,13 +187,19 @@ func (m *Manager) say(t *thread, kind string, b acp.ContentBlock) {
 		return
 	}
 	var e *Entry
-	if n := len(t.entries); n > 0 && t.entries[n-1].Type == kind {
-		e = t.entries[n-1]
-	} else {
+	for _, x := range slices.Backward(t.entries) { // others can work at the same time
+		if x.Of == of && x.Sub == nil {
+			if x.Type == kind {
+				e = x
+			}
+			break
+		}
+	}
+	if e == nil {
 		if text == "" && img == nil {
 			return
 		}
-		e = t.add(&Entry{Type: kind})
+		e = t.add(&Entry{Type: kind, Of: of})
 	}
 	if text != "" {
 		if len(e.textBuf) == 0 && e.Text != "" {
@@ -262,7 +321,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if x.Kind == "execute" && x.Command != "" && bareKinds[strings.ToLower(x.Title)] == "execute" {
 		x.Title = x.Command
 	}
-	if v, ok := u.Status.Value(); ok && v != "pending" && v != "in_progress" && slices.Contains([]string{"pending", "in_progress", "rejected"}, x.Status) {
+	if v, ok := u.Status.Value(); ok && v != "pending" && v != "in_progress" && slices.Contains([]string{"pending", "in_progress", "rejected"}, x.Status) && e.Of == "" {
 		t.stepped(x)
 	}
 	if v, ok := u.Status.Value(); ok && x.Status != "rejected" {
@@ -274,6 +333,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		}
 		if e.Ended = 0; x.Status != "pending" && x.Status != "in_progress" {
 			e.Ended = now()
+		}
+		if x.Back == backRuns {
+			e.Ended = 0
 		}
 	}
 	if v, ok := u.Locations.Value(); ok {
@@ -395,9 +457,9 @@ func (t *thread) add(e *Entry) *Entry {
 }
 
 // last returns the last entry of a type since the last request.
-func (t *thread) last(kind string) *Entry {
+func (t *thread) last(of, kind string) *Entry {
 	for _, e := range slices.Backward(t.entries) {
-		if e.Type == kind {
+		if e.Type == kind && e.Of == of {
 			return e
 		}
 		if e.Type == "user" && !e.Midway {
@@ -407,16 +469,38 @@ func (t *thread) last(kind string) *Entry {
 	return nil
 }
 
-func (t *thread) tool(id string) *Entry {
+// behind is a command in the background that runs.
+func (t *thread) behind(of, id string) *Entry {
 	for _, e := range slices.Backward(t.entries) {
-		if e.Tool != nil && e.Tool.ID == id {
+		if e.Of == of && e.Tool != nil && e.Tool.ID == id && e.Tool.Back == backRuns {
 			return e
 		}
-		if e.Type == "user" && !e.Midway {
+	}
+	return nil
+}
+
+// ended says how something behind the talk ended.
+func (x *Tool) ended() string {
+	name := short(strings.SplitN(x.Title, "\n", 2)[0])
+	switch {
+	case x.Back == backFailed || x.Back == "" && x.Status == "failed":
+		return "Failed: " + name
+	case x.Back == backStopped || x.Back == "" && x.Status == "stopped":
+		return "Stopped: " + name
+	}
+	return "Finished: " + name
+}
+
+func (t *thread) tool(of, id string) *Entry {
+	for _, e := range slices.Backward(t.entries) {
+		if e.Of == of && e.Tool != nil && e.Tool.ID == id {
+			return e
+		}
+		if of == "" && e.Type == "user" && !e.Midway {
 			break
 		}
 	}
-	return t.add(&Entry{Type: "tool", Tool: &Tool{ID: id, Kind: "other", Status: "pending"}})
+	return t.add(&Entry{Type: "tool", Of: of, Tool: &Tool{ID: id, Kind: "other", Status: "pending"}})
 }
 
 // setOptions keeps a mode that came the old way when the agent sends its other options.

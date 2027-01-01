@@ -3,7 +3,8 @@
   import { setContext, untrack } from "svelte";
   import Says from "../live/Says.svelte";
   import { extractQuickChoices } from "../live/markdown.ts";
-  import type { Entry, Tool } from "../live/agentTypes.ts";
+  import type { Entry, Thread, Tool } from "../live/agentTypes.ts";
+  import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { gave, helps, input, now, rows, step, together } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
@@ -23,6 +24,7 @@
     sendThreadMessage,
     setThreadAccess,
     setThreadOption,
+    stopSub,
     stopThread,
     uploadExternalFile,
     type ConnState,
@@ -37,6 +39,7 @@
     type RemoteThreadSummary,
     type SubagentSummary,
   } from "./api.ts";
+  import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageButton from "./UsageButton.svelte";
@@ -70,7 +73,7 @@
 
   let {
     thread,
-    entries,
+    entries: every,
     gates,
     parent = null,
     children = [],
@@ -202,6 +205,9 @@
   let docCopied = $state(false);
   let docCopyTimer = 0;
   let sendingQuick = $state(false);
+
+  /** The talk itself. What a subagent does is in its own sheet, and what it asks is among the questions. */
+  const entries = $derived(every.some((e) => e.of) ? every.filter((e) => !e.of) : every);
 
   const threadDiffPaths = $derived.by(() => {
     const set = new Set<string>();
@@ -703,29 +709,34 @@
     }[thread.status] ?? thread.status,
   );
 
-  const childAsking = $derived(
-    children.filter((c) => c.status === "asking" || c.status === "signin" || (c.pendingGates ?? 0) > 0),
-  );
-  const childWorking = $derived(
-    children.filter((c) => c.status === "working" || c.status === "starting" || c.status === "checking"),
-  );
-  const childBroken = $derived(children.filter((c) => c.status === "broken" || c.status === "failed"));
-  const subagentsAggregateStatus = $derived(
-    childAsking.length > 0
-      ? "asking"
-      : childWorking.length > 0
-        ? "working"
-        : childBroken.length > 0
-          ? "broken"
-          : "idle",
-  );
-  const subagentsSummary = $derived.by(() => {
-    const parts = [String(children.length)];
-    if (childAsking.length > 0) parts.push(`${childAsking.length} asking`);
-    else if (childWorking.length > 0) parts.push(`${childWorking.length} working`);
-    return parts.join(" · ");
+  // The same list as in weft's window: subagents, commands in the background, and agents that this one gave work to.
+  const work = $derived.by(() => {
+    const helpers = children.map(
+      (c) => ({ ...c, title: c.title || "", status: (c.pendingGates ?? 0) > 0 ? "asking" : c.status, scope: undefined }) as unknown as Thread,
+    );
+    const list = behind(every as unknown as Entry[], helpers, (x) => agentLabel(x.agent) || "Subagent");
+    return list.some((w) => w.thread || runs(w)) ? list : [];
   });
-  const visibleChildren = $derived(subagentsOpen ? children : childAsking);
+  const workGoing = $derived(work.filter(runs));
+  const workAsks = $derived(work.filter((w) => w.is === "asks").length);
+  const workStatus = $derived(workAsks ? "asking" : workGoing.length ? "working" : work.some((w) => w.is === "failed") ? "failed" : "idle");
+  const workShown = $derived(subagentsOpen ? [...workGoing, ...work.filter((w) => !runs(w))] : work.filter((w) => w.is === "asks"));
+  const workTime = (w: Work) => (!w.began ? "" : took(Math.max(0, w.ended ? w.ended - w.began : Math.floor((workNow - w.began) / 1000) * 1000)));
+  let workNow = $state(Date.now());
+  const workTicks = $derived(subagentsOpen && workGoing.some((w) => w.began));
+  $effect(() => {
+    if (!workTicks) return;
+    workNow = Date.now();
+    const id = setInterval(() => (workNow = Date.now()), 1000);
+    return () => clearInterval(id);
+  });
+  let behindId = $state<number | null>(null);
+  const behindOne = $derived(behindId === null ? undefined : every.find((e) => e.id === behindId));
+
+  function openWork(w: Work) {
+    if (w.thread) onopenThread?.(w.thread.id);
+    else behindId = w.entry!.id;
+  }
 
   function agentLabel(id?: string): string {
     if (!id) return "";
@@ -1251,6 +1262,7 @@
         copiedEntryId = null;
         closeFilePicker();
         subagentsOpen = false;
+        behindId = null;
         lastCount = 0;
         lastGateCount = 0;
         streamNearBottom = true;
@@ -1908,13 +1920,16 @@
     }
   }
 
-  async function handleStopChild(childId: string) {
+  async function handleStopChild(childId: string, sub?: string) {
     const targetId = thread.id;
     if (!canApprove || stoppingChild[childId]) return;
     stoppingChild = { ...stoppingChild, [childId]: true };
     sendError = "";
     try {
-      if (onstopChild) {
+      if (sub) {
+        await stopSub(targetId, sub);
+        onrefresh();
+      } else if (onstopChild) {
         await onstopChild(childId);
       } else {
         await stopThread(childId);
@@ -2365,9 +2380,6 @@
     openThoughts = { ...openThoughts, [id]: !openThoughts[id] };
   }
 
-  function isChildActive(status: string): boolean {
-    return status === "working" || status === "starting" || status === "checking" || status === "asking";
-  }
 
   const toolKindIcons: Record<string, string> = {
     read: "eye",
@@ -2525,7 +2537,9 @@
         </div>
       {:else}
       {@const entry = row as unknown as RemoteEntry}
-      {#if entry.type === "user"}
+      {#if entry.auto === "woke"}
+        <p class="on-thread woke"><StatusDot status={/^Failed/.test(entry.text ?? "") ? "failed" : /^Stopped/.test(entry.text ?? "") ? "loose" : "idle"} label="" /><span>{entry.text}</span></p>
+      {:else if entry.type === "user"}
         <article class="request">
           <span class="sr">You</span>
           {#if entry.text}
@@ -2836,54 +2850,41 @@
     {/if}
   </main>
 
-  <!-- Collapsible Subagents dock directly above composer -->
-  {#if children.length > 0}
-    <section class="subagents-dock" aria-label="Subagents">
+  <!-- What goes on behind the talk, directly above the composer -->
+  {#if work.length > 0}
+    <section class="subagents-dock" aria-label="Background work">
       <button
         class="subagents-head"
         type="button"
         aria-expanded={subagentsOpen}
         onclick={() => (subagentsOpen = !subagentsOpen)}
       >
-        <StatusDot status={subagentsAggregateStatus} />
-        <span class="subagents-title">Subagents</span>
-        <span class="subagents-sum mono">{subagentsSummary}</span>
+        <StatusDot status={workStatus} />
+        <span class="subagents-title">{summary(work)}</span>
+        <span class="subagents-sum">{workAsks ? `${workAsks} ${workAsks === 1 ? "asks" : "ask"} you` : workGoing.length && work.length > workGoing.length ? `${work.length - workGoing.length} done` : ""}</span>
         <i aria-hidden="true" class="codicon codicon-chevron-{subagentsOpen ? 'down' : 'up'}"></i>
       </button>
 
-      {#if visibleChildren.length > 0}
+      {#if workShown.length > 0}
         <ul class="subagents-list">
-          {#each visibleChildren as child (child.id)}
-            {@const active = isChildActive(child.status)}
+          {#each workShown as w (w.key)}
             <li class="subagent-item">
-              <button
-                class="subagent-row"
-                type="button"
-                onclick={() => onopenThread?.(child.id)}
-                disabled={!onopenThread}
-              >
-                <StatusDot status={child.status} />
+              <button class="subagent-row" type="button" onclick={() => openWork(w)} disabled={!!w.thread && !onopenThread}>
+                <StatusDot status={{ working: "working", asks: "asking", done: "idle", failed: "failed", stopped: "loose" }[w.is]} label={w.is} />
                 <div class="subagent-main">
-                  <span class="subagent-name" title={child.title || agentLabel(child.agent) || "Subagent"}>
-                    {child.title || agentLabel(child.agent) || "Subagent"}
-                  </span>
-                  {#if child.focus || child.goal || child.by}
-                    <span class="subagent-sub" title={child.focus || child.goal || child.by}>
-                      {child.focus || child.goal || child.by}
-                    </span>
-                  {/if}
+                  <span class="subagent-name" class:mono={w.group === "command"}>{w.name}</span>
+                  {#if w.thread?.focus}<span class="subagent-sub">{w.thread.focus}</span>{/if}
                 </div>
-                {#if (child.pendingGates ?? 0) > 0}
-                  <span class="pill warn">Asking</span>
-                {/if}
+                {#if w.is === "asks"}<span class="pill warn">Asking</span>{:else if w.is === "failed"}<span class="tool-bad">Failed</span>{/if}
+                {#if workTime(w)}<span class="subagent-time">{workTime(w)}</span>{/if}
               </button>
-              {#if active && canApprove}
+              {#if w.stops && canApprove}
                 <button
                   class="icon-btn subagent-stop"
                   type="button"
-                  aria-label="Stop {child.title || 'subagent'}"
-                  disabled={!!stoppingChild[child.id]}
-                  onclick={() => handleStopChild(child.id)}
+                  aria-label="Stop {w.name}"
+                  disabled={!!stoppingChild[w.key]}
+                  onclick={() => handleStopChild(w.key, w.entry?.sub?.id)}
                 >
                   <i aria-hidden="true" class="codicon codicon-debug-stop"></i>
                 </button>
@@ -3634,7 +3635,8 @@
         {@const it = step(as)}
         {@const key = at + entry.id}
         {@const isOpen = !!openTools[key]}
-        {@const busy = t.status === "in_progress" || t.status === "pending"}
+        {@const goes = !!entry.sub || !!t.back}
+        {@const busy = t.back ? t.back === "running" : t.status === "in_progress" || t.status === "pending"}
         {@const runs = t.kind === "execute" || !!t.command}
         {@const got = runs ? t.command || t.title || "" : Object.keys(t.input ?? {}).length > 1 || !it.what ? input(as) : ""}
         {@const output = gave(t.output)}
@@ -3644,18 +3646,20 @@
           <button
             class="tool-head"
             type="button"
-            aria-expanded={hasDetails ? isOpen : undefined}
-            disabled={!hasDetails}
-            onclick={() => toggleTool(key)}
+            aria-expanded={hasDetails && !goes ? isOpen : undefined}
+            disabled={!hasDetails && !goes}
+            onclick={() => (goes ? (behindId = entry.id) : toggleTool(key))}
           >
             <i aria-hidden="true" class="codicon codicon-{toolIcon(as)}"></i>
-            <span class="tool-title">{it.did} <span class="tool-what" class:mono={it.code}>{it.what.split("\n")[0]}</span></span>
-            {#if t.status === "failed" || t.status === "rejected" || t.status === "stopped"}
+            <span class="tool-title">{it.did} <span class="tool-what" class:goes class:mono={it.code}>{it.what.split("\n")[0]}</span></span>
+            {#if t.back === "failed" || t.back === "stopped"}
+              <span class="tool-bad">{t.back === "failed" ? "Failed" : "Stopped"}</span>
+            {:else if t.status === "failed" || t.status === "rejected" || t.status === "stopped"}
               <span class="tool-bad">{{ failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[t.status]}</span>
-            {:else if busy && isWorking}
+            {:else if busy && (isWorking || goes)}
               <StatusDot status="working" label="Running" />
             {/if}
-            {#if hasDetails}
+            {#if hasDetails && !goes}
               <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'} chev"></i>
             {/if}
           </button>
@@ -3987,6 +3991,23 @@
       </div>
     </div>
   </MobileSheet>
+{/if}
+
+{#if behindOne}
+  {#key behindOne.id}
+    <BehindSheet
+      thread={thread.id}
+      entry={behindOne}
+      steps={behindOne.sub ? every.filter((e) => e.of === behindOne.sub!.id) : []}
+      by={activeAgentLabel}
+      canStop={canApprove}
+      stopping={!!stoppingChild[`entry ${behindOne.id}`]}
+      onstop={() => handleStopChild(`entry ${behindOne.id}`, behindOne.sub?.id)}
+      onclose={() => (behindId = null)}
+      onopen={(e) => (behindId = e.id)}
+      {oneStep}
+    />
+  {/key}
 {/if}
 
 {#if docSheet}
@@ -5800,6 +5821,37 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .subagent-time {
+    flex: none;
+    color: var(--ink-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .woke {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    padding: 6px 4px;
+    color: var(--ink-3);
+    font-size: 13px;
+  }
+
+  .woke span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tool-what.goes {
+    color: var(--ink-hi);
+    text-decoration: underline;
+    text-decoration-color: var(--edge-2);
+    text-underline-offset: 3px;
   }
 
   .subagent-stop {

@@ -608,6 +608,19 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
   resume and clear are beside the goal, and as `/goal pause`, `/goal resume`, `/goal clear`.
 - After weft was closed a goal is paused until the person goes on.
 
+## What goes on behind the talk
+
+- **One list above the message box**: the agent's own subagents, commands that it runs in the background, and other agents that it gave work to. Each has
+  its state and its time. The list folds, and goes away when nothing runs any more. The talk keeps every entry, with "Stopped" or "Failed" if it was so.
+- **A click opens one in a tab beside the canvas**: a command with its output while it runs, a subagent with its task, each of its steps and its report.
+  In the phone app it opens as a sheet, from the same code (`behind.ts`).
+- **A subagent's steps are not in the talk.** What it asks is, as any other question, and the list says "asks you".
+- **The agent goes on by itself** when one of them ends ("Finished: npm test"). That is a turn like any other: it can ask, it can be stopped, and what it
+  changes can be undone. Nobody's message waits for a subagent.
+- **Stop** in the list ends one subagent. Stop at the message box ends the agent and all of its subagents, and what it would still say about that is not
+  shown. A command in the background can't be stopped alone: the protocol has nothing for it, so there is no button that does nothing.
+- This comes from the protocol (`subagent_update`, `session_message`, the output of terminals). An agent that tells nothing of it shows nothing.
+
 ## What an agent did, and what is left
 
 - **Steps in a row are one line**, as in Claude Code: "Ran 3 commands, read a file, took a picture, 3 more steps". While the agent works, the line says

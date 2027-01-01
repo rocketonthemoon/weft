@@ -1010,6 +1010,8 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
+	mux.HandleFunc("GET /remote/api/thread/printed", m.handlePrinted)
+	mux.HandleFunc("POST /remote/api/thread/stop-sub", m.handleStopSub)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
 	mux.HandleFunc("POST /remote/api/thread/stop", m.handleThreadStop)
 	mux.HandleFunc("POST /remote/api/thread/usage", m.handleThreadUsage)
@@ -1719,6 +1721,49 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = m.cfg.Store.ExpireRemoteNoncesForEntry(r.Context(), rec.ThreadID, rec.EntryID, nowMS)
 	m.audit.Record(r.Context(), dev.Label, "gate/answer", fmt.Sprintf("%s#%d", rec.ThreadID, rec.EntryID), "ok", rec.ChoiceID)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handlePrinted(w http.ResponseWriter, r *http.Request) {
+	if _, ok := m.authDevice(w, r, ScopeRead, false, false); !ok {
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	entry, err := strconv.Atoi(r.URL.Query().Get("entry"))
+	if id == "" || err != nil {
+		writeErr(w, http.StatusBadRequest, "Missing thread or step.")
+		return
+	}
+	m.mu.Lock()
+	redact := m.prefs.RedactSecrets
+	m.mu.Unlock()
+	text, err := m.cfg.Host.Printed(r.Context(), id, entry, redact)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+func (m *Manager) handleStopSub(w http.ResponseWriter, r *http.Request) {
+	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID  string `json:"id"`
+		Sub string `json:"sub"`
+	}
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Sub == "" {
+		writeErr(w, http.StatusBadRequest, "Missing thread or subagent.")
+		return
+	}
+	if err := m.cfg.Host.StopSub(r.Context(), in.ID, in.Sub); err != nil {
+		m.audit.Record(r.Context(), dev.Label, "thread/stop-sub", in.ID, "error", err.Error())
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	m.audit.Record(r.Context(), dev.Label, "thread/stop-sub", in.ID, "ok", "")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -20,7 +20,11 @@ export interface Tool {
   images?: Picture[]; input?: Record<string, unknown>;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
   why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
+  /** How a command in the background is, and with which code it ended. */
+  back?: "running" | "done" | "failed" | "stopped"; code?: number;
 }
+/** A subagent of the agent. canStop: it can be stopped by itself. */
+export interface Sub { id: string; about?: string; task?: string; report?: string; canStop?: boolean }
 /** How one of the project's checks went. before: it failed, as it did before the agent began. */
 export interface Check { name: string; command?: string; dir?: string; status: "running" | "passed" | "failed" | "before" | "stopped" | "offered"; output?: string; ms?: number; fresh?: boolean }
 /** What a turn used, as far as the agent tells it. */
@@ -31,7 +35,7 @@ export interface Pool { poolId: string; label?: string; description?: string; ur
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
   id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean; midway?: boolean /* read while it worked on the one before */;
-  tool?: Tool; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
+  tool?: Tool; sub?: Sub /* it is a subagent; tool says how it goes */; of?: string /* the subagent that did this */; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }
 /** What the agent works towards by itself. checks: it waits until the person lets them run. */

@@ -245,6 +245,9 @@ export interface RemoteToolInfo {
   /** What the agent gave it, and how many pictures it gave back. */
   input?: Record<string, unknown>;
   pictures?: number;
+  /** How a command in the background is, and with which code it ended. */
+  back?: "running" | "done" | "failed" | "stopped";
+  code?: number;
 }
 
 export interface RemoteEntry {
@@ -253,6 +256,11 @@ export interface RemoteEntry {
   type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal" | string;
   text?: string;
   tool?: RemoteToolInfo;
+  /** It is a subagent, and tool says how it goes. */
+  sub?: { id: string; about?: string; task?: string; report?: string; canStop?: boolean };
+  /** The subagent that did this. */
+  of?: string;
+  auto?: string;
   plan?: { text: string; status: string }[];
   checks?: { name: string; status: string; output?: string }[];
   files?: string[];
@@ -487,6 +495,14 @@ export const stopThread = (id: string) =>
     body: { id },
     timeoutMs: 15000,
   });
+
+/** Stops one subagent of an agent. */
+export const stopSub = (id: string, sub: string) =>
+  request<{ ok?: boolean }>("POST", "/remote/api/thread/stop-sub", { body: { id, sub }, timeoutMs: 15000 });
+
+/** What a command in the background printed until now. */
+export const getPrinted = (id: string, entry: number) =>
+  request<{ text: string }>("GET", `/remote/api/thread/printed?id=${encodeURIComponent(id)}&entry=${entry}`, { timeoutMs: 8000 });
 
 export const refreshThreadUsage = (id: string) =>
   request<ThreadUsageResponse>("POST", "/remote/api/thread/usage", {

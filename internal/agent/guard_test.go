@@ -306,7 +306,7 @@ func TestLongAnswerIsCut(t *testing.T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for range 5 {
-		m.say(x, "agent", acp.TextBlock(strings.Repeat("a", 1<<20)))
+		m.say(x, "", "agent", acp.TextBlock(strings.Repeat("a", 1<<20)))
 	}
 	e := x.entries[len(x.entries)-1]
 	if got := e.text(); len(got) != mostSaid+len(tooLong) || !strings.HasSuffix(got, tooLong) {
@@ -514,7 +514,7 @@ func TestWordsOfAUseThatCameBeforeTheAgentToldOfIt(t *testing.T) {
 		b.must((&client{m: b.m, t: th}).SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.StartToolCall(acp.ToolCallId(id), "mcp__weft__page_picture", acp.WithStartStatus(acp.ToolCallStatusInProgress))}))
 		b.m.mu.Lock()
 		defer b.m.mu.Unlock()
-		x := *th.tool(id).Tool
+		x := *th.tool("", id).Tool
 		return &x
 	}
 	b.must(h.May(t.Context(), Wish{Tool: "page_picture", Words: "Take a picture of /liked", Looks: true}))

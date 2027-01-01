@@ -131,7 +131,7 @@ func (m *Manager) goOn(t *thread) {
 		if e.ID <= t.turn {
 			break
 		}
-		if e.Tool != nil && e.Tool.weft != "goal" {
+		if e.Tool != nil && e.Tool.weft != "goal" { // also one of a subagent
 			g.idle = 0
 		}
 	}
