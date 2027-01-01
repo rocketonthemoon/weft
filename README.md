@@ -134,7 +134,7 @@ first; otherwise both stay installed.
 | [`ui/`](ui/) | the interface (Svelte 5) and Remote PWA (`ui/src/remote/`) |
 | [`cmd/weft-core/`](cmd/weft-core/) | the Go program behind the window. It works with files, commands, git, remote and agents |
 | [`internal/`](internal/) | its parts: `live` (what the interface asks for), `remote` (Tailscale Remote PWA server & pairing), `agent`, `gitcli`, `source` (finds the code of an element), `runplan` (how to run a project), `term`, `restore` (undo), `history` (earlier versions), `safe` (writes whole files), `disk` (room that is left), `store` (SQLite), `tools` (what an agent can use in weft), `pdfutil`, `videoutil` |
-| [`docs/live-app-canvas/`](docs/live-app-canvas/) | the plan, the look, and [what can go wrong](docs/live-app-canvas/failures.md) |
+| [`docs/live-app-canvas/`](docs/live-app-canvas/) | [how it works](docs/live-app-canvas/how-it-works.md), the look, and [what can go wrong](docs/live-app-canvas/failures.md) |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on it.
 
