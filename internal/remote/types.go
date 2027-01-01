@@ -345,6 +345,7 @@ type GateView struct {
 	Dir         string        `json:"dir,omitempty"`
 	Path        string        `json:"path,omitempty"`
 	Why         string        `json:"why,omitempty"`
+	Text        string        `json:"text,omitempty"` // what the agent shows with its question, such as a plan
 	Outside     bool          `json:"outside,omitempty"`
 	Words       string        `json:"words"`
 	WordsSHA256 string        `json:"wordsSha256"`

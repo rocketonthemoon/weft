@@ -110,3 +110,16 @@ func TestRemoteForbiddenModeValues(t *testing.T) {
 		t.Fatal("non-mode option should not be blocked by mode filter")
 	}
 }
+
+func TestPhoneShowsThePlanItApproves(t *testing.T) {
+	tool := &agent.Tool{ID: "1", Kind: "switch_mode", Title: "Approve Plan", Output: "# Faster ferry\n1. Cut the list",
+		Choices: []agent.Choice{{ID: "all", Name: "Yes, and bypass permissions", Kind: "allow_always"}, {ID: "yes", Name: "Yes, manually approve edits", Kind: "allow_once"}, {ID: "no", Name: "No, keep planning", Kind: "reject_once"}}}
+	g, ok := buildGateView(1, agent.Head{ID: "t"}, agent.Entry{ID: 2, Type: "tool", Tool: tool}, true)
+	if !ok || g.Text != tool.Output || g.Verb != "switch_mode" || len(g.Choices) != 2 {
+		t.Errorf("%v %+v", ok, g)
+	}
+	tool.Kind, tool.Command, tool.Output = "execute", "npm test", "earlier output"
+	if g, _ = buildGateView(1, agent.Head{}, agent.Entry{Tool: tool}, true); g.Text != "" {
+		t.Errorf("a command shows %q", g.Text)
+	}
+}

@@ -608,6 +608,10 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 	cmd, _ := remote.RedactText(tool.Command, redact)
 	why, _ := remote.RedactText(tool.Why, redact)
 	title, _ := remote.RedactText(tool.Title, redact)
+	text := ""
+	if tool.Command == "" && len(tool.Diffs) == 0 && tool.Question == nil {
+		text, _ = remote.RedactText(tool.Output, redact)
+	}
 
 	// Detect hard-denied remote actions: full access, schedule/settings/disallow/git-trust/agent CRUD, or stdin to existing terminal.
 	forbidden := remote.IsGateActionForbidden(tool.Weft, "", "")
@@ -644,6 +648,7 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 		Dir:         tool.Dir,
 		Path:        pathVal,
 		Why:         why,
+		Text:        text,
 		Outside:     tool.Outside,
 		Words:       words,
 		WordsSHA256: remote.HashWords(rawWords),

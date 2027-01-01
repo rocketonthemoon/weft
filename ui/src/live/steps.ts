@@ -20,6 +20,9 @@ const loads = (t: Tool) => !t.weft && /^ToolSearch\b/.test(t.title);
 /** The agent gave work to one of its own subagents. */
 export const helps = (t: Tool) => t.kind === "subagent" || !t.weft && t.kind === "think" && (typeof t.input?.prompt === "string" || /^Async agent launched/.test(t.output ?? ""));
 
+/** The agent hands files over. The person opens them from the thread. */
+export const hands = (t: Tool) => !t.weft && t.title === "SendUserFile" && !!t.files?.length;
+
 export interface Step { did: string; what: string; code: boolean }
 /** A step in words: what the agent did, and with what. */
 export function step(t: Tool): Step {
@@ -32,6 +35,7 @@ export function step(t: Tool): Step {
   if (helps(t)) return say("Subagent:", t.kind === "subagent" ? "Subagent:" : "Starting a subagent:", t.title, false);
   if (!t.weft && t.title === "SubagentHandback") return say("A subagent reported back", "A subagent reports back");
   if (loads(t)) return say("Loaded tools", "Loading tools");
+  if (hands(t)) return say("Gave you", "Giving you", t.files!.map((f) => f.path).join(", "));
   const bare = (verb: RegExp) => t.title.replace(verb, "").replace(/^`([^`]*)`$/, "$1").trim();
   // What the agent calls it before it says what it is for.
   if (!t.command && /^(terminal|bash|shell)$/i.test(t.title)) return say("Ran a command", "Running a command");
@@ -91,7 +95,7 @@ const works = (e: Entry) => e.tool?.status === "pending" || e.tool?.status === "
 /** The step that runs now, among these. */
 export const now = (list: Entry[]) => list.findLast(works);
 /** Steps that are one line together. What failed, what asks, what changes files and what leaves the project stands by itself. */
-const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !weighs.includes(e.tool.weft ?? ""));
+const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !weighs.includes(e.tool.weft ?? ""));
 
 export interface Fold { id: number; fold: Entry[] }
 /** The end of a turn, with the request that began it and all that was done for it. */

@@ -1789,10 +1789,12 @@
   }
 
   function actionVerb(gate: RemoteGate): string {
-    if (gate.verb) return gate.verb;
-    if (gate.action) return gate.action;
+    if (gate.verb === "switch_mode" && gate.text) return "May it begin with this plan?";
     if (gate.kind === "artifact") return "Proceed with this plan?";
     if (gate.command) return "May it run this command?";
+    if (gate.verb === "read" || gate.verb === "fetch") return "May it read this?";
+    if (gate.verb === "delete") return "May it delete this?";
+    if (gate.verb === "move") return "May it move this?";
     if (gate.path) return "May it change this file?";
     return "May it do this?";
   }
@@ -2775,7 +2777,10 @@
             {/if}
           </div>
 
-          {#if gate.command || gate.path || gate.words || gate.title}
+          {#if gate.text}
+            <div class="gate-shows"><Says text={gate.text} /></div>
+          {/if}
+          {#if gate.command || gate.path || (!gate.text && (gate.words || gate.title))}
             <div class="gate-target mono">
               {#if gate.command}
                 <pre>{gate.command}</pre>
@@ -2805,7 +2810,7 @@
               onclick={() =>
                 handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
             >
-              Reject
+              {gate.text ? rejectChoice.name : "Reject"}
             </button>
             <button
               class="btn btn-primary btn-allow"
@@ -2814,7 +2819,7 @@
               onclick={() =>
                 handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
             >
-              Allow once
+              {gate.text ? allowChoice.name : "Allow once"}
             </button>
           </div>
 
@@ -5452,6 +5457,13 @@
     min-width: 120px;
   }
 
+  .gate-shows {
+    max-height: 46vh;
+    overflow: auto;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--edge);
+  }
   .gate-target {
     background: var(--well);
     border: 1px solid var(--edge-2);

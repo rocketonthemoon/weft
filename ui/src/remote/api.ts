@@ -72,6 +72,8 @@ export interface RemoteGate {
   path?: string;
   dir?: string;
   why?: string;
+  /** What the agent shows with its question, such as a plan. */
+  text?: string;
   outside?: boolean;
   choices?: RemoteChoice[];
   question?: RemoteQuestion;

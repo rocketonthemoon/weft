@@ -144,6 +144,7 @@ type thread struct {
 	checking      *checking // the checks that run now
 	began         time.Time // the last turn
 	endedAt       time.Time
+	tells         bool            // the agent tells when it is done with what it does by itself
 	gitAt         map[int]string  // where git was before each request, since the project was opened
 	kids          map[int]string  // programs that the agent already ran before the turn
 	waitsFor      map[*thread]int // threads that this one waits on in parallel thread_read calls

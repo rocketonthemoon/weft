@@ -196,6 +196,21 @@ func TestACommandInTheBackground(t *testing.T) {
 	}
 }
 
+// A reminder that the agent set for itself comes long after its turn. What it does then is a turn of its own.
+func TestAReminderIsATurnOfItsOwn(t *testing.T) {
+	b := newBench(t, nil)
+	b.start()
+	b.must(b.m.Ask(b.thread, Request{Text: "say It is set.\nremind 3600 Time for tea."}))
+	_, list := b.until(Idle)
+	if got := inOrder(list); !strings.HasSuffix(got, "It is set.") {
+		t.Fatal(got)
+	}
+	_, list = b.waitFor("the reminder", func(h Head, l []Entry) bool { return h.Turns == 2 && h.Status == Idle })
+	if got := inOrder(list); !strings.HasSuffix(got, "It is set. | Time for tea.") && !strings.HasSuffix(got, "The agent goes on by itself | Time for tea.") {
+		t.Error(got)
+	}
+}
+
 func TestOnlyAPlainFileIsRead(t *testing.T) {
 	t.Parallel()
 	d := t.TempDir()
