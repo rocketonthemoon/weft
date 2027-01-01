@@ -137,6 +137,7 @@ test("what was begun before the question came rejects nothing", async () => {
   await box().press("Enter");
   await win.locator(".queued", { hasText: "say later" }).waitFor();
   assert.equal(await asks().count(), 1);
+  await asked(); // the message that waits has moved the question, which takes no click for half a second then
   await asks().getByRole("button", { name: "Allow", exact: true }).click();
   assert.equal(await box().evaluate((b) => b === document.activeElement), true);
   await win.locator(".thread > .says", { hasText: "later" }).waitFor();
