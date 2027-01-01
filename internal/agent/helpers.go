@@ -276,6 +276,7 @@ func (t *thread) told(all bool) string {
 	var out []string
 	for _, e := range t.entries {
 		switch {
+		case e.Of != "" || e.Auto == "woke":
 		case e.Type == "user":
 			if !all {
 				out = nil

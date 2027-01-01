@@ -12,7 +12,7 @@
   import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
 
-  let { tool, by, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onanswer, onallowturn }: { tool: Tool; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
+  let { tool, by, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onopen, onanswer, onallowturn }: { tool: Tool; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; onopen?: () => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
   let picked = $state<string[]>([]);
   let otherText = $state("");
@@ -42,8 +42,9 @@
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
   const icon = $derived(helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const status = $derived(tool.status);
-  const says = $derived(tool.choices?.length ? "" : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
-  const busy = $derived(tool.status === "in_progress" || tool.status === "pending");
+  const says = $derived(tool.choices?.length ? "" : tool.back ? { running: "Running", done: "Done", failed: tool.code ? `Failed with code ${tool.code}` : "Failed", stopped: "Stopped" }[tool.back] : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
+  const busy = $derived(tool.back ? tool.back === "running" : tool.status === "in_progress" || tool.status === "pending");
+  const went = $derived(tool.back ? { running: "in_progress", done: "completed", failed: "failed", stopped: "stopped" }[tool.back] : tool.status);
   const title = $derived(tool.words || (/(?:^|_)ask_question$/i.test(tool.title) || /^tool ask_question\b/i.test(tool.title) ? "Asked a question" : tool.title));
   // Shorten absolute temp/home prefixes in permission cards so the target file stands out.
   const shortCmd = (s: string) => s.replace(/\/private\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, "…/tmp/").replace(/\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, "…/tmp/");
@@ -72,7 +73,8 @@
   let name: HTMLElement | undefined = $state();
   let wide = $state(0);
   const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > name.clientWidth + 1));
-  const opens = $derived(!tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
+  // What goes on behind the talk opens in a tab of its own.
+  const opens = $derived(!onopen && !tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
   const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
 
@@ -231,8 +233,9 @@
         <div class="head" class:whole={isOpen("out") && !it.code}>
           {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
           {:else if read}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="did" class:now={busy}>{it.did}</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line && f.line > 1 ? `:${f.line}` : ""}</button>{/each}
-          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
-          {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if status === "completed" && (it.did || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(status)}>{says}</span>{/if}
+          {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:goes={!!onopen} class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}
+          {#if onopen}<button class="all" aria-label="Open {it.what}, {says}" title="Open {it.what}" onclick={onopen}></button>{/if}
           {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={() => turn("out")}></button>{/if}
         </div>
         {#if opens && isOpen("out")}<div class="behind">{@render behind()}</div>{/if}
@@ -251,6 +254,8 @@
   .head i { flex: none; color: var(--ink-3); font-size: 14px; }
   .plain .name { flex: 0 1 auto; color: var(--ink-3); }
   .plain .name.mono { color: var(--ink-hi); }
+  .plain .name.goes { color: var(--ink-hi); text-decoration: underline var(--edge-2); text-underline-offset: 3px; }
+  .plain .head:hover .name.goes { text-decoration-color: currentColor; }
   .plain .head:hover:enabled .name { color: var(--ink-hi); }
   .plain .more { margin-top: 6px; }
   div.head { position: relative; }

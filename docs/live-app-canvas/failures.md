@@ -147,6 +147,10 @@ design but has no test of its own.
 | A command changes a file that another, finished thread had changed | It belongs to the thread that ran the command, so it is in its review, its checks and its undo | `TestFinishedThreadOwnsNoLaterChange` |
 | An agent sends one message of more than 10 MB, or an answer without an end | The first ends the agent, with the true reason. The second is cut at 2 MB, and says so | `TestMessageThatIsTooLarge`, `TestLongAnswerIsCut` |
 | Many finished threads of tasks and helpers | Their agents end after 10 minutes without work, and start again with a message | `TestAgentsRest` |
+| You press Stop while subagents work | They stop too, and nothing that the agent would say about it comes afterwards | `TestStopOneSubagentOrAll` |
+| You write while a subagent works | Your message does not wait for it | `TestAMessageDoesNotWaitForSubagents` |
+| weft is closed while something runs in the background | It is shown as stopped, and nothing seems to run | `internal/agent/behind_test.go` |
+| An agent names a link, a folder or a huge file as the output of a command | Only a plain file is read, and only its end | `TestOnlyAPlainFileIsRead` |
 | The key of an agent is missing or wrong | Its own words, with a button to its settings. The new key counts from the next message on | `TestChangedSettingsCountAtOnce` |
 
 ## Someone means harm

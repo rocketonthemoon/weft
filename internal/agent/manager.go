@@ -104,65 +104,73 @@ type thread struct {
 	tell    []string                          // what the agent should hear with the next request
 	back    *rejected                         // what the person rejected last, as long as nothing else happened
 
-	link        sync.Mutex // held while connecting
-	proc        *process
-	cancel      context.CancelFunc
-	inTurn      bool
-	ticket      int           // the last ID of a message that waits
-	heard       bool          // the agent said something in this turn, so it can take more
-	deaf        bool          // it takes no more of them in this turn
-	message     string        // the text that it writes, or wrote last in this turn
-	handing     chan struct{} // closes when the agent has said whether it takes a message
-	hurry       bool          // it was stopped for the next message
-	agreed      []agreed      // what the person said yes to in this turn, when the agent asked by itself
-	uses        int           // of weft's tools in this turn
-	early       []early       // uses that the agent has not told of yet
-	turn        int           // the entry of the running request
-	stopping    bool
-	replay      bool
-	refresh     bool
-	ran         bool // a tool ran in this turn that may change files without saying which
-	before      string
-	touched     map[string]bool
-	kept        map[string]restore.Entry // file versions kept during this turn, so look() does not bring them back
-	terminals   map[string]*terminal
-	asked       map[int]chan said
-	queue       []Request
-	unsign      func()    // gives up the sign-in that waits for the browser
-	signSeq     int       // incremented whenever a new SignIn/retry supersedes the old one
-	cut         *work     // the turn that never ended, until ready has looked at it
-	lost        []string  // files that this turn changed and that can't be undone
-	held        *Request  // waits until the person has signed in
-	checking    *checking // the checks that run now
-	began       time.Time // the last turn
-	endedAt     time.Time
-	gitAt       map[int]string  // where git was before each request, since the project was opened
-	kids        map[int]string  // programs that the agent already ran before the turn
-	waitsFor    map[*thread]int // threads that this one waits on in parallel thread_read calls
-	h           *helpState      // helper scope, waitsOn, and isolated worktree state
-	used        *Used           // by this turn
-	waiting     int             // questions that the person has not answered
-	waitFrom    int64
-	waited      int64   // for the person, in this turn
-	failed      []Check // what the last checks found that is new, and what was so before
-	old         []Check
-	ours        map[string]string // checks that this thread broke, and what they said
-	repairing   []Check           // what the agent repairs in this turn
-	halted      []Check           // what did not finish
-	passed      bool              // at least one did
-	lastChecks  []Check           // latest check results for thread_read summary
-	greenTree   string            // snapshot where check_run ran all approved checks green
-	greenSig    string            // enabled-checks signature when greenTree was recorded
-	lastTree    string            // snapshot taken at the end of the turn
-	forGoal     bool              // it is work on the goal
-	auto        bool              // weft began it by itself
-	unchecked   bool              // it changed files since the last checks
-	base        string            // the snapshot before that
-	was         *outcome          // how the checks were before that; nil if nobody knows
-	repairs     int               // how often it tried to repair what the checks found, since the person asked
-	repaired    string            // what they found the last time
-	freely      string            // the mode of the agent before the person wanted to be asked always
-	holds       int               // how often weft put it back into the one that asks, in this turn
+	link          sync.Mutex // held while connecting
+	proc          *process
+	cancel        context.CancelFunc
+	inTurn        bool
+	ticket        int               // the last ID of a message that waits
+	heard         bool              // the agent said something in this turn, so it can take more
+	deaf          bool              // it takes no more of them in this turn
+	message       string            // the text that it writes, or wrote last in this turn
+	handing       chan struct{}     // closes when the agent has said whether it takes a message
+	hurry         bool              // it was stopped for the next message
+	agreed        []agreed          // what the person said yes to in this turn, when the agent asked by itself
+	uses          int               // of weft's tools in this turn
+	early         []early           // uses that the agent has not told of yet
+	subs          map[string]*Entry // its subagents by id, since the agent was started
+	over          []string          // what ended behind the talk, and the thread does not say so yet
+	hushed        time.Time         // when it was told so last
+	hush          time.Time         // until then, what the agent says of its stopped subagents is not wanted
+	backAt        time.Time         // when something behind the talk ended last
+	open          bool              // the agent is in the middle of saying something
+	spoke         time.Time         // when it said something last
+	signAt        time.Time         // when it gave the last sign, also that it is done
+	turn          int               // the entry of the running request
+	stopping      bool
+	replay        bool
+	refresh       bool
+	ran           bool // a tool ran in this turn that may change files without saying which
+	before        string
+	touched       map[string]bool
+	kept          map[string]restore.Entry // file versions kept during this turn, so look() does not bring them back
+	terminals     map[string]*terminal
+	asked         map[int]chan said
+	queue         []Request
+	unsign        func()    // gives up the sign-in that waits for the browser
+	signSeq       int       // incremented whenever a new SignIn/retry supersedes the old one
+	cut           *work     // the turn that never ended, until ready has looked at it
+	lost          []string  // files that this turn changed and that can't be undone
+	held          *Request  // waits until the person has signed in
+	checking      *checking // the checks that run now
+	began         time.Time // the last turn
+	endedAt       time.Time
+	gitAt         map[int]string  // where git was before each request, since the project was opened
+	kids          map[int]string  // programs that the agent already ran before the turn
+	waitsFor      map[*thread]int // threads that this one waits on in parallel thread_read calls
+	h             *helpState      // helper scope, waitsOn, and isolated worktree state
+	used          *Used           // by this turn
+	waiting       int             // questions that the person has not answered
+	waitFrom      int64
+	waited        int64   // for the person, in this turn
+	failed        []Check // what the last checks found that is new, and what was so before
+	old           []Check
+	ours          map[string]string // checks that this thread broke, and what they said
+	repairing     []Check           // what the agent repairs in this turn
+	halted        []Check           // what did not finish
+	passed        bool              // at least one did
+	lastChecks    []Check           // latest check results for thread_read summary
+	greenTree     string            // snapshot where check_run ran all approved checks green
+	greenSig      string            // enabled-checks signature when greenTree was recorded
+	lastTree      string            // snapshot taken at the end of the turn
+	forGoal       bool              // it is work on the goal
+	auto          bool              // weft began it by itself
+	unchecked     bool              // it changed files since the last checks
+	base          string            // the snapshot before that
+	was           *outcome          // how the checks were before that; nil if nobody knows
+	repairs       int               // how often it tried to repair what the checks found, since the person asked
+	repaired      string            // what they found the last time
+	freely        string            // the mode of the agent before the person wanted to be asked always
+	holds         int               // how often weft put it back into the one that asks, in this turn
 	key           string            // the running agent uses weft's tools with it
 	introduced    bool              // whether this ACP session received weft's capability briefing
 	titleLocked   bool              // turn 1 title came from the user's request on a turn carrying weftIntro
@@ -187,6 +195,7 @@ type Request struct {
 	Kept   bool     `json:"kept,omitempty"` // it waited when weft was closed or the person pressed Stop: only they send it
 	Now    bool     `json:"now,omitempty"`  // the agent stops for it
 	ID     int      `json:"-"`              // while it waits
+	own    bool     // the agent goes on by itself, so nothing is sent
 	next   bool     // the person wrote it after they pressed Stop, or wants it now
 
 	due     bool   // a step ended since it waits, so the agent gets it
@@ -388,6 +397,13 @@ func (m *Manager) load(t *thread) error {
 			return damaged
 		}
 		e.saved = e.V + 1
+		if e.running() { // it ended with weft
+			if e.saved = 0; e.Sub != nil {
+				e.Tool.Status = "stopped"
+			} else {
+				e.Tool.Back = backStopped
+			}
+		}
 		if e.Type == "checks" && len(e.Checks) == 0 && e.Text == "" { // weft was closed meanwhile
 			e.Checks = []Check{{Status: CheckStopped}}
 		}
@@ -608,6 +624,7 @@ func (m *Manager) connectOnce(t *thread) error {
 			return err
 		}
 		p.rev = rev
+		go func() { <-p.conn.Done(); m.ends(t, p) }()
 		m.mu.Lock()
 		over := m.closed || t.stopping || !t.loaded
 		if !over {
@@ -1217,7 +1234,7 @@ func (m *Manager) begin(t *thread, r Request, e *Entry) {
 		m.busy()
 	}
 	t.head.Failing = nil
-	t.began, t.auto = time.Now(), r.Auto != ""
+	t.began, t.auto, t.hush = time.Now(), r.Auto != "", time.Time{}
 	if t.gitAt == nil {
 		t.gitAt = map[int]string{}
 	}
@@ -1291,6 +1308,9 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	t.head.Stopping, t.head.Halted = false, stopped && !hurry
 	t.head.Turns++
 	for _, e := range t.entries {
+		if sub := t.subs[e.Of]; e.Sub != nil && e.running() || sub != nil && sub.running() { // a subagent goes on
+			continue
+		}
 		if e.Tool != nil && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
 			e.Tool.Status = "failed"
 			if stopped {
@@ -1300,6 +1320,9 @@ func (m *Manager) runTurn(t *thread, r Request) {
 			m.entryChanged(t, e)
 		}
 	}
+	if !stopped {
+		m.tellOver(t)
+	}
 	m.timed(t)
 	m.printOut(t)
 	for id, x := range t.terminals {
@@ -1308,6 +1331,8 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	}
 	if stopped {
 		err = nil
+		t.over = nil
+		t.backAt = time.Time{} // what it still says of what was stopped begins nothing
 		if hurry {
 			m.note(t, "Stopped for your next message. Changes that were already made are still there.")
 		} else {
@@ -1374,7 +1399,7 @@ func (m *Manager) runTurn(t *thread, r Request) {
 		m.pause(t, "The agent did not finish its round.")
 		m.nextInQueue(t)
 	case t.head.Status == Idle:
-		if wasIso || !m.checkAfter(t) {
+		if wasIso || t.subsRun() || !m.checkAfter(t) { // its subagents still change files
 			m.goOn(t)
 		}
 	case t.head.Status != SignIn:
@@ -1395,7 +1420,7 @@ func (m *Manager) leftBehind(t *thread, p *process, before map[int]string) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(names) > 0 && !t.inTurn && !m.closed && !closed(p.gone) {
+	if len(names) > 0 && !t.behindRuns() && !t.inTurn && !m.closed && !closed(p.gone) {
 		m.note(t, "The agent started this by itself, and it still runs: "+strings.Join(names, ", ")+". It ends when you close the project.")
 		m.save(t)
 	}
@@ -1413,7 +1438,7 @@ func (m *Manager) Rest(also map[string]bool, idle time.Duration) {
 	var list []cand
 	for _, t := range m.threads {
 		p := t.proc
-		if p == nil || t.head.Parent == "" && !also[t.head.ID] || t.works() || t.head.Status != Idle || time.Since(t.endedAt) < idle || t.endedAt.IsZero() ||
+		if p == nil || t.head.Parent == "" && !also[t.head.ID] || t.works() || t.behindRuns() || t.head.Status != Idle || time.Since(t.endedAt) < idle || t.endedAt.IsZero() ||
 			!p.init.AgentCapabilities.LoadSession && p.init.AgentCapabilities.SessionCapabilities.Resume == nil {
 			continue
 		}
@@ -1457,9 +1482,11 @@ func (m *Manager) renew(t *thread) {
 }
 
 func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
-	m.renew(t)
-	if err := m.connect(t); err != nil {
-		return "", err
+	if !r.own {
+		m.renew(t)
+		if err := m.connect(t); err != nil {
+			return "", err
+		}
 	}
 	m.mu.Lock()
 	iso := m.isolated(t)
@@ -1479,11 +1506,17 @@ func (m *Manager) prompt(t *thread, r Request) (acp.StopReason, error) {
 		t.kids = kids
 		m.mu.Unlock()
 	}
+	if r.own {
+		return "", m.follow(t, true)
+	}
 	reason, err := m.send(t, r)
 	if errors.As(err, new(missed)) { // nothing was done yet
 		if err = m.connect(t); err == nil {
 			reason, err = m.send(t, r)
 		}
+	}
+	if err == nil {
+		err = m.follow(t, false)
 	}
 	return reason, err
 }
@@ -1755,7 +1788,10 @@ func (m *Manager) stop(t *thread) {
 		delete(t.asked, id)
 		close(answer)
 	}
-	p, turn, session := t.proc, t.turn, t.session
+	p, turn, session, subs := t.proc, t.turn, t.session, t.subsToStop()
+	if len(subs) > 0 {
+		t.hush = time.Now().Add(15 * time.Second)
+	}
 	if p == nil || session == "" || t.before == "" && !m.isolated(t) {
 		if t.cancel != nil {
 			t.cancel()
@@ -1766,6 +1802,9 @@ func (m *Manager) stop(t *thread) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = p.conn.Cancel(ctx, acp.CancelNotification{SessionId: acp.SessionId(session)})
+		for _, id := range subs {
+			_ = p.conn.Cancel(ctx, acp.CancelNotification{SessionId: id})
+		}
 	}()
 	time.AfterFunc(8*time.Second, func() {
 		m.mu.Lock()

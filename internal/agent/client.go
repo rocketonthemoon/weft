@@ -264,7 +264,11 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		m.mu.Unlock()
 		return no, nil
 	}
-	e := t.tool(string(r.ToolCall.ToolCallId))
+	of := ""
+	if t.subs[string(r.SessionId)] != nil {
+		of = string(r.SessionId)
+	}
+	e := t.tool(of, string(r.ToolCall.ToolCallId))
 	if t.asked[e.ID] != nil { // the answer to one question must not count for another
 		m.mu.Unlock()
 		return no, nil

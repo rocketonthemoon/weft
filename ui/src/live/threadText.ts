@@ -16,7 +16,7 @@ function lines(h: Hunk): string {
 }
 
 function tool(t: Tool): string {
-  const how = states[t.status];
+  const how = t.back ? { running: "running in the background", done: "", failed: `failed${t.code ? ` with code ${t.code}` : ""}`, stopped: "stopped" }[t.back] : states[t.status];
   const out = [`### ${clean(t.words || t.title || "Step")}${how ? ` (${how})` : ""}`];
   const names = (t.files ?? []).map((f) => `- ${f.path}${f.line ? `, line ${f.line}` : ""}`);
   if (names.length && !t.diffs?.length) out.push(names.join("\n"));
@@ -26,6 +26,7 @@ function tool(t: Tool): string {
 }
 
 function entry(e: Entry): string {
+  if (e.auto === "woke") return `*${clean(e.text ?? "")}*`;
   if (e.type === "user") {
     const out = [`## ${e.auto ? "weft" : e.from ? `${e.from}, another agent` : "You"}`];
     if (e.about) out.push([`About the page ${e.about.page}`, e.about.element && `Element: ${clean(e.about.element)}`, e.about.source && `In the code: ${e.about.source}`].filter(Boolean).map((s) => `- ${s}`).join("\n"));
@@ -38,6 +39,7 @@ function entry(e: Entry): string {
   if (e.type === "plan") return `### Plan\n\n${(e.plan ?? []).map((p) => `- [${p.status === "completed" ? "x" : " "}] ${clean(p.text)}`).join("\n")}`;
   if (e.type === "checks") return `### Checks\n\n${(e.checks ?? []).map((c) => `- ${c.name}: ${c.status === "before" ? "already failed before this change" : c.status}${c.output && c.status === "failed" ? `\n\n${block(c.output)}` : ""}`).join("\n")}`;
   if (e.type === "goal") return `### Goal reached\n\n${e.text ?? ""}`;
+  if (e.sub) return [tool({ ...e.tool!, title: `Subagent: ${e.tool!.title}` }), e.sub.task && `Its task:\n\n${e.sub.task}`, e.sub.report && `What it reported:\n\n${e.sub.report}`].filter(Boolean).join("\n\n");
   if (e.tool) return tool(e.tool);
   if (e.type === "note") return e.text ? `*${clean(e.text)}*` : "";
   return e.text ?? "";

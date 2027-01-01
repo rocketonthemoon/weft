@@ -23,6 +23,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
   (or run `/usage`), and toggle **Ask always**, **Ask for risky**, or **Full access**.
 - **It sees its work.** It can use your running app on the canvas, read its console errors, take pictures, restart it, commit, search the web, or
   delegate work to subagents. You see each step, and a click of yours takes over.
+- **Nothing runs unseen.** Subagents and commands in the background stand in a list above the message box. Open one to follow it live. A subagent can be stopped by itself.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
 - **Queue, interrupt & Send all.** Stack follow-up messages into a dashed queue while an agent works, expand them anytime, stop neutrally, or hit
   **Send all** to drain cleanly.

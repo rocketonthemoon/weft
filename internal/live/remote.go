@@ -758,7 +758,18 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			From:  e.From,
 			Began: e.Began,
 			Ended: e.Ended, Waited: e.Waited, Midway: e.Midway,
-			Files: e.Files,
+			Files: e.Files, Of: e.Of,
+		}
+		if e.Auto == "woke" {
+			ev.Auto = e.Auto
+		}
+		if e.Sub != nil {
+			sub := *e.Sub
+			sub.Task, _ = remote.RedactText(sub.Task, redact)
+			sub.Report, _ = remote.RedactText(sub.Report, redact)
+			if b, merr := json.Marshal(sub); merr == nil {
+				ev.Sub = b
+			}
 		}
 		if len(e.Images) > 0 {
 			ev.ImageCount = len(e.Images)
@@ -994,6 +1005,24 @@ func (h remoteHost) AnswerGate(ctx context.Context, in remote.GateAnswerInput) e
 		}
 	}
 	return ss.threads.Answer(in.ThreadID, in.EntryID, choiceID, instead)
+}
+
+func (h remoteHost) StopSub(_ context.Context, id, sub string) error {
+	ss, err := h.currentSession()
+	if err != nil {
+		return err
+	}
+	return ss.threads.StopSub(id, sub)
+}
+
+func (h remoteHost) Printed(_ context.Context, id string, entry int, redact bool) (string, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return "", err
+	}
+	text, err := ss.threads.Printed(id, entry)
+	text, _ = remote.RedactText(text, redact)
+	return text, err
 }
 
 func (h remoteHost) StopThread(_ context.Context, id string) error {

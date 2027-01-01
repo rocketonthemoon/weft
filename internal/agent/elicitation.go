@@ -485,9 +485,13 @@ func (c *client) CreateElicitation(ctx context.Context, r acp.CreateElicitationR
 	session := t.session
 	stopping := t.stopping || m.closed || !t.inTurn
 	doing := t.doing
+	of := "" // the subagent that asks, if it is one
+	if r.Form.Session != nil && t.subs[string(r.Form.Session.SessionId)] != nil {
+		of = string(r.Form.Session.SessionId)
+	}
 	m.mu.Unlock()
 
-	if r.Form.Session != nil && r.Form.Session.SessionId != "" && session != "" && string(r.Form.Session.SessionId) != session {
+	if r.Form.Session != nil && r.Form.Session.SessionId != "" && session != "" && string(r.Form.Session.SessionId) != session && of == "" {
 		return acp.CreateElicitationResponse{}, invalidElicit("elicitation sessionId does not match active session")
 	}
 	el, err := parseElicitationForm(r.Form)
@@ -513,6 +517,7 @@ func (c *client) CreateElicitation(ctx context.Context, r acp.CreateElicitationR
 	}
 	e := t.add(&Entry{
 		Type: "tool",
+		Of:   of,
 		Tool: &Tool{
 			ID:          el.ID,
 			Kind:        "other",

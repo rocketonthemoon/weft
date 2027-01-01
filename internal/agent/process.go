@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -132,6 +133,9 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 			Elicitation: &acp.ElicitationCapabilities{Form: &acp.ElicitationFormCapabilities{}},
 			Fs:          acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
 			Terminal:    true,
+			// It shows subagents by themselves, and what the agent's own commands print while they run.
+			Subagents: &acp.SubagentCapabilities{},
+			Meta:      acp.Meta{"terminal_output": json.RawMessage("true"), "terminal_output_delta": json.RawMessage("true")},
 		},
 	})
 	if err == nil && p.init.ProtocolVersion != acp.ProtocolVersionNumber {

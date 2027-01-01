@@ -295,7 +295,7 @@ func (m *Manager) hears(t *thread, message string, tool bool) {
 // runs says whether a tool call of this turn runs, other than one. m.mu is held.
 func (t *thread) runs(other *Tool) bool {
 	return slices.ContainsFunc(t.entries, func(e *Entry) bool {
-		return e.ID > t.turn && e.Tool != nil && e.Tool != other && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress")
+		return e.ID > t.turn && !e.aside() && e.Tool != nil && e.Tool != other && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress")
 	})
 }
 

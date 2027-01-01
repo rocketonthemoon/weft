@@ -113,7 +113,7 @@ export async function access(win, name) {
 export async function pickModel(win) {
   const picked = win.locator(".composer").getByRole("button", { name: /^Model: (?!Choose model)/ });
   if (await picked.isVisible().catch(() => false)) return;
-  const start = win.locator(".composer").getByRole("button", { name: "Choose model" });
+  const start = win.locator(".composer").getByRole("button", { name: "Choose model", exact: true });
   const pick = win.locator(".composer").getByRole("button", { name: /^Model: Choose model/ });
   const which = await Promise.race([
     pick.waitFor({ state: "visible", timeout: 15000 }).then(() => "pick"),
@@ -130,7 +130,8 @@ export async function pickModel(win) {
       picked.waitFor({ state: "visible", timeout: 15000 }).then(() => "picked"),
     ]).catch(() => "");
     if (!opened || opened === "picked") return;
-    if (opened === "pick" && !(await menu.isVisible().catch(() => false))) await pick.click();
+    // The menu opens by itself once the models are there. A second click at that moment would close it.
+    if (opened === "pick") await menu.waitFor({ timeout: 2000 }).catch(() => pick.click());
   } else {
     await pick.click();
   }
