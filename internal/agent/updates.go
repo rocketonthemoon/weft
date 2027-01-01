@@ -16,11 +16,12 @@ const maxShown = 64 << 10 // of a command's output in the thread
 func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
 	m, t, u := c.m, c.t, n.Update
 	var diffs []Diff
+	var seen []Image
 	if u.ToolCall != nil {
-		diffs = m.diffs(t, u.ToolCall.Content)
+		diffs, seen = m.diffs(t, u.ToolCall.Content), pictures(u.ToolCall.Content)
 	} else if u.ToolCallUpdate != nil {
 		v, _ := u.ToolCallUpdate.Content.Value()
-		diffs = m.diffs(t, v)
+		diffs, seen = m.diffs(t, v), pictures(v)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -90,11 +91,13 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 			set.RawInput = acp.PatchSet(x.RawInput)
 		}
 		m.patch(t, e, set, diffs)
+		m.looked(t, e, seen)
 		m.entryChanged(t, e)
 	case u.ToolCallUpdate != nil:
 		x := u.ToolCallUpdate
 		e := t.tool(string(x.ToolCallId))
 		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations, RawInput: x.RawInput}, diffs)
+		m.looked(t, e, seen)
 		m.entryChanged(t, e)
 	case u.Plan != nil:
 		e := t.last("plan")
@@ -221,7 +224,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if len(x.Choices) > 0 { // what the person reads stays until they answered
 		was := *x
 		defer func() {
-			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output
+			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output, x.Input = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output, was.Input
 			x.Why, x.Outside, x.guess, x.Question, x.QuestionFallback = was.Why, was.Outside, was.guess, was.Question, was.QuestionFallback
 			x.Command, x.Dir, x.More = was.Command, was.Dir, was.More
 		}()
@@ -238,6 +241,9 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
+			if words := t.said(name); words != "" {
+				x.Words, x.Weft = words, name
+			}
 		}
 	} else {
 		x.weft, x.Words = "", ""
@@ -245,9 +251,13 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 	if v, ok := u.RawInput.Value(); ok {
 		x.Why, x.Outside = reason(v)
 		m.bare(x, v)
+		x.Input = inputOf(v)
 		if d, ok := asksFor(u); ok && x.weft == "" {
 			x.Command, x.Dir, x.More = Plain(d.words), Plain(m.folderForLocked(t, d.dir)), Plain(d.more)
 		}
+	}
+	if x.Command != "" || slices.Contains([]string{"edit", "delete", "move"}, x.Kind) {
+		x.Input = nil // the command or the change says it
 	}
 	if x.Kind == "execute" && x.Command != "" && bareKinds[strings.ToLower(x.Title)] == "execute" {
 		x.Title = x.Command
@@ -323,6 +333,15 @@ func isQuestionTool(title string) bool {
 		}
 	}
 	return false
+}
+
+// inputOf is what a tool got, if it is small enough to be read.
+func inputOf(raw json.RawMessage) json.RawMessage {
+	var in map[string]any
+	if len(raw) > 8<<10 || json.Unmarshal(raw, &in) != nil || len(in) == 0 {
+		return nil
+	}
+	return raw
 }
 
 func end(s string) string {

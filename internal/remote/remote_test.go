@@ -75,8 +75,11 @@ func (f *fakeHost) Thread(_ context.Context, id string, redact bool) (ThreadDeta
 	return cp, nil
 }
 
-func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int) ([]byte, string, error) {
-	if threadID == "t1" && entryID == 1 && idx == 0 {
+func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error) {
+	if step != (entryID == 3) {
+		return nil, "", os.ErrNotExist
+	}
+	if threadID == "t1" && (entryID == 1 || entryID == 3) && idx == 0 {
 		return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}, "image/png", nil
 	}
 	if threadID == "t1" && entryID == 2 && idx == 0 {
@@ -1709,6 +1712,29 @@ func TestThreadImageRoute(t *testing.T) {
 	}
 	if rr.Header().Get("Content-Security-Policy") != "sandbox" {
 		t.Fatal("missing sandbox CSP header")
+	}
+}
+
+// What a step gave is a picture of the screen: it needs the yes to screenshots.
+func TestPictureOfAStepNeedsTheYesToScreenshots(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	get := func(q string) int {
+		return doReq(h, http.MethodGet, "/remote/api/thread/image?threadId=t1&idx=0&"+q, tok, nil, nil).Code
+	}
+	if c := get("entryId=3&step=1"); c != http.StatusForbidden {
+		t.Errorf("without the yes = %d, want 403", c)
+	}
+	if c := get("entryId=3"); c != http.StatusNotFound {
+		t.Errorf("a picture of a step asked for as one of a message = %d, want 404", c)
+	}
+	yes := true
+	if _, err := mgr.SetPrefs(t.Context(), nil, &yes, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := get("entryId=3&step=1"); c != http.StatusOK {
+		t.Errorf("with the yes = %d, want 200", c)
 	}
 }
 

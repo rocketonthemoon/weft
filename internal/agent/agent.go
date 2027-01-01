@@ -126,28 +126,30 @@ type Question struct {
 
 // Tool is something the agent does.
 type Tool struct {
-	ID               string    `json:"id"`
-	Kind             string    `json:"kind"`
-	Title            string    `json:"title"`
-	Status           string    `json:"status"` // pending, in_progress, completed, failed, rejected
-	Files            []Place   `json:"files,omitempty"`
-	Diffs            []Diff    `json:"diffs,omitempty"`
-	Output           string    `json:"output,omitempty"`
-	Terminal         string    `json:"-"`
-	Choices          []Choice  `json:"choices,omitempty"`          // set while the agent waits for an answer
-	Question         *Question `json:"question,omitempty"`         // structured interactive question card
-	QuestionFallback bool      `json:"questionFallback,omitempty"` // built-in question tool failed in headless ACP and fell back to text
-	Always           string    `json:"always,omitempty"`           // what "always" would cover, in words
-	Words            string    `json:"words,omitempty"`            // what a tool of weft does, in weft's words
-	Weft             string    `json:"weft,omitempty"`             // the name of that tool
-	Why              string    `json:"why,omitempty"`              // the reason that the agent gives
-	Outside          bool      `json:"outside,omitempty"`          // it wants to leave its sandbox for this
-	Command          string    `json:"command,omitempty"`          // what really runs, whatever the title says
-	Dir              string    `json:"dir,omitempty"`              // where, if that is not the project's own folder
-	More             string    `json:"more,omitempty"`             // what else belongs to it, such as an environment
-	weft             string    // which one it is
-	guess            string    // the bare name of the tool, if weft made the title and the kind from its input
-	stopped          bool      // the person stopped it, so it is no fault when it fails
+	ID               string          `json:"id"`
+	Kind             string          `json:"kind"`
+	Title            string          `json:"title"`
+	Status           string          `json:"status"` // pending, in_progress, completed, failed, rejected
+	Files            []Place         `json:"files,omitempty"`
+	Diffs            []Diff          `json:"diffs,omitempty"`
+	Output           string          `json:"output,omitempty"`
+	Images           []Image         `json:"images,omitempty"` // what it gave to look at
+	Input            json.RawMessage `json:"input,omitempty"`  // what the agent gave it, if nothing else says so
+	Terminal         string          `json:"-"`
+	Choices          []Choice        `json:"choices,omitempty"`          // set while the agent waits for an answer
+	Question         *Question       `json:"question,omitempty"`         // structured interactive question card
+	QuestionFallback bool            `json:"questionFallback,omitempty"` // built-in question tool failed in headless ACP and fell back to text
+	Always           string          `json:"always,omitempty"`           // what "always" would cover, in words
+	Words            string          `json:"words,omitempty"`            // what a tool of weft does, in weft's words
+	Weft             string          `json:"weft,omitempty"`             // the name of that tool
+	Why              string          `json:"why,omitempty"`              // the reason that the agent gives
+	Outside          bool            `json:"outside,omitempty"`          // it wants to leave its sandbox for this
+	Command          string          `json:"command,omitempty"`          // what really runs, whatever the title says
+	Dir              string          `json:"dir,omitempty"`              // where, if that is not the project's own folder
+	More             string          `json:"more,omitempty"`             // what else belongs to it, such as an environment
+	weft             string          // which one it is
+	guess            string          // the bare name of the tool, if weft made the title and the kind from its input
+	stopped          bool            // the person stopped it, so it is no fault when it fails
 }
 
 // Place is a file, inside the project with /, or as the agent named it.
@@ -217,37 +219,37 @@ type Review struct {
 
 // Head is a thread without its entries.
 type Head struct {
-	ID       string    `json:"id"`
-	V        int64     `json:"v"` // grows with every change, also after a new start: the interface keeps the newest
-	Agent    string    `json:"agent"`
-	Title    string    `json:"title"`
-	Updated  int64     `json:"updated"`
-	Status   string    `json:"status"`
-	Problem  string    `json:"problem,omitempty"`
-	Options  []Option  `json:"options"`
-	Commands []Command `json:"commands"`
+	ID        string    `json:"id"`
+	V         int64     `json:"v"` // grows with every change, also after a new start: the interface keeps the newest
+	Agent     string    `json:"agent"`
+	Title     string    `json:"title"`
+	Updated   int64     `json:"updated"`
+	Status    string    `json:"status"`
+	Problem   string    `json:"problem,omitempty"`
+	Options   []Option  `json:"options"`
+	Commands  []Command `json:"commands"`
 	Ways      []Way     `json:"ways,omitempty"`
 	CanLogout bool      `json:"canLogout,omitempty"`
 	Signing   string    `json:"signing,omitempty"`   // where the person signs in now: browser or terminal
 	SignInURL string    `json:"signInUrl,omitempty"` // URL printed by the agent during browser sign-in, if any
 	Stopping  bool      `json:"stopping,omitempty"`  // the person stopped it, and it is not over yet
-	Halted   bool      `json:"halted,omitempty"`   // the person stopped the last turn
-	Turns    int       `json:"turns"`              // how many ended since the project was opened
-	Images   bool      `json:"images"`             // the agent can see pictures
-	Midway   bool      `json:"midway,omitempty"`   // it reads messages while it works
-	Met      bool      `json:"met,omitempty"`      // it has run, so it said what it can do
-	Files    []File    `json:"files"`
-	Look     int       `json:"look"` // grows when the changes that wait are others
-	Queue    []Waiting `json:"queue"`
-	Parent   string    `json:"parent,omitempty"`  // the thread whose agent started this one
-	Access   string    `json:"access"`            // what it may do with weft without a question
-	Failing  []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
-	Goal     *Goal     `json:"goal,omitempty"`
-	Focus    string    `json:"focus,omitempty"`  // live phase/focus line set by the agent
-	Quota    *Quota    `json:"quota,omitempty"`  // as the provider told it last
-	Uses     int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
-	Used     int64     `json:"used,omitempty"`  // of the agent's memory
-	Size     int64     `json:"size,omitempty"`
+	Halted    bool      `json:"halted,omitempty"`    // the person stopped the last turn
+	Turns     int       `json:"turns"`               // how many ended since the project was opened
+	Images    bool      `json:"images"`              // the agent can see pictures
+	Midway    bool      `json:"midway,omitempty"`    // it reads messages while it works
+	Met       bool      `json:"met,omitempty"`       // it has run, so it said what it can do
+	Files     []File    `json:"files"`
+	Look      int       `json:"look"` // grows when the changes that wait are others
+	Queue     []Waiting `json:"queue"`
+	Parent    string    `json:"parent,omitempty"`  // the thread whose agent started this one
+	Access    string    `json:"access"`            // what it may do with weft without a question
+	Failing   []string  `json:"failing,omitempty"` // checks that failed at the end of the last turn
+	Goal      *Goal     `json:"goal,omitempty"`
+	Focus     string    `json:"focus,omitempty"` // live phase/focus line set by the agent
+	Quota     *Quota    `json:"quota,omitempty"` // as the provider told it last
+	Uses      int       `json:"uses,omitempty"`  // of weft's tools in this turn, once they are many
+	Used      int64     `json:"used,omitempty"`  // of the agent's memory
+	Size      int64     `json:"size,omitempty"`
 }
 
 func options(modes *acp.SessionModeState, list []acp.SessionConfigOption) []Option {

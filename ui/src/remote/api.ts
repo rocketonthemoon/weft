@@ -242,6 +242,9 @@ export interface RemoteToolInfo {
   question?: RemoteQuestion;
   choices?: RemoteChoice[];
   diffs?: RemoteToolDiff[];
+  /** What the agent gave it, and how many pictures it gave back. */
+  input?: Record<string, unknown>;
+  pictures?: number;
 }
 
 export interface RemoteEntry {
@@ -257,6 +260,10 @@ export interface RemoteEntry {
   imageNames?: string[];
   began?: number;
   ended?: number;
+  /** For the person, in ms. */
+  waited?: number;
+  /** Read while the agent worked on the message before. */
+  midway?: boolean;
 }
 
 export interface RemoteThreadDetail {
@@ -569,8 +576,8 @@ export const getDiffs = (threadId: string, signal?: AbortSignal) =>
     { signal, timeoutMs: 15000 },
   );
 
-export function getThreadImageUrl(threadId: string, entryId: number, idx: number): string {
-  return `/remote/api/thread/image?threadId=${encodeURIComponent(threadId)}&entryId=${encodeURIComponent(String(entryId))}&idx=${encodeURIComponent(String(idx))}`;
+export function getThreadImageUrl(threadId: string, entryId: number, idx: number, step = false): string {
+  return `/remote/api/thread/image?threadId=${encodeURIComponent(threadId)}&entryId=${encodeURIComponent(String(entryId))}&idx=${encodeURIComponent(String(idx))}${step ? "&step=1" : ""}`;
 }
 
 export function getProjectImageUrl(relPath: string): string {

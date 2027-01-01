@@ -71,6 +71,30 @@ func TestRemoteRedactToolDiffs(t *testing.T) {
 	}
 }
 
+func TestStepsHideSecretsAndPictures(t *testing.T) {
+	in := redactInput(json.RawMessage(`{"password":"hunter2hunter2","n":12345678901234567890,"env":{"api_key":"abcdefgh1234"},"files":{".env":"A=1"},"list":["token=abcdef123456"],"page":"/liked"}`), true)
+	for _, bad := range []string{"hunter2", "abcdefgh1234", "A=1", "abcdef123456"} {
+		if strings.Contains(string(in), bad) {
+			t.Errorf("%s is still there: %s", bad, in)
+		}
+	}
+	for _, good := range []string{`"page":"/liked"`, "12345678901234567890"} {
+		if !strings.Contains(string(in), good) {
+			t.Errorf("%s is gone: %s", good, in)
+		}
+	}
+	if off := string(redactInput(json.RawMessage(`{"password":"hunter2hunter2"}`), false)); !strings.Contains(off, "hunter2") {
+		t.Errorf("hidden although the person switched that off: %s", off)
+	}
+	b, err := json.Marshal(remoteToolDTO{Tool: agent.Tool{ID: "t", Images: []agent.Image{{Data: "cGljdHVyZQ==", Mime: "image/png"}}}, Pictures: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "cGljdHVyZQ") || !strings.Contains(string(b), `"pictures":1`) {
+		t.Errorf("the picture itself is sent along: %s", b)
+	}
+}
+
 func TestRemoteForbiddenModeValues(t *testing.T) {
 	for _, val := range []string{"bypassPermissions", "full", "full-access", "full_access", "yolo", "dontAsk", "dangerously-skip-permissions"} {
 		if !isForbiddenModeValue("mode", "mode", val) {

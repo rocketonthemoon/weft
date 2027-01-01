@@ -3,7 +3,8 @@
 // They talk over standard input and output. The shell sends one line, {"secret": "..."}, and then keeps the input
 // open: when it closes, because the shell quit or crashed, weft-core stops too. weft-core writes one JSON object a
 // line: {"url": "..."} once it listens, {"app": "..."} when the shell should let another app in, and
-// {"problem": "..."} if it can't start, for a reason that the person can do something about.
+// {"problem": "..."} if it can't start, for a reason that the person can do something about. The shell repeats the line
+// about the app once it lets it in.
 package main
 
 import (
@@ -133,9 +134,23 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	letIn := make(chan string, 8)
 	go func() {
-		_, _ = io.Copy(io.Discard, in)
-		stop()
+		defer stop()
+		for r := json.NewDecoder(in); ; {
+			var m struct {
+				App *string `json:"app"`
+			}
+			if r.Decode(&m) != nil {
+				return
+			}
+			if m.App != nil {
+				select {
+				case letIn <- *m.App:
+				default: // nobody waits for it any more
+				}
+			}
+		}
 	}()
 
 	term.CleanUp(filepath.Join(stateDir, "running")) // what a weft that was killed left behind
@@ -167,7 +182,11 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 		return err
 	}
 	handler, err := live.New(live.Config{Program: program, Origin: origin, Secret: hello.Secret, Store: st, State: stateDir, Mended: mended(m), UI: os.DirFS(uiDir),
-		AppChanged: func(app string) { _ = say.Encode(map[string]string{"app": app}) }})
+		AppChanged: func(app string) {
+			if say.Encode(map[string]string{"app": app}) == nil {
+				await(ctx, letIn, app, 2*time.Second)
+			}
+		}})
 	if err != nil {
 		hangUp()
 		return err
@@ -197,6 +216,26 @@ func run(uiDir, stateDir string, port int, stdin io.Reader, stdout io.Writer) er
 		_ = srv.Close()
 	}
 	return nil
+}
+
+// await returns once the shell lets the app in. Before that the window must not hear of the app: the shell stops pages of
+// any other address, and they would stay empty. A shell that doesn't answer holds nobody up for long.
+func await(ctx context.Context, letIn <-chan string, app string, most time.Duration) {
+	late := time.NewTimer(most)
+	defer late.Stop()
+	for {
+		select {
+		case now := <-letIn:
+			if now == app {
+				return
+			}
+		case <-late.C:
+			log.Printf("[weft-core] the window did not say that it lets the app in")
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // spares are the connections that the browser opened ahead of time and never used. The server would wait for them for some

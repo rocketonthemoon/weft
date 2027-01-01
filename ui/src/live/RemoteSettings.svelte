@@ -987,7 +987,7 @@
           />
           <span>
             <strong>Allow screenshots</strong>
-            <small>Lets paired devices request pictures of the open weft window. Off by default.</small>
+            <small>Lets paired devices request pictures of the open weft window, and see the pictures that agents take. Off by default.</small>
           </span>
         </label>
       </div>

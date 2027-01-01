@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -248,11 +249,74 @@ test("a command waits for an answer, and always means that command", async () =>
   await win.getByText("not run").waitFor();
   await say("run echo hello");
   await win.getByRole("button", { name: "Always allow" }).click();
-  await win.locator(".card").last().getByText("Done").waitFor();
+  await win.locator(".card").last().getByRole("button", { name: "Ran echo hello Done" }).waitFor();
   await idle();
   await say("run echo hello\nsay went by itself");
-  await win.getByText("went by itself").last().waitFor();
+  await win.locator(".thread > .says", { hasText: "went by itself" }).waitFor(); // the answer, not the request, which says it too
+  await idle();
+  // What it ran and what came out of it are one click away, and can be copied.
+  const step = win.locator(".thread .card").last();
+  await step.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await step.locator(".part", { hasText: "Command" }).getByText("echo hello", { exact: true }).waitFor();
+  await step.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await step.getByRole("button", { name: "Copy the output" }).click();
+  await win.getByText("Copied", { exact: true }).waitFor();
+  await shoot("step");
+  await step.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await step.locator(".part").first().waitFor({ state: "detached" });
   assert.equal(await win.getByRole("button", { name: "Reject", exact: true }).count(), 0);
+});
+
+test("several steps are one line, which says what runs and opens to all of them", async () => {
+  await idle();
+  await say("look index.html\nrun echo hello\nstep 2500\nlook notes.txt\nsay All looked at.");
+  const fold = win.locator(".thread .fold").last();
+  await fold.getByRole("button", { name: /^Step 2500.* s$/ }).waitFor();
+  assert.equal(await win.locator(".note.busy:not(.sr)").count(), 0, "one line says what runs");
+  await win.locator(".thread > .says", { hasText: "All looked at." }).waitFor();
+  await idle();
+  await fold.getByRole("button", { name: /^Ran a command, read 2 files, 1 more step/ }).click();
+  await fold.getByRole("button", { name: "Ran echo hello Done" }).click();
+  await fold.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await shoot("steps");
+});
+
+test("the phone app shows the same lines", async () => {
+  const ask = (what, body = {}) => win.evaluate(async ([what, body]) => {
+    const r = await fetch(`/live/remote/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`${what}: ${await r.text()}`);
+    return r.json();
+  }, [what, body]);
+  const port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  await ask("enable", { enabled: true, port });
+  const { code } = (await ask("pair/start")).pairing;
+  // Another window with cookies of its own stands for the phone.
+  await weft.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844, webPreferences: { partition: "phone" } }).loadURL(url).catch(() => {}); }, `http://127.0.0.1:${port}/#code=${code}`);
+  // weft opens windows of its own meanwhile, for the app's pages: it is the one with the phone's address.
+  let phone;
+  await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
+  phone.setDefaultTimeout(10000);
+  try {
+    await phone.locator("form input").last().fill("Phone");
+    await phone.locator("form button").last().click();
+    let asks;
+    await until(async () => (asks = await win.evaluate(async () => (await (await fetch("/live/remote/status")).json()).pending?.[0]?.id)), "the phone asks to be let in");
+    await ask("pair/decide", { id: asks, trust: true, label: "Phone", scope: "read" });
+    const line = phone.getByRole("button", { name: /^Ran a command, read 2 files, 1 more step/ });
+    const thread = phone.locator(".row-title", { hasText: "tell" }).first(); // named after its first message
+    await line.or(thread).first().waitFor();
+    if (!(await line.count())) await thread.click();
+    await line.click();
+    const step = phone.locator(".fold-steps .tool-card", { hasText: "echo hello" });
+    await step.getByRole("button", { name: /^Ran echo hello/ }).click();
+    await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
+    assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
+  } finally {
+    await phone.close();
+    await ask("enable", { enabled: false });
+  }
 });
 
 test("keyboard only: files, commands, queue, stop", async () => {

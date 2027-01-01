@@ -227,10 +227,10 @@ test("a message during the work is read between two steps", async () => {
   await idle();
   assert.equal(await waits.count(), 0);
   const all = await win.locator(".thread").innerText();
-  assert.ok(["Step 2500", "say between", "say last", "say right", "betweenlastrightfirst"].every((s, i, l) => all.indexOf(s) > (i ? all.indexOf(l[i - 1]) : 0)) && !all.includes("say wrong"), all);
+  assert.ok(["2 steps", "say between", "say last", "say right", "betweenlastrightfirst"].every((s, i, l) => all.indexOf(s) > (i ? all.indexOf(l[i - 1]) : 0)) && !all.includes("say wrong"), all);
   // Stop: it was not read, so it is not lost.
   await say("step 60000");
-  await win.getByRole("button", { name: "Step 60000 Running" }).waitFor();
+  await win.locator(".thread .card", { hasText: "Step 60000" }).waitFor();
   await say("say kept");
   await waits.getByText("Waiting").waitFor();
   await box().press("Escape");

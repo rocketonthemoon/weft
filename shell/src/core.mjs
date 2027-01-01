@@ -54,8 +54,10 @@ export function startCore({ bin, args = [], secret = randomBytes(32).toString("h
       if (m.url && !started) {
         started = true;
         ok({ url: m.url, origin: new URL(m.url).origin, secret, pid: child.pid, stop, kill: () => child.kill("SIGKILL") });
-      } else if (typeof m.app === "string") onApp(m.app);
-      else if (typeof m.problem === "string") why = m.problem;
+      } else if (typeof m.app === "string") {
+        onApp(m.app);
+        if (!stopping) child.stdin.write(`${JSON.stringify({ app: m.app })}\n`); // the core waits for it before weft's page shows the app
+      } else if (typeof m.problem === "string") why = m.problem;
     });
   });
 }
