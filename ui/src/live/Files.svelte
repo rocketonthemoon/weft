@@ -25,20 +25,26 @@
   let making = $state<string | null>(null);
   let makingKind = $state<"file" | "folder">("file");
 
-  const asked = new Map<string, number>(); // what was asked last of a folder counts: an older answer can come later
-  async function read(dir: string) {
-    const n = (asked.get(dir) ?? 0) + 1;
-    asked.set(dir, n);
-    try {
-      const list = await code.tree(dir);
-      if (asked.get(dir) !== n) return;
+  // What was asked last of a folder counts: an older answer can come later. Who waits for the older one waits for the last one.
+  const asked = new Map<string, { done: Promise<void> }>();
+  function read(dir: string) {
+    const mine = { done: Promise.resolve() };
+    asked.set(dir, mine);
+    return (mine.done = look(dir, mine));
+  }
+  async function look(dir: string, mine: object): Promise<void> {
+    let list: Item[] | undefined;
+    let wrong: unknown;
+    try { list = await code.tree(dir); } catch (e) { wrong = e; }
+    const last = asked.get(dir);
+    if (last && last !== mine) return last.done;
+    if (list) {
       if (JSON.stringify(list) !== JSON.stringify(known.get(dir))) known.set(dir, list);
-    } catch (e) {
-      if (asked.get(dir) !== n) return;
-      known.delete(dir); // the folder is gone
-      open.delete(dir);
-      if (!dir) onerror(e);
+      return;
     }
+    known.delete(dir); // the folder is gone
+    open.delete(dir);
+    if (!dir) onerror(wrong);
   }
   let goneTurn = 0;
   let alive = true;
