@@ -1011,8 +1011,9 @@ test("PR-8 page_audit, pixel diff, and CSS hot-swap", async () => {
   assert.ok(frameName, "expected iframe name for Audit");
   const swapRes = await win.evaluate((name) => window.weftShell.ask(name, "swapStyle", ["pr8.css"]), frameName);
   assert.deepEqual(swapRes, { swapped: 1 });
-  const linkHref = await page("Audit").locator('link[rel="stylesheet"]').getAttribute("href");
-  assert.match(linkHref, /[?&]weft=\d+/);
+  // The old one stays until the new one is loaded, so that the page never stands there without its style.
+  const links = () => page("Audit").locator('link[rel="stylesheet"]').evaluateAll((list) => list.map((l) => l.getAttribute("href")));
+  await until(async () => { const l = await links(); return l.length === 1 && /[?&]weft=\d+/.test(l[0]); }, "the new style sheet takes the place of the old one");
   await until(async () => (await page("Audit").locator("body").evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(230, 244, 255)", "CSS hot-swap background did not apply");
   const kept = await page("Audit").locator("body").evaluate(() => ({ scrollY: window.scrollY, state: window.__pr8State }));
   assert.equal(kept.state, "kept-after-scroll");
