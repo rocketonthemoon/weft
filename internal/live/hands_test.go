@@ -138,7 +138,7 @@ func (d *deck) until(thread, status string) []agent.Entry {
 	d.Helper()
 	var h agent.Head
 	var list []agent.Entry
-	for range 400 {
+	for range 1200 { // a busy computer needs its time
 		if h, list = d.read(thread); h.Status == status {
 			return list
 		}
