@@ -52,8 +52,8 @@
   aria-label="Variations: {set.title}"
   {onkeydown}
 >
-  <span class="title" title={set.title}>{set.title}</span>
-  <span class="count">{index ? `${index} of ${totalNew}` : ""}</span>
+  <div class="head"><span class="title" title={set.title}>{set.title}</span><span class="count">{index ? `${index} of ${totalNew}` : ""}</span></div>
+  <div class="foot">
   <div class="pager">
     <button
       class="icon"
@@ -65,7 +65,6 @@
     >
       <i aria-hidden="true" class="codicon codicon-chevron-left"></i>
     </button>
-    <span class="label" title={name}>{name}</span>
     <button
       class="icon"
       type="button"
@@ -76,6 +75,7 @@
     >
       <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
     </button>
+    <span class="label" title={name}>{name}</span>
   </div>
   <div class="actions">
     <button
@@ -93,17 +93,20 @@
       onclick={() => current && onuse(current.id, current.name)}
     >Use this</button>
   </div>
+  </div>
 </div>
 
 <style>
   /* Like the card of edits above it: what it is about, and below that what to do. */
-  .variation-bar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); min-width: 0; outline: none; }
+  .variation-bar { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); min-width: 0; outline: none; }
   .variation-bar:focus-visible { box-shadow: inset 0 0 0 1px var(--ink-hi); }
-  .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
-  .count { padding-right: 6px; text-align: right; color: var(--ink-3); }
-  .pager { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -6px; }
-  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
-  .actions { display: flex; align-items: center; gap: 6px; }
+  .head, .foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
+  .count { flex: none; padding-right: 6px; color: var(--ink-3); }
+  /* The arrows come first, so that they stay where the mouse is, however long the name is. */
+  .pager { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; margin-left: -6px; }
+  .label { min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+  .actions { display: flex; flex: none; align-items: center; gap: 6px; }
   .icon {
     display: grid;
     place-items: center;

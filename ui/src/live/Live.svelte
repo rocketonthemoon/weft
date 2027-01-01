@@ -2045,6 +2045,7 @@
   let entered = 0;
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
+    if (measuring) return; // weft lies over the page then, and looks itself what is under the pointer
     const told = performance.now();
     const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, parentBox: m.parentBox, place: m.place } : null;
     if (!design.over && next) design.over = next;
@@ -2065,7 +2066,7 @@
   });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
-    if (!design.over || choosing || commenting) return;
+    if (!design.over || choosing || commenting || measuring) return;
     const off = (e: PointerEvent) => {
       if ((e.target as Element).closest?.(".tag, iframe")) return;
       removeEventListener("pointermove", off, true);
@@ -2116,6 +2117,7 @@
     if (!a || !frame) return void (design.over = null);
     const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; parentBox?: core.Rect; place: number[] } | null;
     if (!o || !choosing && !commenting && !measuring || taking || mark) return;
+    clearTimeout(hoverTimer);
     design.over = { frame: frame.name, ...o };
   }
   $effect(() => () => cancelAnimationFrame(hoverDue));
