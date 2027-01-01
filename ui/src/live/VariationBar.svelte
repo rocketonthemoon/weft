@@ -20,11 +20,7 @@
   const index = $derived(Math.max(0, set.variants.findIndex((v) => v.id === set.active)));
   const current = $derived(set.variants[index] ?? set.variants[0]);
   const totalNew = $derived(Math.max(0, set.variants.length - 1));
-  const label = $derived(
-    index === 0
-      ? "Original"
-      : `${index} of ${totalNew} · ${current?.name ?? current?.id ?? ""}`
-  );
+  const name = $derived(index === 0 ? "Original" : current?.name ?? current?.id ?? "");
 
   function step(delta: number) {
     if (set.variants.length < 2) return;
@@ -57,6 +53,7 @@
   {onkeydown}
 >
   <span class="title" title={set.title}>{set.title}</span>
+  <span class="count">{index ? `${index} of ${totalNew}` : ""}</span>
   <div class="pager">
     <button
       class="icon"
@@ -68,7 +65,7 @@
     >
       <i aria-hidden="true" class="codicon codicon-chevron-left"></i>
     </button>
-    <span class="label" title={label}>{label}</span>
+    <span class="label" title={name}>{name}</span>
     <button
       class="icon"
       type="button"
@@ -82,73 +79,31 @@
   </div>
   <div class="actions">
     <button
-      class="use"
-      type="button"
-      disabled={busy || !current}
-      title="Keep this variant and ask the agent to remove scaffolding"
-      onclick={() => current && onuse(current.id, current.name)}
-    >Use this</button>
-    <button
       class="discard"
       type="button"
       aria-label="Discard {set.title} variations"
-      title="Clear variation bar"
+      title="Back to the original look"
       onclick={ondiscard}
     >Discard</button>
+    <button
+      class="use"
+      type="button"
+      disabled={busy || !current}
+      title="Keep this one. The agent takes the others out of the code"
+      onclick={() => current && onuse(current.id, current.name)}
+    >Use this</button>
   </div>
 </div>
 
 <style>
-  .variation-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: none;
-    margin: 6px 8px 0;
-    padding: 4px 6px 4px 10px;
-    border: 1px solid var(--edge);
-    border-radius: 2px;
-    background: var(--raised);
-    color: var(--ink);
-    min-width: 0;
-    outline: none;
-  }
-  .variation-bar:focus-visible {
-    border-color: var(--ink-hi);
-  }
-  .title {
-    flex: 0 1 auto;
-    max-width: 110px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 600;
-    color: var(--ink-hi);
-    font-size: 12px;
-  }
-  .pager {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .label {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--ink-2);
-    text-align: center;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-  }
+  /* Like the card of edits above it: what it is about, and below that what to do. */
+  .variation-bar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); min-width: 0; outline: none; }
+  .variation-bar:focus-visible { box-shadow: inset 0 0 0 1px var(--ink-hi); }
+  .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-hi); }
+  .count { padding-right: 6px; text-align: right; color: var(--ink-3); }
+  .pager { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -6px; }
+  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+  .actions { display: flex; align-items: center; gap: 6px; }
   .icon {
     display: grid;
     place-items: center;
@@ -166,32 +121,8 @@
     opacity: 0.4;
     cursor: default;
   }
-  .use, .discard {
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 2px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  .use {
-    background: var(--blue);
-    color: var(--on);
-    font-weight: 600;
-  }
-  .use:hover:enabled {
-    background: var(--blue-hover);
-  }
-  .use:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .discard {
-    border: 1px solid var(--edge);
-    color: var(--ink-2);
-  }
-  .discard:hover {
-    background: var(--hover-2);
-    border-color: var(--ink-hi);
-    color: var(--ink-hi);
-  }
+  .use, .discard { height: 28px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 2px; white-space: nowrap; }
+  .use { border-color: var(--blue); }
+  .use:hover:enabled, .discard:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .use:disabled { opacity: 0.5; cursor: default; }
 </style>

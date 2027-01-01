@@ -57,7 +57,7 @@ func (s *Server) variationTools() {
 		Variants []variation `json:"variants,omitempty" about:"1-15"`
 		Show     string      `json:"show,omitempty" about:"id"`
 	}
-	add(s, "page_variations", "Manage variations", usual, "UI variations (max 15 + original).",
+	add(s, "page_variations", "Manage variations", usual, "UI variations (max 15 + original). The answer to set says how the app switches.",
 		func(_ context.Context, _ use, in input) (words, error) {
 			switch in.Action {
 			case "set":
@@ -83,7 +83,7 @@ func (s *Server) variationTools() {
 					return tools.Result{}, err
 				}
 				s.broadcastVariations(ctx, project, thread, view.ID, &view.Active)
-				return tools.Result{Text: formatVariationSet(view)}, nil
+				return tools.Result{Text: formatVariationSet(view) + "\n" + variationContract(view.ID)}, nil
 			case "select":
 				view, err := s.selectVariation(ctx, project, thread, in.Set, in.Show)
 				if err != nil {
@@ -345,6 +345,11 @@ func clipLabel(raw string) string {
 		return string(r[:maxVariationTitle-1]) + "…"
 	}
 	return cleaned
+}
+
+// variationContract tells the agent what the code of the app has to do, so that the person can switch without a reload.
+func variationContract(set string) string {
+	return fmt.Sprintf("In the app: show the variant that localStorage['weft:variation:%[1]s'] names; missing or unknown means original. Look again on each window event 'weft:variation' (detail: {set, variant}), no timer and no reload. Put data-weft-variation=%[1]q and data-weft-variant=<id> on the root element of the part, original included.", set)
 }
 
 func formatVariationSet(v variationSetView) string {

@@ -1,6 +1,6 @@
 # Variations
 
-Ask an agent for alternatives on a part of your app (for example, `"show me 5 ways to tighten this header"`). The agent writes each version as real code behind a small switch and calls `page_variations`. A compact bar appears right above the message box in that thread with the set title, active variant label, `‹ ›` buttons, **Use this**, and **Discard**. Because every version renders inside your running app, your real CSS, components, hover states, and interactions apply.
+Ask an agent for alternatives on a part of your app (for example, `"show me 5 ways to tighten this header"`). The agent writes each version as real code behind a small switch and calls `page_variations`. A small card appears right above the message box in that thread with the title, the name of the variant shown, `‹ ›` buttons, **Discard**, and **Use this**. The pages on the canvas follow each press without a reload. Because every version renders inside your running app, your real CSS, components, hover states, and interactions apply.
 
 Key files: `internal/store/variations.go` (SQLite persistence), `internal/live/hands_variations.go` (`page_variations` tool and `/live/variations*` routes), `shell/src/hands.mjs` (CDP preview switching and auto-scroll), and `ui/src/live/VariationBar.svelte` (UI and keyboard controls).
 

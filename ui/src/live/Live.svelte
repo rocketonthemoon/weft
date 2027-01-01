@@ -1427,9 +1427,8 @@
     }, { capture: true });
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     agents.onvariation = (set, variant) => {
-      for (const f of canvas.frames) {
-        if (!f.artboard) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
-      }
+      for (const f of canvas.frames) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
+      stills.all(); // no old picture in place of a page
     };
     const again = () => chosenSettings.load().catch(fail); // another editor can have changed them
     addEventListener("focus", again);

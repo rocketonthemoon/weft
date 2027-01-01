@@ -40,7 +40,7 @@ const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.jo
 before(async () => {
   execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   mkdirSync(project);
-  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script>");
+  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script><p id=look></p><script>{ const show = () => { look.textContent = localStorage['weft:variation:hero'] ?? 'original'; look.dataset.weftVariation = 'hero'; look.dataset.weftVariant = look.textContent; }; addEventListener('weft:variation', show); show(); }</script>");
   writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
   writeFileSync(path.join(project, "book.html"), `<!doctype html><title>Book</title><style>body { margin: 20px } label { display: block; margin: 8px } #over { position: absolute; left: 0; top: 500px; width: 400px; height: 60px; background: #eee }</style>
 <h1>Book a trip</h1>
@@ -200,6 +200,26 @@ test("weft asks before code runs in a page", async () => {
   await asks.getByRole("button", { name: /^Allow/ }).first().click();
   await win.locator(".thread > .says").last().getByText(/"Book1"/).waitFor();
   await idle();
+});
+
+test("the person goes through the variations of a part, and the page on the canvas follows", async () => {
+  const look = () => Promise.all(win.frames().map((f) => f.locator("#look").textContent({ timeout: 300 }).catch(() => ""))).then((l) => l.find(Boolean));
+  const answer = await ask(`tool page_variations ${JSON.stringify({ action: "set", set: "hero", title: "Top of the page", variants: [{ id: "compact", name: "Compact" }, { id: "big", name: "Big covers" }] })}`);
+  assert.match(answer, /weft:variation/);
+  const bar = win.getByRole("group", { name: "Variations: Top of the page" });
+  await bar.getByText("Compact", { exact: true }).waitFor();
+  await until(async () => (await look()) === "compact", "the page shows what the agent chose");
+  for (const [name, id] of [["Big covers", "big"], ["Original", "original"], ["Compact", "compact"]]) {
+    await bar.getByRole("button", { name: "Next variation" }).click();
+    const said = bar.getByText(name, { exact: true });
+    await said.waitFor();
+    assert.ok(await said.evaluate((e) => e.scrollWidth <= e.clientWidth), `${name} is not cut off`);
+    await until(async () => (await look()) === id, `the page shows ${id}`);
+  }
+  await shoot("variations");
+  await bar.getByRole("button", { name: /^Discard/ }).click();
+  await until(async () => (await look()) === "original", "the page is as it was");
+  assert.equal(await bar.count(), 0);
 });
 
 test("the person can write while the agent types, and each text stays where it belongs", async () => {
