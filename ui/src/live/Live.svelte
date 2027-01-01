@@ -3419,7 +3419,7 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          {#key project.id}<AgentPanel {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+          {#key project.id}<AgentPanel {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {git} ongit={() => openLeft("git")} onrequest={() => (asking = true)} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";

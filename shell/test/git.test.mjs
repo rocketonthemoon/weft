@@ -263,3 +263,21 @@ test("what was written for a pull request waits for the commits of others", asyn
   await form.getByRole("button", { name: "Push and go on in the browser" }).click();
   await until(() => weft.evaluate(() => /title=My\+own\+words/.test(globalThis.opened)), "the browser has it");
 });
+
+test("the end of a thread leads to the commit, the push and the pull request", async () => {
+  await button("Agent").first().click().catch(() => {});
+  const next = win.getByRole("group", { name: "What comes next in git" });
+  assert.equal(await next.count(), 0, "nothing to do for a thread that changed nothing");
+  await win.getByRole("combobox", { name: /^Message/ }).fill("write src/notes.txt three");
+  await win.keyboard.press("Enter");
+  await next.getByRole("button", { name: "Commit 1 file" }).waitFor();
+  await button("Keep all").click();
+  await button("Keep all").waitFor({ state: "detached" });
+  await next.getByRole("button", { name: "Commit 1 file" }).click();
+  await message().fill("Three");
+  await message().press("ControlOrMeta+Enter");
+  await next.getByRole("button", { name: "Push 1 commit" }).click();
+  await win.locator("aside, section, div").getByRole("button", { name: "Push 1 commit", exact: true }).first().click();
+  await next.getByRole("button", { name: "Create pull request" }).click();
+  await win.getByRole("dialog", { name: "Create a pull request" }).waitFor();
+});

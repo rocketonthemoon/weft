@@ -1,5 +1,6 @@
 // How the steps of an agent are shown, and what the person allowed, in words.
 import type { Entry, Tool } from "./agentTypes.ts";
+import { memory } from "./memory.ts";
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 const a = (n: number, one: string, many = `${one}s`) => (n === 1 ? `${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` : `${n} ${many}`);
@@ -26,12 +27,24 @@ export const hands = (t: Tool) => !t.weft && t.title === "SendUserFile" && !!t.f
 /** The design that an agent gives the person to look at, as its file. "" if it is something else. */
 export const gives = (t?: Tool) => (t?.status === "completed" ? t.design ?? "" : "");
 
+/** The pull requests that the agent opened, in their order. */
+export function requests(list: Entry[]): { name: string; url: string }[] {
+  const all = new Map<string, string>();
+  for (const { tool: t } of list) {
+    if (t?.status !== "completed" || !(t.weft === "git_change" || /\b(pr|mr) create\b/.test(t.command ?? "") || /create_(pull|merge)_request$/.test(t.title))) continue;
+    for (const [url, n] of (t.output ?? "").matchAll(/https:\/\/[\w.-]+(?:\/[\w.-]+)+\/(?:pull|merge_requests)\/(\d+)\b/g)) all.set(url, `#${n}`);
+  }
+  return [...all].map(([url, name]) => ({ name, url }));
+}
+
 export interface Step { did: string; what: string; code: boolean }
 /** A step in words: what the agent did, and with what. */
 export function step(t: Tool): Step {
   const busy = t.status === "pending" || t.status === "in_progress";
   const say = (did: string, does: string, what = "", code = true): Step => ({ did: busy ? does : did, what, code });
   const w = t.weft ? own[t.weft] : undefined;
+  const m = memory(t);
+  if (m) return m.saved ? say("Saved to memory", "Saving to memory", m.names.join(", ")) : say(m.names.length ? "Read memory" : "Checked memory", m.names.length ? "Reading memory" : "Checking memory", m.names.join(", "));
   if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
   if (gives(t)) return say("Drew", "Drawing", gives(t));
   if (t.words) return say("", "", t.words, false);
@@ -64,12 +77,17 @@ export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => 
 
 /** Several steps in a row, in one line: "Ran 3 commands, read 6 files, thought 4 times". */
 export function together(list: Entry[]): string {
-  const n = { helpers: 0, ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
+  const n = { memories: 0, looked: 0, saved: 0, helpers: 0, ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
   for (const e of list) {
     const t = e.tool;
     if (!t) n.thought++;
     else if (loads(t) && list.length > 1) continue;
-    else if (helps(t)) n.helpers++;
+    else if (memory(t)) {
+      const m = memory(t)!;
+      if (m.saved) n.saved++;
+      else if (m.names.length) n.memories += m.names.length;
+      else n.looked = 1;
+    } else if (helps(t)) n.helpers++;
     else if (t.weft) {
       if (/picture$/.test(t.weft)) n.shots++;
       else if (/^page_/.test(t.weft)) n.pages++;
@@ -85,7 +103,7 @@ export function together(list: Entry[]): string {
     else if (t.kind === "think") n.thought++;
     else n.more++;
   }
-  const s: [count: number, words: string][] = [[n.helpers, `started ${a(n.helpers, "subagent")}`], [n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
+  const s: [count: number, words: string][] = [[n.memories, `read ${a(n.memories, "memory", "memories")}`], [n.memories ? 0 : n.looked, "checked its memory"], [n.saved, "saved to memory"], [n.helpers, `started ${a(n.helpers, "subagent")}`], [n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
     [n.shots, `took ${a(n.shots, "picture")}`], [n.pages, `used the pages ${times(n.pages)}`], [n.git, "looked at git"], [n.thought, `thought ${times(n.thought)}`]];
   const parts = s.filter(([count]) => count);
   // Three kinds are read at a glance. The others are counted.
@@ -99,7 +117,7 @@ const works = (e: Entry) => e.tool?.status === "pending" || e.tool?.status === "
 /** The step that runs now, among these. */
 export const now = (list: Entry[]) => list.findLast(works);
 /** Steps that are one line together. What failed, what asks, what changes files and what leaves the project stands by itself. */
-const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? ""));
+const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
 
 export interface Fold { id: number; fold: Entry[] }
 /** The end of a turn, with the request that began it and all that was done for it. */

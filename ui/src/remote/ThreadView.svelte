@@ -5,7 +5,8 @@
   import { extractQuickChoices } from "../live/markdown.ts";
   import type { Entry, Thread, Tool } from "../live/agentTypes.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
-  import { gave, helps, input, now, rows, step, together } from "../live/steps.ts";
+  import { memory } from "../live/memory.ts";
+  import { gave, helps, input, now, requests, rows, step, together } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -2499,7 +2500,11 @@
     app: "debug-restart",
   };
 
+  /** The pull requests that the agent opened in this thread. */
+  const opened = $derived(requests(entries as unknown as Entry[]));
+
   function toolIcon(t: Tool): string {
+    if (memory(t)) return "book";
     if (helps(t) || t.title === "SubagentHandback") return "hubot";
     if (t.words || t.weft) return ownToolIcons[t.weft?.split("_")[0] ?? ""] ?? "layout";
     return toolKindIcons[t.kind] ?? "tools";
@@ -2935,6 +2940,22 @@
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
         <span class="live-text" title={liveStep}>{liveStep}</span>
+      </div>
+    {/if}
+
+    {#if thread.changed || opened.length}
+      <div class="ends">
+        {#if thread.changed}
+          <button type="button" aria-label="Changes in {thread.changed} {thread.changed === 1 ? 'file' : 'files'}, {thread.plus ?? 0} lines added, {thread.minus ?? 0} removed" onclick={() => ondiffs()}>
+            <i aria-hidden="true" class="codicon codicon-diff"></i>
+            <span>{thread.changed} {thread.changed === 1 ? "file" : "files"}</span>
+            {#if thread.plus}<span class="mono idiff-add">+{thread.plus}</span>{/if}
+            {#if thread.minus}<span class="mono idiff-del">−{thread.minus}</span>{/if}
+          </button>
+        {/if}
+        {#each opened as r (r.url)}
+          <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Pull request {r.name}, in your browser"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{opened.length > 1 ? "" : "Pull request "}{r.name}</span></a>
+        {/each}
       </div>
     {/if}
 
@@ -6851,6 +6872,13 @@
     margin: 4px 0;
     background: var(--line-2);
   }
+
+  /* What the thread gave: its changes and its pull requests. */
+  .ends { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+  .ends > * { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font-size: 14px; text-decoration: none; }
+  .ends > :active { border-color: var(--ink-hi); background: var(--raised); }
+  .ends i { flex: none; font-size: 15px; color: var(--ink-3); }
+  .ends .mono { font-size: 13px; }
 
   .inline-diffs {
     display: flex;

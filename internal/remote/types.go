@@ -273,6 +273,10 @@ type MeResponse struct {
 
 // ThreadSummary is a compact thread row for the mobile home view.
 type ThreadSummary struct {
+	// The files that the agent changed and that nobody looked through yet, and their lines.
+	Changed        int             `json:"changed,omitempty"`
+	Plus           int             `json:"plus,omitempty"`
+	Minus          int             `json:"minus,omitempty"`
 	ID             string          `json:"id"`
 	Agent          string          `json:"agent"`
 	Title          string          `json:"title"`
