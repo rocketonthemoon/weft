@@ -155,7 +155,7 @@ test("guardWindows denies core.origin, enforces gesture, and sets explicit safe 
   assert.deepEqual(openHandler({ url: "http://127.0.0.1:4000/live/state" }), { action: "deny" });
   // Without a recent user gesture, pop-ups are denied.
   assert.deepEqual(openHandler({ url: "https://example.com/" }), { action: "deny" });
-  listeners.get("input-event")({}, { type: "mouseDown" });
+  listeners.get("before-mouse-event")({}, { type: "mouseDown" });
   const ok = openHandler({ url: "https://example.com/" });
   assert.equal(ok.action, "allow");
   assert.equal(ok.overrideBrowserWindowOptions.frame, true);

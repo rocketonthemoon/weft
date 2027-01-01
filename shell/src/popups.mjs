@@ -99,11 +99,12 @@ export function guardPopups(contents, {
     return Boolean(c && originOf(url) === c);
   };
 
-  contents.on("input-event", (_e, input) => {
-    if (input?.type === "mouseDown" || input?.type === "rawKeyDown" || input?.type === "keyDown") {
-      limiter.recordGesture();
-    }
-  });
+  // From the browser, before the page gets it. What a frame itself reports can come after the window that it opens.
+  for (const what of ["before-mouse-event", "before-input-event"]) {
+    contents.on(what, (_e, input) => {
+      if (input?.type === "mouseDown" || input?.type === "rawKeyDown" || input?.type === "keyDown") limiter.recordGesture();
+    });
+  }
   contents.on("did-create-window", (child) => {
     openWindows.add(child);
     child.once?.("closed", () => openWindows.delete(child));

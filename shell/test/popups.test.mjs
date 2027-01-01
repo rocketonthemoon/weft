@@ -99,8 +99,8 @@ test("guardPopups tracks open windows, denies core.origin/stops/unsafe schemes, 
     coreOrigin: () => "http://127.0.0.1:4321",
   });
 
-  // Gesture arrives via input-event.
-  contents.emit("input-event", {}, { type: "mouseDown" });
+  // The browser says that the person pressed.
+  contents.emit("before-mouse-event", {}, { type: "mouseDown" });
 
   assert.deepEqual(contents.open("http://127.0.0.1:4321/live/state"), { action: "deny" });
   assert.deepEqual(contents.open("https://blocked.example/"), { action: "deny" });
@@ -116,7 +116,7 @@ test("guardPopups tracks open windows, denies core.origin/stops/unsafe schemes, 
   }
   // 3 open windows -> denied even after waiting >10s with a fresh gesture.
   now += POPUP_WINDOW_MS + 1;
-  contents.emit("input-event", {}, { type: "keyDown" });
+  contents.emit("before-input-event", {}, { type: "keyDown" });
   assert.deepEqual(contents.open("https://example.com/overflow"), { action: "deny" });
 
   // Closing one window frees a slot.
