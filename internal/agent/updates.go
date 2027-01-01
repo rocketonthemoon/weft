@@ -193,7 +193,7 @@ func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
 	var e *Entry
 	for _, x := range slices.Backward(t.entries) { // others can work at the same time
 		if x.Of == of && x.Sub == nil {
-			if x.Type == kind && (of != "" || t.inTurn || t.endedAt.IsZero() || time.Since(t.endedAt) < lateWords) { // else it is no part of what it said then
+			if x.Type == kind && (of != "" || t.inTurn || t.answered.IsZero() || time.Since(t.answered) < lateWords) { // else it is no part of what it said then
 				e = x
 			}
 			break

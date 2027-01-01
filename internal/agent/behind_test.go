@@ -200,7 +200,17 @@ func TestACommandInTheBackground(t *testing.T) {
 func TestAReminderIsATurnOfItsOwn(t *testing.T) {
 	b := newBench(t, nil)
 	b.start()
-	b.must(b.m.Ask(b.thread, Request{Text: "say It is set.\nremind 3600 Time for tea."}))
+	// However long weft still looks at the files after the answer, the time counts from the answer.
+	b.m.looking = func() {
+		b.m.mu.Lock()
+		x, err := b.m.find(b.thread)
+		slow := err == nil && !x.answered.IsZero()
+		b.m.mu.Unlock()
+		if slow {
+			time.Sleep(3500 * time.Millisecond)
+		}
+	}
+	b.must(b.m.Ask(b.thread, Request{Text: "write a.txt new\nsay It is set.\nremind 6000 Time for tea."}))
 	_, list := b.until(Idle)
 	if got := inOrder(list); !strings.HasSuffix(got, "It is set.") {
 		t.Fatal(got)

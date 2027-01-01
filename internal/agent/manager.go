@@ -143,6 +143,7 @@ type thread struct {
 	held          *Request  // waits until the person has signed in
 	checking      *checking // the checks that run now
 	began         time.Time // the last turn
+	answered      time.Time // when the agent was done with it; what weft still does after that takes time of its own
 	endedAt       time.Time
 	tells         bool            // the agent tells when it is done with what it does by itself
 	gitAt         map[int]string  // where git was before each request, since the project was opened
@@ -1268,6 +1269,9 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	done := make(chan struct{})
 	go m.keepSaving(t, done)
 	reason, err := m.prompt(t, r)
+	m.mu.Lock()
+	t.answered = time.Now()
+	m.mu.Unlock()
 	m.settled(t)
 	if t.before != "" { // only this goroutine writes it during a turn
 		if rerr := m.look(t); rerr != nil && err == nil {

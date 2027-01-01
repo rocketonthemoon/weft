@@ -40,7 +40,7 @@ const (
 const (
 	settle    = time.Second      // of silence, and the agent has said what it had to say
 	mostWait  = 12 * time.Second // until it begins to say something about what ended
-	lateWords = 3 * time.Second  // after a turn, in which what comes still belongs to it
+	lateWords = 3 * time.Second  // after the answer, in which what comes still belongs to it
 	stuck     = 5 * time.Minute  // without a sign of the end, and without a step that runs
 )
 
@@ -334,7 +334,7 @@ func (m *Manager) goesOn(t *thread, why string) {
 
 // timely tells whether the agent begins something long after its turn, with nothing behind the talk that ended. m.mu is held.
 func (t *thread) timely() bool {
-	return t.tells && !t.inTurn && !t.endedAt.IsZero() && time.Since(t.endedAt) > lateWords && time.Since(t.backAt) > 2*time.Minute
+	return t.tells && !t.inTurn && !t.answered.IsZero() && time.Since(t.answered) > lateWords && time.Since(t.backAt) > 2*time.Minute
 }
 
 // tellOver says in the thread what ended behind the talk, before the agent speaks of it. m.mu is held.
