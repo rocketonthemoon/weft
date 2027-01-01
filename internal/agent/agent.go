@@ -57,7 +57,9 @@ type Entry struct {
 	Waited int64    `json:"waited,omitempty"` // milliseconds of that for the person
 	Used   *Used    `json:"used,omitempty"`   // of a request: what its turn used
 
-	Tool *Tool `json:"tool,omitempty"`
+	Tool *Tool  `json:"tool,omitempty"`
+	Sub  *Sub   `json:"sub,omitempty"` // it is a subagent, and Tool says how it goes
+	Of   string `json:"of,omitempty"`  // the subagent that did this; "" is the agent
 	// Checks are how the project's checks went after a turn. Repair: the person can send what failed to the agent.
 	Checks []Check    `json:"checks,omitempty"`
 	Unsure bool       `json:"unsure,omitempty"` // of a goal: only the agent says that it is reached
@@ -147,6 +149,10 @@ type Tool struct {
 	Command          string          `json:"command,omitempty"`          // what really runs, whatever the title says
 	Dir              string          `json:"dir,omitempty"`              // where, if that is not the project's own folder
 	More             string          `json:"more,omitempty"`             // what else belongs to it, such as an environment
+	Back             string          `json:"back,omitempty"`             // of a command in the background: running, done, failed, stopped
+	Code             int             `json:"code,omitempty"`             // with which it ended
+	log              string          // the file that it prints to
+	by               *process        // the agent that runs it
 	weft             string          // which one it is
 	guess            string          // the bare name of the tool, if weft made the title and the kind from its input
 	stopped          bool            // the person stopped it, so it is no fault when it fails

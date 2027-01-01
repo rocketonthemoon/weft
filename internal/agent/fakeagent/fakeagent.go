@@ -16,6 +16,8 @@
 //	step MS             the same, as a tool call
 //	used IN OUT CACHE   tells what this turn used
 //	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
+//	helper MS NAME      starts a subagent, which goes on after the turn; "; note TEXT; write PATH TEXT" is what it does
+//	background MS CODE COMMAND  pretends to run a command in the background, which ends with that code
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -54,6 +56,7 @@ type Agent struct {
 	stop   context.CancelFunc
 	texts  int
 	mid    midway
+	crew   crew
 }
 
 // Run answers on the standard streams. FAKE_MEMORY names a file that makes it remember sessions; FAKE_SIGNIN one that
@@ -106,7 +109,8 @@ func faint() {
 }
 
 // Initialize implements acp.Agent.
-func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
+func (a *Agent) Initialize(_ context.Context, in acp.InitializeRequest) (acp.InitializeResponse, error) {
+	a.crew.shows = in.ClientCapabilities.Subagents != nil
 	r := acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AgentInfo: &acp.Implementation{Name: "fake", Version: "1"},
 		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
 	r.AgentCapabilities.McpCapabilities.Http = os.Getenv("FAKE_STDIO") == ""
@@ -229,7 +233,17 @@ func repair(file string) string {
 }
 
 // Cancel implements acp.Agent.
-func (a *Agent) Cancel(context.Context, acp.CancelNotification) error {
+func (a *Agent) Cancel(_ context.Context, r acp.CancelNotification) error {
+	a.mid.Lock()
+	stop := a.crew.stops[r.SessionId]
+	a.mid.Unlock()
+	if stop != nil {
+		stop()
+		return nil
+	}
+	if strings.Contains(string(r.SessionId), "-sub") {
+		return nil
+	}
 	if a.stop != nil {
 		a.stop()
 	}
@@ -420,6 +434,12 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			if err := cmd.Run(); err != nil {
 				say("no: " + err.Error())
 			}
+		case "helper":
+			if a.crew.shows {
+				a.helper(r.SessionId, rest)
+			}
+		case "background":
+			a.background(r.SessionId, id, rest)
 		case "hang":
 			say("Hanging")
 			select {}

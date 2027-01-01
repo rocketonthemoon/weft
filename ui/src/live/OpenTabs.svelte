@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Front = "canvas" | "artifact" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `web ${string}`; // the last with the thread that opened it
+  export type Front = "canvas" | "artifact" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `task ${number}` | `web ${string}`; // the last with the thread that opened it
 </script>
 
 <script lang="ts">
@@ -10,9 +10,9 @@
   import { tabRow } from "./tabs.ts";
   import State from "./State.svelte";
   import { nameOf, type WebTab } from "./webs.svelte.ts";
-  let { home, code, files, front, canvas, artifact, others, webs, folder = "", onfront, onfile, onclose, onreveal, onnote, onerror }: {
+  let { home, code, files, front, canvas, artifact, others, webs, tasks = {}, folder = "", onfront, onfile, onclose, onreveal, onnote, onerror }: {
     home: boolean; code: Code; files: Code["tabs"]; front: Front; canvas: { name: string; icon: string };
-    artifact?: { count: number; needsFeedback: boolean }; others: Front[]; webs: WebTab[]; folder?: string;
+    artifact?: { count: number; needsFeedback: boolean }; others: Front[]; webs: WebTab[]; tasks?: Record<string, [name: string, icon: string, close: string]>; folder?: string;
     onfront: (to: Front) => void; onfile: (path: string) => void; onclose: (what: Front) => void;
     onreveal?: (path: string) => void; onnote?: (s: string, brief?: boolean) => void; onerror?: (e: unknown) => void;
   } = $props();
@@ -165,7 +165,7 @@
       <button class="icon" class:dirty={f.dirty} aria-label="Close {short(f.path)}{f.dirty ? ', not saved' : ''}" title={f.dirty ? "Not saved" : "Close"} onclick={() => shut(f.path)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
     </div>
   {/each}
-  {#each others as o (o)}{@const [name, icon, close] = about[o] ?? web(o)}{@const t = webOf(o)}{@const is = t && how(t)}
+  {#each others as o (o)}{@const [name, icon, close] = about[o] ?? tasks[o] ?? web(o)}{@const t = webOf(o)}{@const is = t && how(t)}
     <div class="tab" role="presentation" class:on={front === o} title={t ? `${name}\nOpened by ${t.by}${t.check ? ". The site wants to know that you are a person" : t.taken ? ", who waits for you" : ""}` : undefined} onauxclick={(e) => e.button === 1 && onclose(o)}><button class="name" role="tab" aria-selected={front === o} tabindex={front === o ? 0 : -1} onclick={() => onfront(o)}>{#if is}<State {is} />{:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{/if}<span>{name}</span>{#if t && webs.some((x) => x !== t && nameOf(x) === name)}<small>{t.by}</small>{/if}</button>
       <button class="icon" aria-label={close} title="Close" onclick={() => onclose(o)}><i aria-hidden="true" class="codicon codicon-close"></i></button></div>
   {/each}

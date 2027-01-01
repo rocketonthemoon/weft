@@ -103,6 +103,17 @@ func (s *Server) agentRoutes() {
 		return map[string]bool{"told": told}, err
 	})
 	threads(s, "/live/threads/stop", func(_ context.Context, m *agent.Manager, in thread) (any, error) { return done, m.Stop(in.Thread) })
+	threads(s, "/live/threads/stop-sub", func(_ context.Context, m *agent.Manager, in struct {
+		thread
+		Sub string
+	}) (any, error) {
+		return done, m.StopSub(in.Thread, in.Sub)
+	})
+	s.handle("GET /live/threads/printed", s.withThreads(func(r *http.Request, m *agent.Manager) (any, error) {
+		entry, _ := strconv.Atoi(r.URL.Query().Get("entry"))
+		text, err := m.Printed(r.URL.Query().Get("id"), entry)
+		return map[string]string{"text": text}, err
+	}))
 	threads(s, "/live/threads/remove", func(ctx context.Context, m *agent.Manager, in thread) (any, error) {
 		return done, m.Remove(ctx, in.Thread)
 	})

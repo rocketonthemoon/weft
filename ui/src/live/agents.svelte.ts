@@ -20,7 +20,10 @@ export class Agents {
   first = $state("");
   threads = $state.raw<Thread[]>([]);
   open = $state("");
-  entries = $state.raw<Entry[]>([]);
+  /** All entries of the open thread, with those of its subagents. */
+  every = $state.raw<Entry[]>([]);
+  /** The talk itself. What a subagent asks the person stands there too. */
+  readonly entries = $derived(this.every.some((e) => e.of) ? this.every.filter((e) => !e.of || e.tool?.choices?.length || e.tool?.question) : this.every);
   /** What the agent just did in the open thread. Entries that are only read again are not news. */
   news = $state.raw<{ thread: string; entry: Entry } | null>(null);
   #project = 0;
@@ -71,7 +74,7 @@ export class Agents {
       this.#started = null;
       this.news = null;
       this.threads = [];
-      this.entries = [];
+      this.every = [];
       this.question = undefined;
       this.open = "";
     }
@@ -93,7 +96,7 @@ export class Agents {
       this.#startSeq++;
     }
     if (id !== this.open) {
-      this.entries = [];
+      this.every = [];
       this.question = undefined;
       this.opens(this.open, id, carry);
     }
@@ -131,7 +134,7 @@ export class Agents {
     let all: Entry[] | null = null;
     let checkQuestion = false;
     for (const e of list) {
-      const src = all ?? this.entries;
+      const src = all ?? this.every;
       let i = src.length; // what changes is nearly always at the end
       while (i > 0 && src[i - 1].id > e.id) i--;
       const had = src[i - 1]?.id === e.id ? src[i - 1] : undefined;
@@ -139,17 +142,17 @@ export class Agents {
       if (e.more !== undefined) {
         const text = had?.text ?? "";
         if (!had || text.length < e.at!) return void this.read(this.open).catch(() => {}); // a piece is missing
-        all ??= this.entries.slice();
+        all ??= this.every.slice();
         all[i - 1] = { ...had, v: e.v, ended: e.ended, text: text.slice(0, e.at) + e.more };
       } else {
-        all ??= this.entries.slice();
+        all ??= this.every.slice();
         if (had) all[i - 1] = e;
         else all.splice(i, 0, e);
         if (e.tool?.choices?.length || had?.tool?.choices?.length) checkQuestion = true;
       }
     }
     if (!all) return;
-    this.entries = all;
+    this.every = all;
     if (checkQuestion) this.question = all.find((x) => x.tool?.choices?.length);
   }
 
@@ -162,7 +165,7 @@ export class Agents {
     const carry = !alone || !before;
     if (before) this.opens(before, "", carry);
     this.open = "";
-    this.entries = [];
+    this.every = [];
     this.question = undefined;
     this.#coming = agent;
     const coming = this.ask<Thread>("POST", "/live/threads/new", { agent });
