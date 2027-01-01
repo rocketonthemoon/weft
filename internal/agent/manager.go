@@ -143,7 +143,9 @@ type thread struct {
 	held          *Request  // waits until the person has signed in
 	checking      *checking // the checks that run now
 	began         time.Time // the last turn
+	answered      time.Time // when the agent was done with it; what weft still does after that takes time of its own
 	endedAt       time.Time
+	tells         bool            // the agent tells when it is done with what it does by itself
 	gitAt         map[int]string  // where git was before each request, since the project was opened
 	kids          map[int]string  // programs that the agent already ran before the turn
 	waitsFor      map[*thread]int // threads that this one waits on in parallel thread_read calls
@@ -287,7 +289,7 @@ func (t *thread) copyHead() Head {
 	h := t.head
 	h.Queue = []Waiting{}
 	for _, q := range t.queue {
-		h.Queue = append(h.Queue, Waiting{q.ID, q.Text, q.given, q.Kept, q.From})
+		h.Queue = append(h.Queue, Waiting{q.ID, q.Text, q.given, q.Kept, q.From, len(q.Marks) > 0 || q.About != nil})
 	}
 	if h.Goal != nil {
 		g := *h.Goal
@@ -1094,7 +1096,10 @@ func (m *Manager) sendAll(id string) error {
 }
 
 // Take takes a message out that waits, and gives it back.
-func (m *Manager) Take(id string, waiting int) (*Request, error) {
+func (m *Manager) Take(id string, waiting int) (*Request, error) { return m.TakeIf(id, waiting, nil) }
+
+// TakeIf is Take for who can't change every message. If may says no, the message goes on waiting.
+func (m *Manager) TakeIf(id string, waiting int, may func(Request) error) (*Request, error) {
 	if err := m.ready(context.Background(), id); err != nil {
 		return nil, err
 	}
@@ -1107,6 +1112,11 @@ func (m *Manager) Take(id string, waiting int) (*Request, error) {
 	r := t.queue[at]
 	if r.given {
 		return nil, Refused("The agent has this message already. It reads it at its next step.")
+	}
+	if may != nil {
+		if err := may(r); err != nil {
+			return nil, err
+		}
 	}
 	t.queue = slices.Delete(t.queue, at, at+1)
 	m.headChanged(t)
@@ -1259,6 +1269,9 @@ func (m *Manager) runTurn(t *thread, r Request) {
 	done := make(chan struct{})
 	go m.keepSaving(t, done)
 	reason, err := m.prompt(t, r)
+	m.mu.Lock()
+	t.answered = time.Now()
+	m.mu.Unlock()
 	m.settled(t)
 	if t.before != "" { // only this goroutine writes it during a turn
 		if rerr := m.look(t); rerr != nil && err == nil {
@@ -1584,7 +1597,7 @@ const weftIntro = "[You are running inside weft (weft MCP server). Prefer its to
 	"- page_open/page_read/page_do/page_picture/page_log: inspect live pages.\n" +
 	"- ask_question: let the person choose between options.\n" +
 	"- Checks (types/lint/build/tests): reply with ```weft-checks JSON array [{\"name\",\"command\",\"dir\",\"slow\"}] without running or editing unless asked.\n" +
-	"- Designs (no app): edit *.weft HTML/CSS (<section data-board=\"Name\"> artboards, no scripts); preview with design_picture or show.]"
+	"- Ideas and mockups: when the person asks, or to show an idea before you build it, draw freely in a *.weft file of its own (HTML/CSS, no scripts; a <section data-board=\"Name\" style=\"left:0;top:0;width:1440px;height:900px\"> per idea, side by side). Check it with design_picture, then hand it over with show: the person gets it on the canvas and as an artifact, and chooses what to build.]"
 
 // command says whether the person wrote one of the agent's own commands, such as /review. "/about is too wide" is not one.
 func (r *Request) command(list []Command) bool {

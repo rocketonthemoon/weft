@@ -25,8 +25,8 @@ the agent that you already have: it sees your app live on one canvas, you point 
   delegate work to subagents. You see each step, and a click of yours takes over.
 - **Nothing runs unseen.** Subagents and commands in the background stand in a list above the message box. Open one to follow it live. A subagent can be stopped by itself.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
-- **Queue, interrupt & Send all.** Stack follow-up messages into a dashed queue while an agent works, expand them anytime, stop neutrally, or hit
-  **Send all** to drain cleanly.
+- **Messages wait their turn.** What you write while an agent works is queued. Hold one (or open its three dots) to send it immediately, edit,
+  copy or drop it, or hit **Send all**.
 - **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
   and Django; for any other project your agent looks for them. None runs before you say so.
 - **Goals and set times.** `/goal` lets it go on until something is reached and the checks pass. `/schedule` starts a task at a set time while weft

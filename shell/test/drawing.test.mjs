@@ -643,6 +643,57 @@ test("light runs over the artboard that an agent changed, and over no other", as
   await until(async () => (await win.locator(".drawing .light").count()) === 0, "it goes again");
 });
 
+test("the ideas that an agent draws stand side by side, are an artifact, and one click has one built", async () => {
+  const box = win.locator(".right textarea");
+  const say = async (t) => { await box.fill(t); await box.press("Enter"); };
+  const idle = () => win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached" });
+  const idea = (name, color) => `<section data-board="${name}" class="idea" style="background: ${color}"><h1>${name}</h1></section>`;
+  const ideas = `<style>.idea { width: 800px; height: 500px; display: grid }</style>\n${idea("List", "#dde")}\n${idea("Cards", "#ded")}\n${idea("Map", "#edd")}\n`;
+  await win.getByRole("tab", { name: "Agent" }).click();
+  await say(`write ideas.weft ${ideas.replaceAll("\n", "\\n")}`);
+  await idle();
+  await say('tool show {"file":"ideas.weft"}');
+  const card = win.locator(".thread").getByRole("group", { name: "Design ideas.weft" });
+  await card.waitFor();
+  await until(async () => (await card.locator("img").count()) === 3, "each idea has its picture");
+  assert.match(await win.locator(".thread > .says").last().textContent(), /List, Cards, Map/);
+  const corner = await card.locator("img").first().evaluate((i) => { const c = new OffscreenCanvas(1, 1).getContext("2d"); c.drawImage(i, 0, 0); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); });
+  assert.deepEqual(corner, [0xdd, 0xdd, 0xee], "no edge of the page is in the picture");
+  await win.getByText("ideas.weft", { exact: true }).first().waitFor();
+  assert.equal(await win.getByRole("tab", { name: "Agent" }).getAttribute("aria-selected"), "true", "what the agent says stays in sight");
+  const places = () => design().locator("[data-board]").evaluateAll((l) => l.map((e) => [e.offsetLeft, e.offsetTop]));
+  await until(async () => JSON.stringify(await places()) === "[[0,0],[880,0],[1760,0]]", "they stand side by side");
+  const file = path.join(project, "ideas.weft");
+  assert.equal(readFileSync(file, "utf8"), ideas, "nothing of that is written");
+  await shoot("ideas");
+  // In the Artifact tab too.
+  await win.getByRole("tab", { name: /^Artifact/ }).click();
+  const large = win.getByRole("region", { name: "Artifact", exact: true });
+  await until(async () => (await large.locator("figure img").count()) === 3, "the artifact has them");
+  await shoot("ideas-artifact");
+  await large.getByRole("button", { name: "Show Cards on the canvas" }).click();
+  await large.waitFor({ state: "detached" });
+  // Who moves one keeps the others where they stood.
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Cards" }).first().click();
+  await win.getByRole("tab", { name: "Design", exact: true }).click();
+  await field("X").fill("900");
+  await field("X").press("Enter");
+  await until(async () => JSON.stringify(await places()) === "[[0,0],[900,0],[1760,0]]", "only that one moved");
+  await until(() => /Map[^>]*left: 1760px/.test(readFileSync(file, "utf8")), "the file says it");
+  await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Cards" }).first().focus();
+  await win.keyboard.press("ControlOrMeta+z");
+  await until(() => readFileSync(file, "utf8") === ideas, "undo takes all of it back");
+  await until(async () => JSON.stringify(await places()) === "[[0,0],[880,0],[1760,0]]", "and they still stand side by side");
+  await win.getByRole("tab", { name: "Agent" }).click();
+  await card.getByRole("button", { name: "Build Cards" }).click();
+  await win.locator(".thread .request").getByText("Build the artboard “Cards” of ideas.weft into this app").waitFor();
+  await idle();
+  assert.equal(await win.getByText("Files changed on disk.").count(), 0, "the app has nothing of a design");
+  await win.getByRole("button", { name: /^design$/ }).first().click();
+  await design().locator("[data-board=Phone]").waitFor();
+});
+
 test("artboards become pictures and a PDF", async () => {
   const [png, pdf] = [path.join(tmp, "out.png"), path.join(tmp, "out.pdf")];
   const to = (p) => weft.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, p);

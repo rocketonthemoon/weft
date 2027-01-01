@@ -384,6 +384,22 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			if err == nil && res.Outcome.Selected != nil {
 				say(string(res.Outcome.Selected.OptionId))
 			}
+		case "hand": // gives the person files, as Claude does
+			raw, _ := json.Marshal(map[string]any{"files": strings.Split(rest, ", "), "status": "normal"})
+			send(acp.StartToolCall(id, "SendUserFile", acp.WithStartKind(acp.ToolKindOther), acp.WithStartStatus(acp.ToolCallStatusInProgress), acp.WithStartRawInput(json.RawMessage(raw))))
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
+		case "propose": // shows a plan and asks whether it may begin, as Claude does
+			raw, _ := json.Marshal(map[string]string{"plan": strings.ReplaceAll(rest, `\n`, "\n")})
+			send(acp.StartToolCall(id, "Approve Plan", acp.WithStartKind(acp.ToolKindSwitchMode), acp.WithStartStatus(acp.ToolCallStatusPending)))
+			res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: r.SessionId,
+				ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet("Approve Plan"), Kind: acp.PatchSet(acp.ToolKindSwitchMode), RawInput: acp.PatchSet(json.RawMessage(raw)),
+					Content: acp.PatchSet([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(strings.ReplaceAll(rest, `\n`, "\n")))})},
+				Options: []acp.PermissionOption{{OptionId: "auto", Name: "Yes, and use auto mode", Kind: "allow_always"}, {OptionId: "bypass", Name: "Yes, and bypass permissions", Kind: "allow_always"},
+					{OptionId: "yes", Name: "Yes, manually approve edits", Kind: "allow_once"}, {OptionId: "no", Name: "No, keep planning", Kind: "reject_once"}}})
+			if err == nil && res.Outcome.Selected != nil {
+				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
+				say(string(res.Outcome.Selected.OptionId))
+			}
 		case "elicit":
 			a.elicit(ctx, r.SessionId, rest, say)
 		case "tool", "quiet", "polite":
@@ -454,6 +470,13 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			if a.crew.shows {
 				a.helper(r.SessionId, rest)
 			}
+		case "remind": // says something by itself after that many ms, as a timer of Claude does
+			ms, _ := strconv.Atoi(name)
+			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 100, Size: 1000, Cost: &acp.Cost{Amount: 0.1, Currency: "USD"}}})
+			go func() {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+				a.after(r.SessionId, body)
+			}()
 		case "background":
 			a.background(r.SessionId, id, rest)
 		case "hang":

@@ -244,7 +244,8 @@ test("a message during the work is read between two steps", async () => {
   await waits.getByText("Sent when done").waitFor(); // a command starts a turn of its own
   await box().press("Escape");
   await win.getByText("Not sent, as the agent stopped").waitFor();
-  await waits.getByRole("button", { name: "Don't send" }).click();
+  await waits.locator(".more").click();
+  await win.getByRole("menuitem", { name: "Don't send" }).click();
   await until(async () => !(await waits.count()), "it is out");
 });
 
@@ -276,4 +277,29 @@ test("stopping says that it was heard", async () => {
   await stop.click();
   await win.locator(".thread").getByText("Stopping").waitFor();
   assert.equal(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).isDisabled(), true);
+});
+
+test("a plan can be read where it is approved, and a yes to everything is no big button", async () => {
+  await fresh("Skipper");
+  await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
+  await asked();
+  const card = win.locator(".cards.asks");
+  await card.getByText("May it begin with this plan?").waitFor();
+  const plan = card.getByRole("region", { name: "The plan" });
+  await plan.getByRole("heading", { name: "Faster ferry" }).waitFor();
+  assert.equal(await plan.getByRole("listitem").count(), 2, "the plan is set as text, not as raw Markdown");
+  assert.deepEqual((await asks().getByRole("button").allInnerTexts()).map((t) => t.split("\n")[0]), ["No, keep planning", "Yes, manually approve edits"]);
+  for (const name of ["Yes, and use auto mode", "Yes, and bypass permissions"]) assert.equal(await card.getByRole("button", { name }).count(), 1);
+  await shoot("plan-asks");
+  await asks().getByRole("button", { name: "Yes, manually approve edits" }).click();
+  await idle();
+  await until(async () => /yes/.test(await win.locator(".thread").innerText()), "the answer arrived");
+});
+
+test("a file that the agent hands over opens from the thread", async () => {
+  await say("hand index.html");
+  const step = win.locator(".thread .head", { hasText: "Gave you" });
+  await step.getByRole("button", { name: "index.html", exact: true }).click();
+  await win.getByRole("tab", { name: /index\.html/ }).waitFor();
+  await shoot("hands-over");
 });

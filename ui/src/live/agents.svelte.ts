@@ -33,6 +33,8 @@ export class Agents {
   /** Every step of the thread shows, with its time. */
   details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
+  /** A thread is being made. */
+  get coming() { return !!this.#coming; }
   #started: Promise<Thread> | null = null;
   /** The thread that is being made, also if the person looks at another one meanwhile. */
   making = $state.raw<{ agent: string; seq: number; done: Promise<Thread> } | null>(null);
@@ -239,18 +241,6 @@ export class Agents {
     await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks });
     if (project !== this.#project) return;
     this.sent(id, r);
-  }
-  /** Sends a message mid-turn via ACP _session/steering without stopping the agent. */
-  async steer(r: Request, onthread?: (id: string) => void): Promise<boolean> {
-    const project = this.#project;
-    const coming = !this.open ? this.#started : null;
-    const id = coming ? (await coming).id : this.open || await this.start(this.agent?.id ?? "");
-    if (project !== this.#project) return false;
-    onthread?.(id);
-    const res = await this.ask<{ ok: boolean; steered: boolean }>("POST", "/live/threads/steer", { thread: id, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
-    if (project !== this.#project) return false;
-    this.sent(id, r);
-    return !!res?.steered;
   }
   sent: (thread: string, r: Request) => void = () => {};
   /** Takes a message out that waits, to change it. It is in the message box of its thread again. */

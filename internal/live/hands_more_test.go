@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -224,4 +225,22 @@ func TestShowCanvasExportValidation(t *testing.T) {
 	d.has(d.ask(`tool export {"as":"video","pages":["/"],"seconds":999}`), "no:", "between 1 and 600")
 	d.has(d.ask(`tool export {"as":"png","pages":["/"],"seconds":5}`), "no:", "Seconds only applies to video export.")
 	d.has(d.ask(`tool export {"as":"gif","pages":["/"]}`), "no:", "as has to be one of")
+}
+
+// The person gets a design that is shown to them, whatever the agent tells its thread of the call.
+func TestShowGivesTheDesign(t *testing.T) {
+	d := newDeck(t, nil)
+	abs, _ := json.Marshal(filepath.Join(d.dir, "ideas", "Queue.WEFT"))
+	for in, want := range map[string]string{`"./ideas/../queue.weft"`: "queue.weft", string(abs): "ideas/Queue.WEFT", `"notes.txt"`: ""} {
+		d.send(`tool show {"file":` + in + `}`)
+		got := "none"
+		for _, e := range d.until(d.thread, agent.Idle) {
+			if e.Tool != nil && e.Tool.Weft == "show" {
+				got = e.Tool.Design
+			}
+		}
+		if got != want {
+			t.Errorf("show %s gave %q, want %q", in, got, want)
+		}
+	}
 }

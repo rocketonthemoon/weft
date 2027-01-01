@@ -345,6 +345,7 @@ type GateView struct {
 	Dir         string        `json:"dir,omitempty"`
 	Path        string        `json:"path,omitempty"`
 	Why         string        `json:"why,omitempty"`
+	Text        string        `json:"text,omitempty"` // what the agent shows with its question, such as a plan
 	Outside     bool          `json:"outside,omitempty"`
 	Words       string        `json:"words"`
 	WordsSHA256 string        `json:"wordsSha256"`
@@ -513,6 +514,7 @@ type Host interface {
 	NewThread(ctx context.Context, agentID, text string, images []ImageAttachment, files []string) (ThreadSummary, error)
 	SendThread(ctx context.Context, id, text string, images []ImageAttachment, files []string, now bool) error
 	QueueAction(ctx context.Context, id string, waiting int, send bool) error
+	QueueTake(ctx context.Context, id string, waiting int, redact bool) (TakenMessage, error)
 	ListFiles(ctx context.Context, query string) ([]FileItem, error)
 	ReadProjectImage(ctx context.Context, relPath string) ([]byte, error)
 	ReadThreadReferencedImage(ctx context.Context, threadID, absPath string) ([]byte, error)
@@ -523,4 +525,18 @@ type Host interface {
 	CreateProject(ctx context.Context, parent, name string) (RemoteState, error)
 	Diffs(ctx context.Context, threadID string) ([]RawDiff, error)
 	Screenshot(ctx context.Context) ([]byte, error)
+}
+
+// TakenMessage is a message that waited and goes back to the phone.
+type TakenMessage struct {
+	Text   string       `json:"text"`
+	Images []TakenImage `json:"images,omitempty"`
+	Files  []string     `json:"files,omitempty"`
+}
+
+// TakenImage is a picture of it.
+type TakenImage struct {
+	Data string `json:"data"`
+	Mime string `json:"mime"`
+	Name string `json:"name,omitempty"`
 }

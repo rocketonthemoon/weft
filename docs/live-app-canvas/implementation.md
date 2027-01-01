@@ -562,12 +562,15 @@ What was tried first, and what came of it:
 
 ## Messages while an agent works
 
-- **Enter** makes the message wait, and the agent reads it between two steps (`internal/agent/midway.go`). The agents say in
+- **All messages wait by default.** The box says "Queue a message", and its one button does that, as Enter does. Then the agent reads it between two steps (`internal/agent/midway.go`). The agents say in
   their first answer that they can (`_session/steering`, an extension of the protocol). For all others, and for `/` commands, it waits
   until the turn ends.
 - **It stands as waiting until the agent goes on.** No agent tells when it has read a message. weft sees it: a step ended, or another
   answer begins. Then the message moves into the thread, at that place.
-- **Send now**, or Ctrl+Enter, stops the agent and sends it as the next message.
+- **What can be done with one is in its menu**: Send immediately, Steer (if the agent can take it while it works), Edit, Copy, Don't send. On the
+  phone hold or tap the message; on the desktop use its three dots, click it or right click it. It is the same in Claude's own apps.
+- **Send immediately**, or Ctrl+Enter for what is in the box, stops the agent and sends it as the next message.
+- **The phone edits only what it has all of** (`TakeIf`). A message with marks, or one from which secrets were left out, is changed on the computer.
 - **Several are one pile**, with the newest on top. "Send now" there is for all of them, "Edit" for the one that shows. A click on it shows each.
 - **Each waiting message can be edited or taken out.** The others go on as they are, and what was edited is sent as a new one, at the end.
   No agent gives a message back, so weft keeps it until a step ends. By then the agent has already begun to ask for its next step (measured
@@ -595,6 +598,11 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - **After a turn that changed files** they run, one line in the thread each time. What failed goes to the agent, which repairs it: three times at most, and
   not twice for the same error. Then it is the person's turn, with a button to send it anyway.
 - **Only what the agent broke is its business.** What failed before is shown and not sent. If weft can't tell, or another agent works too, it says so.
+- **What is approved can be read.** A plan stands in the question itself, on the desktop and on the phone. What allows more than this one thing is no big button.
+- **What an agent does by itself is a turn.** A reminder that it set for itself can be stopped and undone like any other turn. It lasts as long as the agent runs;
+  weft's own scheduled tasks last longer.
+- **A page counts as it is now.** While files are written a page can load half of a change. So weft loads a page with new errors once more and counts
+  only what comes again, unless the person clicked or typed in it. After a repair it looks again, also if no file changed.
 - With "Ask always" weft asks before checks run, as they run code that the agent may have changed. A message of the person goes first; Stop ends a check;
   one that does not end is stopped after 5 minutes.
 
@@ -635,6 +643,14 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - `/usage` shows what the *provider* says is left ([quota](https://agentclientprotocol.com/rfds/quotas-and-limits) in the protocol). weft calculates none
   of it, so an agent that tells nothing shows nothing.
 - The file icon opens the thread as Markdown in a tab.
+
+## What a phone can reach
+
+- The server for phones answers only to this computer's own names (loopback and the tailnet). A page that points its own name here (DNS rebinding) and
+  everything that comes over Tailscale Funnel are refused before any route.
+- A phone opens projects that weft knows, and folders it can find by browsing: inside the home folder, none that is hidden. Links are followed first.
+- Git's own files, keys, sign-ins and `.env` files never go to a phone, also not through a link with another name.
+- With "Redact secrets" on, texts that are downloaded are cleaned like those that are shown. PDF, Word and pictures go as they are.
 
 ## Tasks at set times
 
@@ -813,6 +829,11 @@ artboard. `left`, `top`, `width` and `height` in its style say where it lies on 
 - **One text, three ways in.** The text in the code tab is the truth. The canvas (`draw.svelte.ts`) shows it, and writes back what the person
   draws as one step that can be undone. So saving, drafts, History, the check for changes from outside and git work as for any other file.
   An agent uses its own file tools, and `design_picture` shows it an artboard.
+- **Ideas as an artifact.** An agent may draw a mockup by itself, also in a project with an app: one `.weft`, one artboard per
+  idea, and then `show`. weft opens it on the canvas beside what the agent says, and puts a card in the thread and in the
+  Artifact tab: a picture of each artboard as the file is now, and **Build this**, which sends that one to the agent and brings
+  the app back. Artboards without a place of their own stand side by side on the canvas. That place comes into the file only
+  once the person moves one.
 - **Nothing in a design runs.** The canvas is a frame without scripts. `<script>`, `<iframe>`, `<object>`, `<embed>` and `on…` attributes are
   left out, and the person is told. They stay in the file. Nothing is loaded from the internet.
 - **Only what changed is written.** `designText.ts` knows where each part stands in the text, and `styleText.ts` does the same for a style, so all else

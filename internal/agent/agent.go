@@ -183,6 +183,7 @@ type Tool struct {
 	Always           string          `json:"always,omitempty"`           // what "always" would cover, in words
 	Words            string          `json:"words,omitempty"`            // what a tool of weft does, in weft's words
 	Weft             string          `json:"weft,omitempty"`             // the name of that tool
+	Design           string          `json:"design,omitempty"`           // the design file that it gives the person
 	Why              string          `json:"why,omitempty"`              // the reason that the agent gives
 	Outside          bool            `json:"outside,omitempty"`          // it wants to leave its sandbox for this
 	Command          string          `json:"command,omitempty"`          // what really runs, whatever the title says

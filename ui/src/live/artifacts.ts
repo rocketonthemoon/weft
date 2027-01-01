@@ -1,13 +1,14 @@
 // Extracts persistent artifacts, plans, and reports from a thread's entries without changing core schemas.
 import type { Entry } from "./agentTypes.ts";
 import { fileLink, markdown } from "./markdown.ts";
+import { gives } from "./steps.ts";
 
 export interface Artifact {
   id: string;
   title: string;
-  kind: "plan" | "report" | "markdown";
+  kind: "plan" | "report" | "markdown" | "design";
   body: string;
-  path?: string;
+  path?: string; // of a design: its file
   entryId: number;
   requestFeedback: boolean;
   /** Set when a later user message exists or the person clicked Proceed/Revise. */
@@ -117,6 +118,15 @@ export function extractArtifacts(entries: Entry[]): Artifact[] {
           superseded,
         });
       }
+      return;
+    }
+
+    const drawn = gives(e.tool);
+    if (drawn) {
+      // Given again after a change, it is the same one.
+      const at = out.findIndex((a) => a.kind === "design" && a.path === drawn);
+      if (at >= 0) out.splice(at, 1);
+      out.push({ id: `d${drawn}`, title: drawn.split("/").at(-1)!.replace(/\.weft$/i, ""), kind: "design", body: "", path: drawn, entryId: e.id, requestFeedback: false, superseded });
       return;
     }
 

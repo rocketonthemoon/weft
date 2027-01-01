@@ -824,7 +824,7 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
   assert.equal(reloadCalls, 0);
 
-  // So does one that was clicked or typed in, but only until it loads again.
+  // One that the person clicked or typed in is not loaded again, until they load it themselves.
   Object.assign(fakeFrame, { processId: 7, routingId: 9, executeJavaScript: async () => false });
   h.touch("weft-1");
   await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
@@ -840,6 +840,13 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   } finally { Date.now = clock; }
   assert.equal(reloadCalls, 1);
   assert.equal(h.log("weft-1").total > 0, true);
+
+  // What only an agent typed there does not keep the page from it.
+  fakeFrame.executeJavaScript = async () => true;
+  await h.act("weft-1", { kind: "text", text: "rain" }).catch(() => {});
+  fakeWc._onCompleted({ webContentsId: 1, resourceType: "xhr", frame: fakeFrame, method: "GET", url: "http://localhost:8080/same", statusCode: 500 });
+  assert.deepEqual(await h.errors("weft-1", { began: t0 - 10, since: Date.now() - 10 }), [], "old errors count because an agent used the page");
+  assert.equal(reloadCalls, 2);
 
   // clear wipes the slot and reports count cleared
   const cleared = await ask('tool page_log {"page":"/book.html","clear":true}');

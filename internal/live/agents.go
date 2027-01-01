@@ -92,14 +92,6 @@ func (s *Server) agentRoutes() {
 		in.From = "" // the window only sends what the person wrote
 		return done, m.Ask(in.Thread, in.Request)
 	})
-	threads(s, "/live/threads/steer", func(_ context.Context, m *agent.Manager, in struct {
-		thread
-		agent.Request
-	}) (any, error) {
-		in.From = "" // the window only sends what the person wrote
-		steered, err := m.Steer(in.Thread, in.Request)
-		return map[string]bool{"ok": true, "steered": steered}, err
-	})
 	threads(s, "/live/threads/goal", func(_ context.Context, m *agent.Manager, in struct {
 		thread
 		Do string

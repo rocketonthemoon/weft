@@ -3,11 +3,12 @@
   import { getContext } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
-  import { gave, helps, input, step } from "./steps.ts";
+  import { gave, hands, helps, input, step } from "./steps.ts";
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
+  import Says from "./Says.svelte";
   import { AimGuard } from "./aim.ts";
   import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
@@ -40,7 +41,7 @@
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
-  const icon = $derived(helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
+  const icon = $derived(hands(tool) ? "file" : helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : tool.back ? { running: "Running", done: "Done", failed: tool.code ? `Failed with code ${tool.code}` : "Failed", stopped: "Stopped" }[tool.back] : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.back ? tool.back === "running" : tool.status === "in_progress" || tool.status === "pending");
@@ -55,6 +56,11 @@
   const mod = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
   const keys = (kind: string) => (tool.choices?.filter((c) => c.kind === kind).length === 1 ? { allow_once: ` (${mod}Enter)`, reject_once: ` (${mod}Backspace)` }[kind] ?? "" : "");
   const always = $derived(tool.choices?.find((c) => c.kind === "allow_always" && tool.choices!.length > 1));
+  // What allows more than this one thing stands below the answers, never as one of the big buttons.
+  const more = $derived(always ? tool.choices!.filter((c) => c.kind === "allow_always" && c !== always) : []);
+  // What the agent shows with its question. Nobody can say yes to a plan that they can't read.
+  const shows = $derived(tool.choices?.length && !tool.command && !tool.diffs?.length ? tool.output?.trim() ?? "" : "");
+  const plan = $derived(tool.kind === "switch_mode" && !!shows);
   const isEditPermission = $derived(!tool.command && !tool.outside && (tool.kind === "edit" || (!!tool.diffs?.length && tool.kind !== "execute" && tool.kind !== "delete")));
   const allowOnceChoice = $derived(tool.choices?.find((c) => c.kind === "allow_once"));
   const canAllowTurn = $derived(isEditPermission && !!allowOnceChoice && !!onallowturn);
@@ -74,9 +80,9 @@
   let wide = $state(0);
   const cut = $derived(!!name && wide > 0 && (title.includes("\n") || name.scrollWidth > name.clientWidth + 1));
   // What goes on behind the talk opens in a tab of its own.
-  const opens = $derived(!onopen && !tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
+  const opens = $derived(!onopen && !hands(tool) && !tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
-  const read = $derived(tool.kind === "read" && tool.files?.length ? tool.files : null);
+  const read = $derived((tool.kind === "read" || hands(tool)) && tool.files?.length ? tool.files : null);
 
   // Guard approve/allow buttons against accidental pointer clicks right after mount or layout shift.
   const aimGuard = new AimGuard();
@@ -196,25 +202,27 @@
   <!-- What the agent asks lies over everything around it. -->
   <div class="cards asks" bind:this={askEl} data-settled={settled ? "true" : "false"}>
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
-    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?" }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
+    {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?", ...(plan ? { switch_mode: "May it begin with this plan?" } : {}) }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{d.path}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
         <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
     {:else}
-      <div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute" || !!tool.command}>{shortCmd(tool.command || title)}</span></div></div>
+      {#if !plan}<div class="card"><div class="head big"><i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="name whole" class:mono={tool.kind === "execute" || !!tool.command}>{shortCmd(tool.command || title)}</span></div></div>{/if}
+      {#if shows}<div class="card shows" role="region" aria-label={plan ? "The plan" : "What it shows"}><Says text={shows} /></div>{/if}
     {/each}
     {#if tool.command && tool.diffs?.length}<p class="why">It also runs <code>{tool.command}</code></p>{/if}
     {#if tool.dir || tool.more}<p class="why">{#if tool.dir}In the folder <code>{tool.dir}</code>{/if}{#if tool.more}{tool.dir ? ", with " : "With "}<code>{tool.more}</code>{/if}</p>{/if}
     {#if claims}<p class="why">It says: “{claims}”</p>{/if}
     {#if tool.outside || tool.why}<p class="why">{#if tool.outside}<strong>This leaves the agent's own sandbox.</strong>{" "}{/if}{#if tool.why}It says: “{tool.why}”{/if}</p>{/if}
     <div class="ask" role="group" aria-label="The agent asks">
-      {#each [...tool.choices].filter((c) => c !== always).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
+      {#each [...tool.choices].filter((c) => c === always ? false : !more.includes(c)).sort((a, b) => Number(b.kind.startsWith("reject")) - Number(a.kind.startsWith("reject"))) as c (c.id)}
         {@const guarded = !c.kind.startsWith("reject")}
         <button class:settling={guarded && !settled} aria-disabled={(guarded && !settled) || undefined} title={c.name + keys(c.kind)} onclick={(e) => (guarded ? guardApprove(e, () => onanswer(c.id)) : onanswer(c.id))}>{c.name}{#if keys(c.kind)}<kbd aria-hidden="true">{keys(c.kind).slice(2, -1)}</kbd>{/if}</button>
       {/each}
     </div>
     {#if always}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title={tool.always ? `Never asks again in this project for: ${tool.always}` : always.name} onclick={(e) => guardApprove(e, () => onanswer(always.id))}>{always.name}</button>{#if tool.always}{" "}covers only {#if tool.always === title || (tool.command && tool.always?.startsWith(tool.command))}this exact command{:else}<code>{tool.always}</code>{/if}, in this project.{/if}</p>{/if}
+    {#each more as c (c.id)}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title={c.name} onclick={(e) => guardApprove(e, () => onanswer(c.id))}>{c.name}</button></p>{/each}
     {#if canAllowTurn}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
@@ -260,6 +268,7 @@
   .plain .head:hover .name.goes { text-decoration-color: currentColor; }
   .plain .head:hover:enabled .name { color: var(--ink-hi); }
   .plain .more { margin-top: 6px; }
+  .shows { max-height: min(46vh, 420px); overflow: auto; padding: 10px 12px; user-select: text; }
   div.head { position: relative; }
   /* The whole line opens the step. What is a button of its own lies over that. */
   .all { position: absolute; inset: 0; cursor: pointer; }

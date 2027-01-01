@@ -49,6 +49,7 @@ type use struct {
 // else by the time that the person has answered, it does nothing.
 type words struct {
 	text, rule, always string
+	design             string // the design file that the person gets with it
 	mild               bool
 	exact              bool
 	risky              bool // this time, though it usually is not
@@ -84,7 +85,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		if w.always != "" {
 			w.rule = agent.ToolRule(name, w.rule)
 		}
-		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild || w.risky, Rule: w.rule, Always: w.always, Each: w.each}); err != nil {
+		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild || w.risky, Rule: w.rule, Always: w.always, Each: w.each, Design: w.design}); err != nil {
 			return tools.Result{}, err
 		}
 		if ctx.Err() != nil {

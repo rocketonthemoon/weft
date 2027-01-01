@@ -299,7 +299,7 @@ func (s *Server) chooseChecks(ctx context.Context, ss *session, in keptChecks) e
 
 func (s *Server) checkTools() {
 	type input struct {
-		Names []string `json:"names,omitempty" about:"check names; omit for all"`
+		Names []string `json:"names,omitempty" about:"check names, or Pages for errors on the pages; omit for all"`
 	}
 	add(s, "check_run", "Run checks", usual, "Run approved project checks.",
 		func(_ context.Context, _ use, in input) (words, error) {
@@ -335,6 +335,12 @@ func (s *Server) checkTools() {
 					if want == "" {
 						continue
 					}
+					if strings.EqualFold(want, agent.CheckPages) { // what weft itself looks at after a turn
+						if !slices.Contains(matched, agent.CheckPages) {
+							matched = append(matched, agent.CheckPages)
+						}
+						continue
+					}
 					i := slices.IndexFunc(enabled, func(x runplan.Check) bool { return strings.EqualFold(x.Name, want) })
 					if i < 0 {
 						return tools.Result{}, tools.Mistake("No approved check named " + oneLine(want) + ".")
@@ -348,7 +354,7 @@ func (s *Server) checkTools() {
 				if len(matched) == 0 {
 					return tools.Result{}, tools.Mistake("Give valid check names or omit names to run all.")
 				}
-				all = len(matched) == len(enabled)
+				all = len(slices.DeleteFunc(slices.Clone(matched), func(n string) bool { return n == agent.CheckPages })) == len(enabled)
 			}
 
 			results, err := u.RunChecks(ctx, matched, all)
@@ -419,7 +425,7 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	s.mu.Unlock()
 	if len(how.Names) > 0 {
 		list = slices.DeleteFunc(list, func(c runplan.Check) bool { return !slices.Contains(how.Names, c.Name) })
-		if len(list) == 0 {
+		if len(list) == 0 && !slices.Contains(how.Names, agent.CheckPages) {
 			return agent.Refused("No matching approved checks.")
 		}
 	}
@@ -511,7 +517,7 @@ func (s *Server) runChecks(ctx context.Context, ss *session, how agent.CheckRun,
 	if changed.Load() {
 		return errOther
 	}
-	if !inWorktree && !how.Before && len(how.Names) == 0 && !how.Since.IsZero() && ctx.Err() == nil {
+	if !inWorktree && !how.Before && (len(how.Names) == 0 || slices.Contains(how.Names, agent.CheckPages)) && !how.Since.IsZero() && ctx.Err() == nil {
 		s.checkPages(ctx, ss, how, tell)
 	}
 	return ctx.Err()
@@ -551,7 +557,7 @@ func (s *Server) checkPages(ctx context.Context, ss *session, how agent.CheckRun
 	if app == "" {
 		return
 	}
-	c := agent.Check{Name: "Pages", Status: agent.CheckRuns, Fresh: true}
+	c := agent.Check{Name: agent.CheckPages, Status: agent.CheckRuns, Fresh: true}
 	tell(c)
 	began := time.Now()
 	var is struct {

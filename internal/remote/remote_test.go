@@ -34,6 +34,7 @@ import (
 )
 
 type fakeHost struct {
+	files       map[string]string
 	mu          sync.Mutex
 	state       RemoteState
 	thread      ThreadDetail
@@ -186,6 +187,13 @@ func (f *fakeHost) SendThread(_ context.Context, id, text string, images []Image
 	return nil
 }
 
+func (f *fakeHost) QueueTake(_ context.Context, id string, waiting int, _ bool) (TakenMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentPrompts = append(f.sentPrompts, fmt.Sprintf("queue:%s:%d:edit", id, waiting))
+	return TakenMessage{Text: "what waited"}, nil
+}
+
 func (f *fakeHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -262,6 +270,9 @@ func (f *fakeHost) ReadDocument(_ context.Context, threadID, filePath string, _ 
 }
 
 func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (OpenedFile, error) {
+	if of, ok := f.plain(filePath); ok {
+		return of, nil
+	}
 	// Synthetic large/generic fixtures so >10 MiB and >100 MiB tests run instantly in memory.
 	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
 	pdfHdr := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")
@@ -277,7 +288,7 @@ func (f *fakeHost) OpenFile(ctx context.Context, threadID, filePath string) (Ope
 		case "docs/big.docx":
 			return OpenedFile{Name: "big.docx", Size: InlineFileMaxBytes + 4096, Reader: io.NopCloser(bytes.NewReader(docxHdr))}, nil
 		case "exports/archive.zip":
-			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")) )}, nil
+			return OpenedFile{Name: "archive.zip", Size: 12, Reader: io.NopCloser(bytes.NewReader([]byte("PK\x03\x04zipdata!")))}, nil
 		case "exports/data.csv":
 			return OpenedFile{Name: "data.csv", Size: 8, Reader: io.NopCloser(bytes.NewReader([]byte("a,b\n1,2\n")))}, nil
 		}
@@ -421,6 +432,7 @@ func doReq(h http.Handler, method, target, token string, body any, headers map[s
 		rd = bytes.NewReader(b)
 	}
 	req := httptest.NewRequest(method, target, rd)
+	req.Host = "127.0.0.1:4747"
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1380,6 +1392,7 @@ func TestHardeningSecurityAndEdgeCases(t *testing.T) {
 
 	// 3. DisallowUnknownFields and trailing JSON garbage rejected.
 	rawUnknown := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1","extra":1}`))
+	rawUnknown.Host = "127.0.0.1:4747"
 	rawUnknown.Header.Set("Content-Type", "application/json")
 	rawUnknown.Header.Set(CSRFHeader, "1")
 	rawUnknown.Header.Set("Authorization", "Bearer "+tok)
@@ -1389,6 +1402,7 @@ func TestHardeningSecurityAndEdgeCases(t *testing.T) {
 		t.Fatalf("unknown field accepted: %d", recU.Code)
 	}
 	rawTrail := httptest.NewRequest(http.MethodPost, "/remote/api/thread/stop", strings.NewReader(`{"id":"t1"}{"id":"t2"}`))
+	rawTrail.Host = "127.0.0.1:4747"
 	rawTrail.Header.Set("Content-Type", "application/json")
 	rawTrail.Header.Set(CSRFHeader, "1")
 	rawTrail.Header.Set("Authorization", "Bearer "+tok)
@@ -1662,6 +1676,16 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 		t.Fatalf("remove waiting=0 /thread/queue = %d, want 400", rr.Code)
 	}
 
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", approveTok, map[string]any{"id": "t1", "waiting": 9, "edit": true}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("approve edit = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 9, "edit": true, "send": true}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("edit and send = %d, want 400", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 9, "edit": true}, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "what waited") {
+		t.Fatalf("edit = %d: %s", rr.Code, rr.Body.String())
+	}
+
 	// Send with now: true forwards interrupt flag.
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", promptTok, map[string]any{"id": "t1", "text": "stop that", "now": true}, nil); rr.Code != http.StatusOK {
 		t.Fatalf("send now=true = %d: %s", rr.Code, rr.Body.String())
@@ -1679,7 +1703,7 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 	fake.mu.Lock()
 	got := strings.Join(fake.sentPrompts, "|")
 	fake.mu.Unlock()
-	for _, want := range []string{"t1:stop that[now]", "queue:t1:0:send", "queue:t1:7:send", "queue:t1:8:take"} {
+	for _, want := range []string{"t1:stop that[now]", "queue:t1:0:send", "queue:t1:7:send", "queue:t1:8:take", "queue:t1:9:edit"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in sentPrompts %q", want, got)
 		}

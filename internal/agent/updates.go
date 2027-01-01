@@ -64,6 +64,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	case u.UsageUpdate != nil:
 		t.head.Used, t.head.Size = u.UsageUpdate.Used, u.UsageUpdate.Size
 		if u.UsageUpdate.Cost != nil { // agents tell what it cost once they are done
+			t.tells = true
 			t.heardFrom(true)
 		}
 		m.headChanged(t)
@@ -88,6 +89,9 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if u.AgentMessageChunk != nil || u.AgentThoughtChunk != nil || u.ToolCall != nil {
 			if !t.open || u.ToolCall != nil || !t.saying(u) { // not within a sentence
 				m.tellOver(t)
+			}
+			if t.timely() { // a timer that it set itself, such as for a reminder
+				t.backAt = time.Now().Add(-time.Millisecond)
 			}
 			if t.heardFrom(false); !t.inTurn && time.Since(t.backAt) < 2*time.Minute { // it took longer to begin
 				m.goesOn(t, "The agent goes on by itself")
@@ -189,7 +193,7 @@ func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
 	var e *Entry
 	for _, x := range slices.Backward(t.entries) { // others can work at the same time
 		if x.Of == of && x.Sub == nil {
-			if x.Type == kind {
+			if x.Type == kind && (of != "" || t.inTurn || t.answered.IsZero() || time.Since(t.answered) < lateWords) { // else it is no part of what it said then
 				e = x
 			}
 			break
@@ -300,8 +304,8 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		changes = writes
 		if x.weft = name; x.Words == "" {
 			x.Words = label
-			if words := t.said(name); words != "" {
-				x.Words, x.Weft = words, name
+			if words, design := t.said(name); words != "" {
+				x.Words, x.Weft, x.Design = words, name, design
 			}
 		}
 	} else {
@@ -348,6 +352,17 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 			x.Files = append(x.Files, p)
 		}
 	}
+	if x.weft == "" && x.Title == "SendUserFile" { // Claude hands over files: the person opens them here
+		var in struct {
+			Files []string `json:"files"`
+		}
+		if json.Unmarshal(x.Input, &in) == nil && len(in.Files) > 0 {
+			x.Files = nil
+			for _, f := range in.Files {
+				x.Files = append(x.Files, Place{Path: m.nameForLocked(t, f)})
+			}
+		}
+	}
 	if v, ok := u.Content.Value(); ok {
 		x.Diffs, x.Output = diffs, ""
 		for _, c := range v {
@@ -358,7 +373,11 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 				x.Output += c.Content.Content.Text.Text
 			}
 		}
-		x.Output = end(x.Output)
+		if x.Kind == "switch_mode" && len(x.Output) > maxShown { // a plan is read from its start
+			x.Output = strings.ToValidUTF8(x.Output[:maxShown], "") + "\n\n…"
+		} else {
+			x.Output = end(x.Output)
+		}
 	}
 	if term := t.terminals[x.Terminal]; term != nil {
 		x.Output = term.shown()

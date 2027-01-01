@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mentions } from "./mention.ts";
-  import { getContext, tick, untrack, type ComponentProps } from "svelte";
+  import { getContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
   import { parts, type Agents, type Entry, type Request, type Thread, type Waiting } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
@@ -8,7 +8,7 @@
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import VariationBar from "./VariationBar.svelte";
-  import { has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
+  import { gives, has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
@@ -25,7 +25,8 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+    ideas: Snippet<[string]>; // what a design looks like, from its file
     behindShown: string; onbehind: (e: Entry) => void;
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
@@ -108,6 +109,8 @@
     const list = agents.entries.filter((e) => e.id === agents.question?.id || (!wrong || wentWrong(e)) && (!words.trim() || has(e, words.trim())));
     return sought ? list : rows(list, true);
   });
+  // A design that was given several times shows where it was given last.
+  const given = $derived(new Map(agents.entries.flatMap((e) => (gives(e.tool) ? [[gives(e.tool), e.id] as const] : []))));
   let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
@@ -263,6 +266,8 @@
     }
   }
   /** The agent of a thread can give work to others: each thread leads to the other. */
+  // The way back to what was talked about last, such as after weft was closed in the middle of it.
+  const lately = $derived((!t || agents.empty) && !agents.making ? agents.threads.filter((x) => x.id !== agents.open && x.title && !x.parent).reduce<Thread | undefined>((a, b) => (a && a.updated >= b.updated ? a : b), undefined) : undefined);
   const parent = $derived(t?.parent ? agents.threads.find((x) => x.id === t.parent) : undefined);
   const planned = $derived(t && schedules.find((x) => x.runs.some((r) => r.thread === t.id)));
   const works = (x: Thread) => ["starting", "working", "asking", "signin"].includes(x.status);
@@ -318,6 +323,8 @@
   /** A new thread with this agent. */
   export const begin = (agent: string) => fresh(agent);
   export const focus = () => composer?.focus();
+  /** Something was sent for the person: the end of the thread shows. */
+  export function toEnd() { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
   export const needsModel = () => composer?.needsModelSelection() ?? false;
   export const promptModel = () => composer?.promptModel();
 
@@ -413,20 +420,13 @@
     focus(); // at once: when the thread is there, the person can be somewhere else
   }
 
-  /** The agent for what the person wrote. It goes there as soon as the agent has started: only then weft knows whether a model must be chosen first. */
-  let sendsIn = $state(""); // the thread that it goes to
+  /** The agent for what the person wrote. It goes there at once. Of a marked area alone it would not know what to do. */
   async function choose(agent: string) {
     const id = await agents.start(agent).catch(onerror);
     if (!id || agents.open !== id) return; // the person went on to another thread
     await focus(); // before it is sent, as the choice of a model shuts when the focus leaves it
-    if (draft.text.trim()) sendsIn = id;
+    if (draft.text.trim()) composer?.send();
   }
-  $effect(() => {
-    if (!sendsIn || (agents.open === sendsIn && agents.thread?.status === "starting")) return;
-    const there = agents.open === sendsIn;
-    sendsIn = "";
-    if (there) untrack(() => composer?.send());
-  });
   function none() {
     if (!agents.list.length) return onsettings();
     tick().then(() => document.querySelector<HTMLElement>(".which-agent .choose")?.focus());
@@ -476,6 +476,27 @@
     }
     if (agents.open === from) focus();
   }
+  let waitMenu = $state(0); // the message that waits whose menu is open
+  $effect(() => { if (waitMenu && !t?.queue?.some((q) => q.id === waitMenu)) waitMenu = 0; }); // it was sent meanwhile
+  /** The three dots get the keyboard back when the menu shuts, however it was opened. */
+  function openWait(e: MouseEvent, id: number) {
+    (e.currentTarget as HTMLElement).closest(".queued")!.querySelector<HTMLElement>(".dots")!.focus();
+    waitMenu = id;
+  }
+  /** The menu stands over its row, and over everything that would cut it. */
+  function above(node: HTMLElement) {
+    const row = node.parentElement!.getBoundingClientRect();
+    node.style.right = `${Math.round(innerWidth - row.right)}px`;
+    node.style.bottom = `${Math.round(innerHeight - row.top + 6)}px`;
+    node.style.maxWidth = `${Math.round(row.width)}px`;
+    node.showPopover();
+  }
+  /** The keyboard goes on in the message box: the row may be gone. */
+  function chose(what: () => unknown) {
+    waitMenu = 0;
+    void what();
+    focus();
+  }
   async function queueAct(body: { waiting?: number; send?: boolean; steer?: boolean }) {
     const from = agents.open;
     const id = body.waiting;
@@ -497,6 +518,7 @@
 
   function away(e: PointerEvent) {
     if (menu && !(e.target as HTMLElement).closest(".menu, .top")) menu = "";
+    if (waitMenu && !(e.target as HTMLElement).closest(".queued.open")) waitMenu = 0;
   }
 
   function when(ms: number) {
@@ -505,7 +527,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={away} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (work.length && workOpen) workChoice = false; }} />
+<svelte:window onpointerdown={away} onresize={() => (waitMenu = 0)} onblur={() => (waitMenu = 0)} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (work.length && workOpen) workChoice = false; }} />
 
 {#snippet entry(e: Entry, at = "")}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
@@ -560,6 +582,8 @@
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
           <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          {@const idea = gives(e.tool)}
+          {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -708,7 +732,8 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {@render which()}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}</p>{/if}
+      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
+      {/if}
       {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert">{t.problem}</p>{/if}
       {#if quickChoices}
         <div class="quick-q" role="group" aria-label="Quick replies">
@@ -781,11 +806,22 @@
         {#if n === 1 || line}{#each t.queue as q (q.id)}
           {@const words = parts(q.text)[0]}
           {@const rowBusy = !!busyQueue[q.id] || busyQueueAll}
-          <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i><span class="what"><span title={words}>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</span>
-            {#if ready && t.midway && agents.busy && !q.given && !q.kept && !q.from && !isCommand(q)}<button class="choose" aria-label="Steer" title="Send mid-turn without stopping" disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, steer: true })}>Steer</button>{/if}
-            {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
+          {@const works = agents.busy && !q.kept}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="queued" class:open={waitMenu === q.id} oncontextmenu={(e) => { e.preventDefault(); openWait(e, q.id); }}><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i>
+            <button class="what more" tabindex="-1" aria-haspopup="menu" aria-expanded={waitMenu === q.id} title={words} disabled={rowBusy} onmousedown={(e) => e.preventDefault()} onclick={(e) => (waitMenu === q.id ? (waitMenu = 0) : openWait(e, q.id))}><span>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</button>
+            {#if ready && !works}<button class="choose" disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, send: true })}>Send</button>{/if}
             {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" disabled={rowBusy} onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
-            {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" disabled={rowBusy} onclick={() => queueAct({ waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
+            <button class="icon dots" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={waitMenu === q.id} disabled={rowBusy} onclick={() => (waitMenu = waitMenu === q.id ? 0 : q.id)}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
+            {#if waitMenu === q.id}
+              <div class="wait-menu" role="menu" tabindex="-1" aria-label="This message" popover="manual" use:above use:menuKeys={() => (waitMenu = 0)}>
+                {#if ready && works}<button class="item" role="menuitem" disabled={t.stopping} onclick={() => chose(() => queueAct({ waiting: q.id, send: true }))}><span>Send immediately</span><small>Stops the agent</small></button>{/if}
+                {#if ready && t.midway && works && !q.given && !q.from && !isCommand(q)}<button class="item" role="menuitem" disabled={t.stopping} onclick={() => chose(() => queueAct({ waiting: q.id, steer: true }))}><span>Steer</span><small>The agent goes on</small></button>{/if}
+                {#if !q.given && !q.from}<button class="item" role="menuitem" onclick={() => { waitMenu = 0; void take(q.id); }}><span>Edit</span></button>{/if}
+                {#if words}<button class="item" role="menuitem" onclick={() => chose(() => copy(words))}><span>Copy</span></button>{/if}
+                {#if !q.given}<button class="item" role="menuitem" onclick={() => chose(() => queueAct({ waiting: q.id }))}><span>Don't send</span></button>{/if}
+              </div>
+            {/if}</div>
         {/each}{/if}
       </div>
     {/if}
@@ -802,7 +838,7 @@
       />
     {/each}
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -888,6 +924,9 @@
   .jump { display: flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 28px; margin: 6px 8px 0; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; }
   .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .jump:hover { background: var(--hover-2); border-color: var(--ink-hi); }
+  .last { display: block; margin-top: 10px; }
+  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .lately:hover { text-decoration-color: currentColor; }
   .jump.asks { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .jump.asks:hover { background: var(--blue-hover); }
   .words.more { display: block; color: var(--ink-3); }
@@ -952,6 +991,12 @@
   .queued .off { visibility: hidden; width: 0; margin-right: -6px; }
   .queued { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px dashed var(--edge); border-radius: 2px; color: var(--ink-3); }
   .queued > i { flex: none; }
+  .queued:has(.more) { position: relative; }
+  .queued .more { min-height: 34px; justify-content: center; text-align: left; }
+  .queued:has(.more:hover:enabled), .queued.open { border-color: var(--ink-hi); background: var(--hover-2); }
+  .wait-menu { position: fixed; inset: auto; width: max-content; min-width: 196px; margin: 0; padding: 4px; border: 0; border-radius: 2px; background: var(--over); color: var(--ink); box-shadow: 0 0 0 3px var(--panel); }
+  .wait-menu .item { gap: 16px; border-radius: 2px; }
+  .wait-menu .item:disabled { color: var(--off); }
   .queued .choose { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* Several are one pile. Opened, its row is the head of the list. */
   .pile { position: relative; }

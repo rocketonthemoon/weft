@@ -19,6 +19,7 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/remote"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/store"
 )
 
@@ -365,11 +366,12 @@ func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
 	for _, w := range q {
 		txt, _ := remote.RedactText(w.Text, redact)
 		out = append(out, agent.Waiting{
-			ID:    w.ID,
-			Text:  txt,
-			Given: w.Given,
-			Kept:  w.Kept,
-			From:  w.From,
+			ID:     w.ID,
+			Text:   txt,
+			Given:  w.Given,
+			Kept:   w.Kept,
+			From:   w.From,
+			Marked: w.Marked || txt != w.Text,
 		})
 	}
 	return out
@@ -492,6 +494,9 @@ func redactValue(name string, v any, redact bool) any {
 		if redact && remote.IsRiskyPath(name) {
 			return "[redacted: sensitive file path]"
 		}
+		if redact && len(v) >= 6 && remote.IsSecretName(name) {
+			return "[REDACTED]"
+		}
 		if said, hid := remote.RedactText(name+": "+v, redact); hid && name != "" {
 			if out, ok := strings.CutPrefix(said, name+": "); ok {
 				return out
@@ -604,6 +609,10 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 	cmd, _ := remote.RedactText(tool.Command, redact)
 	why, _ := remote.RedactText(tool.Why, redact)
 	title, _ := remote.RedactText(tool.Title, redact)
+	text := ""
+	if tool.Command == "" && len(tool.Diffs) == 0 && tool.Question == nil {
+		text, _ = remote.RedactText(tool.Output, redact)
+	}
 
 	// Detect hard-denied remote actions: full access, schedule/settings/disallow/git-trust/agent CRUD, or stdin to existing terminal.
 	forbidden := remote.IsGateActionForbidden(tool.Weft, "", "")
@@ -640,6 +649,7 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 		Dir:         tool.Dir,
 		Path:        pathVal,
 		Why:         why,
+		Text:        text,
 		Outside:     tool.Outside,
 		Words:       words,
 		WordsSHA256: remote.HashWords(rawWords),
@@ -728,12 +738,34 @@ func (h remoteHost) State(ctx context.Context) (remote.RemoteState, error) {
 }
 
 func (h remoteHost) OpenProject(ctx context.Context, folder string) (remote.RemoteState, error) {
+	folder, err := h.mayOpen(ctx, folder)
+	if err != nil {
+		return remote.RemoteState{}, err
+	}
 	// Never pass sure=true remotely so wide-folder safety confirmation remains desktop-only.
 	if _, err := h.s.openProjectFolder(ctx, folder, false); err != nil {
 		return remote.RemoteState{}, err
 	}
 	h.s.remote.Notify("state", map[string]string{"reason": "project"})
 	return h.State(ctx)
+}
+
+// mayOpen gives the folder that a phone opens: a project that weft knows, or one that the phone can find by browsing.
+func (h remoteHost) mayOpen(ctx context.Context, folder string) (string, error) {
+	if !filepath.IsAbs(folder) {
+		return "", errNoFolder
+	}
+	known, err := h.s.cfg.Store.Projects(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range known {
+		if real(p.Folder) == real(folder) {
+			return p.Folder, nil
+		}
+	}
+	_, folder, err = h.resolveBrowseDir(ctx, folder)
+	return folder, err
 }
 
 func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.ThreadDetail, error) {
@@ -1241,6 +1273,29 @@ func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send 
 	return err
 }
 
+// QueueTake gives a message that waits back to the phone, to change it. What the phone does not have all of stays in line:
+// sent again from there it would have holes.
+func (h remoteHost) QueueTake(_ context.Context, id string, waiting int, redact bool) (remote.TakenMessage, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.TakenMessage{}, err
+	}
+	r, err := ss.threads.TakeIf(id, waiting, func(r agent.Request) error {
+		if txt, _ := remote.RedactText(r.Text, redact); txt != r.Text || len(r.Marks) > 0 || r.About != nil || r.From != "" {
+			return agent.Refused("Change this one on your computer.")
+		}
+		return nil
+	})
+	if err != nil {
+		return remote.TakenMessage{}, err
+	}
+	out := remote.TakenMessage{Text: r.Text, Files: r.Files}
+	for _, im := range r.Images {
+		out.Images = append(out.Images, remote.TakenImage{Data: im.Data, Mime: im.Mime, Name: im.Name})
+	}
+	return out, nil
+}
+
 type rootFileCloser struct {
 	f    *os.File
 	root *os.Root
@@ -1286,7 +1341,13 @@ func (h remoteHost) openProjectFile(relPath string) (remote.OpenedFile, error) {
 	if err != nil {
 		return remote.OpenedFile{}, errors.New("could not access project folder")
 	}
-	f, err := root.Open(filepath.FromSlash(clean))
+	// A link with a harmless name can lead to a file that is not.
+	at, err := safe.Resolve(root, filepath.FromSlash(clean))
+	if err != nil || remote.IsRiskyPath(filepath.ToSlash(at)) {
+		_ = root.Close()
+		return remote.OpenedFile{}, remote.ErrForbiddenPath
+	}
+	f, err := root.Open(at)
 	if err != nil {
 		_ = root.Close()
 		return remote.OpenedFile{}, err
@@ -1666,6 +1727,12 @@ func isWithinDir(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+// isHidden reports whether a folder is hidden or in one that is: that is where programs keep keys and sign-ins.
+func isHidden(home, dir string) bool {
+	rel, err := filepath.Rel(home, dir)
+	return err != nil || rel != "." && hasDotSegment(rel)
+}
+
 const (
 	maxFolderEntries     = 120
 	folderReadTimeout    = 4 * time.Second
@@ -1674,6 +1741,10 @@ const (
 
 var (
 	errFolderTimeout    = errors.New("this folder took too long to read (your computer may be asking for folder permission or waiting on cloud storage)")
+	errNoFolder         = errors.New("folder not found")
+	errFolderOutside    = errors.New("only folders inside your home directory can be opened remotely")
+	errFolderHidden     = errors.New("hidden folders can only be opened on your computer")
+	errFolderNot        = errors.New("that path is not a folder")
 	errFolderPermission = errors.New("permission denied reading that folder (check folder permissions on your computer)")
 )
 
@@ -1777,14 +1848,17 @@ func resolveBrowseTarget(ctx context.Context, home, dir string, ops folderBrowse
 			return "", rerr
 		}
 		if !isWithinDir(home, resolved) {
-			return "", errors.New("only folders inside your home directory can be opened remotely")
+			return "", errFolderOutside
+		}
+		if isHidden(home, resolved) {
+			return "", errFolderHidden
 		}
 		info, serr := ops.stat(resolved)
 		if serr != nil {
 			return "", serr
 		}
 		if !info.IsDir() {
-			return "", errors.New("that path is not a folder")
+			return "", errFolderNot
 		}
 		return resolved, nil
 	})
@@ -1798,11 +1872,10 @@ func resolveBrowseTarget(ctx context.Context, home, dir string, ops folderBrowse
 		if errors.Is(err, os.ErrPermission) {
 			return "", errFolderPermission
 		}
-		if err.Error() == "only folders inside your home directory can be opened remotely" ||
-			err.Error() == "that path is not a folder" {
+		if errors.Is(err, errFolderOutside) || errors.Is(err, errFolderHidden) || errors.Is(err, errFolderNot) {
 			return "", err
 		}
-		return "", errors.New("folder not found")
+		return "", errNoFolder
 	}
 	return realDir, nil
 }
@@ -1865,7 +1938,7 @@ func listSingleFolder(ctx context.Context, home, dir string, ops folderBrowseOps
 				}
 				full := filepath.Join(current, name)
 				realFull, rerr := ops.evalSymlinks(full)
-				if rerr != nil || !isWithinDir(home, realFull) {
+				if rerr != nil || !isWithinDir(home, realFull) || isHidden(home, realFull) {
 					continue
 				}
 				info, serr := ops.stat(realFull)
