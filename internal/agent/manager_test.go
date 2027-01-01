@@ -545,8 +545,9 @@ func TestThreadsStay(t *testing.T) {
 	}
 }
 
+// Not parallel: a program that another test starts meanwhile holds a copy of the agent's input until it runs. Then what is
+// sent to an agent that listens no more does not fail, and nobody reads it.
 func TestAgentEndsBeforeItGetsTheMessage(t *testing.T) {
-	t.Parallel()
 	for _, after := range []string{"1", "2"} { // before its session is opened, and before the first message
 		b := newBench(t, map[string]string{"FAKE_FAINT": filepath.Join(t.TempDir(), "once"), "FAKE_FAINT_AFTER": after})
 		b.write("a", "1")
