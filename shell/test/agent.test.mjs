@@ -355,6 +355,16 @@ test("the phone app shows the same lines", async () => {
     await work.getByText("1 running").waitFor();
     await work.waitFor({ state: "hidden" });
     await phone.getByText("Finished: npm run long").waitFor();
+    // A plan is read where it is approved.
+    await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
+    const gate = phone.getByRole("group", { name: "Approval required" });
+    await gate.getByText("May it begin with this plan?").waitFor();
+    await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
+    assert.equal(await gate.getByRole("listitem").count(), 2);
+    assert.deepEqual((await gate.getByRole("button").allInnerTexts()).map((t) => t.trim()), ["No, keep planning", "Yes, manually approve edits"]);
+    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-plan.png") });
+    await until(async () => { await win.getByRole("button", { name: "No, keep planning" }).click({ timeout: 1000 }).catch(() => {}); return !(await win.getByRole("button", { name: "No, keep planning" }).count()); }, "it is answered");
+    await idle();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
   } finally {
     await phone.close();
