@@ -244,7 +244,8 @@ test("a message during the work is read between two steps", async () => {
   await waits.getByText("Sent when done").waitFor(); // a command starts a turn of its own
   await box().press("Escape");
   await win.getByText("Not sent, as the agent stopped").waitFor();
-  await waits.getByRole("button", { name: "Don't send" }).click();
+  await waits.locator(".more").click();
+  await win.getByRole("menuitem", { name: "Don't send" }).click();
   await until(async () => !(await waits.count()), "it is out");
 });
 

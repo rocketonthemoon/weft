@@ -35,31 +35,6 @@ func TestSteeringCapabilityDetection(t *testing.T) {
 
 func TestSteerMidTurnAndFallback(t *testing.T) {
 	t.Parallel()
-	t.Run("steers mid-turn without aborting", func(t *testing.T) {
-		t.Parallel()
-		b := newBench(t, map[string]string{"FAKE_STEER": "session"})
-		b.start()
-		b.must(b.m.Ask(b.thread, Request{Text: "step 600\nsay first\nstep 600\nsay second"}))
-		b.waitFor("working", func(_ Head, l []Entry) bool { return len(l) > 1 })
-
-		steered, err := b.m.Steer(b.thread, Request{Text: "say steered"})
-		b.must(err)
-		if !steered {
-			t.Fatalf("expected Steer to inject mid-turn")
-		}
-		h, list := b.until(Idle)
-		got := inOrder(list)
-		if strings.Contains(got, "Stopped") {
-			t.Errorf("steer should not stop the turn: %s", got)
-		}
-		if !strings.Contains(got, "> say steered") || !strings.Contains(got, "steered") {
-			t.Errorf("steered message missing from thread: %s", got)
-		}
-		if h.Turns != 1 || len(h.Queue) != 0 {
-			t.Errorf("want 1 turn and empty queue, got %d turns, %+v", h.Turns, h.Queue)
-		}
-	})
-
 	t.Run("falls back to queue when unsupported", func(t *testing.T) {
 		t.Parallel()
 		b := newBench(t, nil)
@@ -67,10 +42,12 @@ func TestSteerMidTurnAndFallback(t *testing.T) {
 		b.must(b.m.Ask(b.thread, Request{Text: "step 400\nsay first"}))
 		b.waitFor("working", func(_ Head, l []Entry) bool { return len(l) > 1 })
 
-		steered, err := b.m.Steer(b.thread, Request{Text: "say queued"})
+		b.must(b.m.Ask(b.thread, Request{Text: "say queued"}))
+		waits, _ := b.look()
+		steered, err := b.m.SteerQueued(b.thread, waits.Queue[0].ID)
 		b.must(err)
 		if steered {
-			t.Fatalf("expected Steer to return false when unsupported")
+			t.Fatalf("expected SteerQueued to return false when unsupported")
 		}
 		h, _ := b.look()
 		if len(h.Queue) != 1 || h.Queue[0].Given || h.Queue[0].Text != "say queued" {
@@ -89,10 +66,12 @@ func TestSteerMidTurnAndFallback(t *testing.T) {
 		b.must(b.m.Ask(b.thread, Request{Text: "step 400\nsay first"}))
 		b.waitFor("working", func(_ Head, l []Entry) bool { return len(l) > 1 })
 
-		steered, err := b.m.Steer(b.thread, Request{Text: "say fallback"})
+		b.must(b.m.Ask(b.thread, Request{Text: "say fallback"}))
+		waits, _ := b.look()
+		steered, err := b.m.SteerQueued(b.thread, waits.Queue[0].ID)
 		b.must(err)
 		if steered {
-			t.Fatalf("expected Steer to return false when agent refuses")
+			t.Fatalf("expected SteerQueued to return false when agent refuses")
 		}
 		h, list := b.waitFor("fallback completes", func(h Head, _ []Entry) bool { return h.Status == Idle && len(h.Queue) == 0 })
 		if got := inOrder(list); !strings.HasSuffix(got, "> say fallback | fallback") || h.Turns != 2 {

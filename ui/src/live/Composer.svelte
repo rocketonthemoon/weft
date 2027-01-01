@@ -192,42 +192,6 @@
     if (same && t) untrack(go);
   });
 
-  /** Steers the active turn mid-flight via ACP _session/steering without stopping it. */
-  export async function steer() {
-    if (sending) return;
-    if (empty) return;
-    const seq = ++sendSeq;
-    sending = true;
-    try {
-      if (!(await pictured()) || empty) return;
-      if (!agents.agent) return onnone();
-      if (needsModel) {
-        promptModel();
-        return;
-      }
-      const { more, ...r } = $state.snapshot(draft) as Request;
-      if (more) r.text = `${r.text}\n\n---\n${more}`;
-      const project = agents.project;
-      let from = agents.open;
-      draft = { text: "", images: [], about: null, marks: [], files: [] };
-      was = "";
-      found = [];
-      clearHint();
-      onsent();
-      if (seq === sendSeq) sending = false;
-      try {
-        await agents.steer(r, (id) => { from = id; });
-      } catch (e) {
-        if (agents.project !== project) return;
-        back(from, r);
-        if (agents.open === from) fail(e);
-        else onerror(e);
-      }
-    } finally {
-      if (seq === sendSeq) sending = false;
-    }
-  }
-
   /** now: the agent stops for it. */
   export async function send(now = false) {
     if (sending) return;
@@ -490,12 +454,12 @@
       window.removeEventListener("resize", record);
     };
   });
-  function sendClick(e: MouseEvent, now = false) {
+  function sendClick(e: MouseEvent) {
     if (lateStop.shouldIgnoreEvent(e, Date.now())) {
       e.preventDefault();
       return;
     }
-    void send(now);
+    void send();
   }
   // The agent's own settings: how it asks goes with when weft asks, the rest is for the model.
   const offered = $derived((t?.options ?? []).filter((o) => o.values?.length > 1));
@@ -658,7 +622,7 @@
   <!-- No spell checker: a request is full of names of files and functions, and each would have a red line. -->
   <textarea spellcheck="false" readonly={sending} bind:this={box} bind:value={draft.text} onbeforeinput={() => (was = draft.text)} oninput={() => look(true)} onclick={() => { preload(); look(); }} onfocus={preload} onkeydown={key} onpaste={paste} onblur={() => { cancelSearch(); found = []; }}
     aria-label="Message {name}" aria-controls={found.length ? "found" : undefined} aria-expanded={found.length > 0} aria-activedescendant={found.length ? `found-${at}` : undefined} role="combobox" aria-autocomplete="list"
-    placeholder={(no || free) ? (isQuestion ? "Answer above, or write your own answer" : "Answer above, or say what to do instead") : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
+    placeholder={(no || free) ? (isQuestion ? "Answer above, or write your own answer" : "Answer above, or say what to do instead") : agents.busy ? "Queue a message" : t?.commands.length === 0 && t.status !== "starting" ? "Ask for a change. @ adds context" : "Ask for a change. @ adds context, / shows commands"}></textarea>
   {#if hint}<p class="hint" class:bad role={bad ? "alert" : "status"}>{hint}</p>
   {:else if /^\s*\/goal\s*$/.test(draft.text) && !t?.goal}<p class="hint">Write what should be true when it is done, such as: all tests pass</p>{/if}
   <div class="foot">
@@ -673,16 +637,8 @@
       <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
       <button bind:this={stopBtn} class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
-    {:else if agents.busy && !empty && !asks.length}
-      <button class="words" disabled={sending} title={`Wait for ${name} to finish (Enter)`} onclick={() => send(false)}>Queue</button>
-      {#if t?.midway && !waitsDone(draft.text, t.commands)}
-        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Send mid-turn to ${name} without stopping`} onclick={() => steer()}>Steer</button>
-        <button class="words" disabled={sending || t?.stopping} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={(e) => sendClick(e, true)}>Interrupt &amp; send</button>
-      {:else}
-        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={(e) => sendClick(e, true)}>Interrupt &amp; send</button>
-      {/if}
     {:else}
-      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={(e) => sendClick(e)}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
+      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Queue (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={(e) => sendClick(e)}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}
   </div>
   </div>

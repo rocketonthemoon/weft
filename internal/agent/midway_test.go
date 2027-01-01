@@ -272,3 +272,32 @@ func TestSeveralMessages(t *testing.T) {
 		}
 	})
 }
+
+// A phone can't change every message. One that it may not take goes on waiting in its place.
+func TestTakeIfLeavesWhatItMayNot(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.must(b.m.Ask(b.thread, Request{Text: "wait"}))
+	b.waitFor("working", func(_ Head, l []Entry) bool { return len(l) > 0 })
+	b.must(b.m.Ask(b.thread, Request{Text: "say marked", Marks: []Mark{{}}}))
+	b.must(b.m.Ask(b.thread, Request{Text: "say plain"}))
+	h, _ := b.look()
+	if len(h.Queue) != 2 || !h.Queue[0].Marked || h.Queue[1].Marked {
+		t.Fatalf("want a marked and a plain one, got %+v", h.Queue)
+	}
+	may := func(r Request) error {
+		if len(r.Marks) > 0 {
+			return Refused("no")
+		}
+		return nil
+	}
+	if _, err := b.m.TakeIf(b.thread, h.Queue[0].ID, may); err == nil {
+		t.Fatal("the marked one was given")
+	}
+	r, err := b.m.TakeIf(b.thread, h.Queue[1].ID, may)
+	b.must(err)
+	if h, _ = b.look(); r.Text != "say plain" || len(h.Queue) != 1 || h.Queue[0].Text != "say marked" {
+		t.Fatalf("took %q, left %+v", r.Text, h.Queue)
+	}
+}

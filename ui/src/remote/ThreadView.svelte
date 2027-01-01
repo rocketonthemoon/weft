@@ -1,6 +1,6 @@
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
-  import { setContext, untrack } from "svelte";
+  import { setContext, untrack, tick } from "svelte";
   import Says from "../live/Says.svelte";
   import { extractQuickChoices } from "../live/markdown.ts";
   import type { Entry, Thread, Tool } from "../live/agentTypes.ts";
@@ -19,6 +19,7 @@
     newIdempotencyKey,
     probeFileTooLarge,
     queueThreadAction,
+    takeQueued,
     refreshThreadUsage,
     scopeLabel,
     sendThreadMessage,
@@ -604,7 +605,6 @@
   let sending = $state(false);
   let sendError = $state("");
   let sendFailed = $state(false);
-  let nowIdempotencyKey = "";
   let stopping = $state(false);
   let subagentsOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
@@ -1107,7 +1107,6 @@
   });
 
   function rotateComposerKeys(targetId: string) {
-    nowIdempotencyKey = "";
     sendFailed = false;
     onRotateIdempotencyKey?.(targetId);
   }
@@ -1194,7 +1193,6 @@
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
     const next = `/${cmd.name} `;
     onDraftChange?.(targetId, next);
-    nowIdempotencyKey = "";
     if (sendFailed) rotateComposerKeys(targetId);
     slashDismissed = true;
     queueMicrotask(() => {
@@ -1210,7 +1208,6 @@
     slashIndex = 0;
     if (!draft.startsWith("/")) {
       onDraftChange?.(targetId, "/");
-      nowIdempotencyKey = "";
       if (sendFailed) rotateComposerKeys(targetId);
     }
     queueMicrotask(() => {
@@ -1230,7 +1227,6 @@
         fileError = "";
         sendError = "";
         sendFailed = false;
-        nowIdempotencyKey = "";
         queueBusy = {};
         stoppingChild = {};
         sending = false;
@@ -1549,7 +1545,6 @@
         if (onAppendAttachments) onAppendAttachments(targetId, added);
         else onAttachmentsChange?.(targetId, [...attachments, ...added]);
         if (thread.id === targetId) {
-          nowIdempotencyKey = "";
           sendFailed = false;
         }
       }
@@ -1736,7 +1731,6 @@
         if (onAppendFiles) onAppendFiles(targetId, addedPaths);
         else onFilesChange?.(targetId, [...files, ...addedPaths]);
         if (thread.id === targetId) {
-          nowIdempotencyKey = "";
           sendFailed = false;
         }
       }
@@ -1771,7 +1765,6 @@
     slashHintDismissed = false;
     atDismissed = false;
     onDraftChange?.(targetId, val);
-    nowIdempotencyKey = "";
     if (!val.trim() && !attachments.length && !files.length) {
       rotateComposerKeys(targetId);
     } else if (sendFailed) {
@@ -1959,7 +1952,7 @@
     }
   }
 
-  async function sendComposerMessage(now = false) {
+  async function sendComposerMessage() {
     const targetId = thread.id;
     const text = draft.trim();
     const sentAttachments = [...attachments];
@@ -1982,10 +1975,7 @@
       mime: a.mime,
       name: a.name,
     }));
-    // Use a dedicated idempotency key per now=true attempt (distinct from queue key).
-    const key = now
-      ? (nowIdempotencyKey ||= newIdempotencyKey())
-      : idempotencyKey || undefined;
+    const key = idempotencyKey || undefined;
     try {
       await sendThreadMessage(
         targetId,
@@ -1993,7 +1983,6 @@
         images.length ? images : undefined,
         key,
         sentFiles.length ? sentFiles : undefined,
-        now,
       );
       for (const a of sentAttachments) URL.revokeObjectURL(a.previewUrl);
       onDraftChange?.(targetId, "");
@@ -2001,7 +1990,6 @@
       onFilesChange?.(targetId, []);
       onRotateIdempotencyKey?.(targetId);
       if (thread.id === targetId) {
-        nowIdempotencyKey = "";
         sendFailed = false;
         attachError = "";
       }
@@ -2029,7 +2017,7 @@
 
   async function handleSend(e: SubmitEvent) {
     e.preventDefault();
-    await sendComposerMessage(false);
+    await sendComposerMessage();
   }
 
   async function handleQueueAction(waitingId: number, send: boolean) {
@@ -2060,6 +2048,105 @@
       if (thread.id === targetId) {
         queueBusy = { ...queueBusy, [waitingId]: false };
       }
+    }
+  }
+
+  // What can be done with a message that waits: a tap on it or a hold opens the menu.
+  let queueMenu = $state(0);
+  let queueMenuEl = $state<HTMLElement>();
+  let queueNote = $state<{ id: number; text: string } | null>(null);
+  let queueNoteTimer = 0;
+  const canCopy = typeof navigator !== "undefined" && !!navigator.clipboard;
+  $effect(() => {
+    if (queueMenu && !queuedMessages.some((q) => q.id === queueMenu)) queueMenu = 0; // it was sent meanwhile
+  });
+  function openQueueMenu(id: number) {
+    closeComposerPopovers();
+    queueMenu = id;
+    void tick().then(() => enabledMenuItems(queueMenuEl)[0]?.focus());
+  }
+  function closeQueueMenu(restoreFocus = false) {
+    const id = queueMenu;
+    queueMenu = 0;
+    if (restoreFocus) void tick().then(() => document.getElementById(`queued-${id}`)?.focus());
+  }
+  function queueMenuKey(e: KeyboardEvent) {
+    const items = enabledMenuItems(queueMenuEl);
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1 + items.length, Home: 0, End: items.length - 1 }[e.key];
+    if (e.key === "Escape") closeQueueMenu(true);
+    else if (e.key === "Tab") return closeQueueMenu();
+    else if (to !== undefined) items[to % items.length]?.focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  /** A finger that stays for a moment. Android says so itself, iOS does not. */
+  function hold(node: HTMLElement, held: () => void) {
+    let timer = 0;
+    let from = { x: 0, y: 0 };
+    const end = () => window.clearTimeout(timer);
+    const down = (e: PointerEvent) => {
+      end();
+      if (e.pointerType === "mouse") return;
+      from = { x: e.clientX, y: e.clientY };
+      timer = window.setTimeout(() => {
+        navigator.vibrate?.(10);
+        held();
+      }, 450);
+    };
+    const move = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) end();
+    };
+    const menu = (e: Event) => {
+      e.preventDefault();
+      end();
+      held();
+    };
+    node.addEventListener("pointerdown", down);
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", end);
+    node.addEventListener("pointercancel", end);
+    node.addEventListener("contextmenu", menu);
+    return { update: (f: () => void) => (held = f), destroy: end };
+  }
+  async function copyQueued(id: number, text: string) {
+    closeQueueMenu(true);
+    try {
+      await navigator.clipboard.writeText(text);
+      queueNote = { id, text: "Copied" };
+    } catch {
+      queueNote = { id, text: "Could not copy" };
+    }
+    window.clearTimeout(queueNoteTimer);
+    queueNoteTimer = window.setTimeout(() => (queueNote = null), 1600);
+  }
+  /** The message goes back into the box, after what stands there. Sent again, it is the last one in line. */
+  async function editQueued(id: number) {
+    const targetId = thread.id;
+    closeQueueMenu();
+    if (!canPrompt || queueBusy[id] || queueBusy[0]) return;
+    queueBusy = { ...queueBusy, [id]: true };
+    sendError = "";
+    try {
+      const m = await takeQueued(targetId, id);
+      const back: PendingAttachment[] = (m.images ?? []).map((im, i) => {
+        const blob = new Blob([Uint8Array.from(atob(im.data), (c) => c.charCodeAt(0))], { type: im.mime });
+        return { id: `back-${id}-${i}`, name: im.name || `Image ${i + 1}`, mime: im.mime, data: im.data, bytes: blob.size, previewUrl: URL.createObjectURL(blob) };
+      });
+      onDraftChange?.(targetId, draft.trim() ? `${draft.trimEnd()}\n${m.text}` : m.text);
+      if (back.length) onAttachmentsChange?.(targetId, [...attachments, ...back]);
+      if (m.files?.length) onFilesChange?.(targetId, [...new Set([...files, ...m.files])]);
+      onrefresh();
+      await tick();
+      if (thread.id === targetId) composerEl?.focus();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 423) return onlocked();
+      if (err instanceof ApiError && err.status === 401) return onunauthorized?.();
+      if (err instanceof ApiError && err.status === 409) onrefresh();
+      if (thread.id === targetId) sendError = err instanceof Error ? err.message : "Could not take it back.";
+    } finally {
+      if (thread.id === targetId) queueBusy = { ...queueBusy, [id]: false };
     }
   }
 
@@ -2135,7 +2222,6 @@
           e.preventDefault();
           const next = picked.builtin ? `/${picked.name}` : `/${picked.name} `;
           onDraftChange?.(thread.id, next);
-          nowIdempotencyKey = "";
           if (sendFailed) rotateComposerKeys(thread.id);
           if (!picked.builtin) slashDismissed = true;
           queueMicrotask(() => {
@@ -3007,7 +3093,7 @@
             ? "Sent once you sign in"
             : q.given
               ? "Read at the next step"
-              : "Sent when done"}
+              : "Waiting"}
       <div class="queue" role="group" aria-label="Messages that wait">
         {#if qn > 1}
           {@const top = queuedMessages[qn - 1]}
@@ -3052,43 +3138,63 @@
         {#if qn === 1 || queueExpanded}
           {#each queuedMessages as q (q.id)}
             {@const rowBusy = !!queueBusy[q.id] || !!queueBusy[0]}
-            <div class="queued">
+            {#snippet words()}
               <i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i>
               <span class="what">
-                <span title={q.text || "(attachment)"}>{q.text || "(attachment)"}</span>
-                {#if !q.kept || qn > 1}
-                  <small>{queueStateText(q)}</small>
+                <span>{q.text || "(attachment)"}</span>
+                {#if !q.kept || qn > 1 || queueNote?.id === q.id}
+                  <small aria-live="polite">{queueNote?.id === q.id ? queueNote.text : queueStateText(q)}</small>
                 {/if}
               </span>
-              {#if canPrompt}
-                <div class="queue-actions">
-                  {#if queueReady}
-                    <button
-                      class="btn queue-btn"
-                      type="button"
-                      aria-label={isWorking && !q.kept ? "Send now" : "Send"}
-                      title={isWorking && !q.kept ? "Stops the agent, and sends this" : ""}
-                      disabled={!!thread.stopping || rowBusy}
-                      onclick={() => handleQueueAction(q.id, true)}
-                    >
-                      {isWorking && !q.kept ? "Send now" : "Send"}
-                    </button>
-                  {/if}
-                  {#if !q.given}
-                    <button
-                      class="icon-btn queue-rm"
-                      type="button"
-                      aria-label="Remove queued message"
-                      title="Remove"
-                      disabled={rowBusy}
-                      onclick={() => handleQueueAction(q.id, false)}
-                    >
-                      <i aria-hidden="true" class="codicon codicon-close"></i>
-                    </button>
-                  {/if}
-                </div>
-              {/if}
-            </div>
+            {/snippet}
+            {#if canPrompt}
+              <div class="queued-row">
+                <button
+                  id="queued-{q.id}"
+                  class="queued hold"
+                  class:open={queueMenu === q.id}
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={queueMenu === q.id}
+                  disabled={rowBusy}
+                  use:hold={() => openQueueMenu(q.id)}
+                  onclick={() => openQueueMenu(q.id)}
+                >
+                  {@render words()}
+                  <i aria-hidden="true" class="codicon codicon-{rowBusy ? 'loading codicon-modifier-spin' : 'ellipsis'}"></i>
+                </button>
+                {#if queueReady && !(isWorking && !q.kept)}
+                  <button class="btn queue-btn" type="button" disabled={!!thread.stopping || rowBusy} onclick={() => handleQueueAction(q.id, true)}>Send</button>
+                {/if}
+                {#if queueMenu === q.id}
+                  <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
+                  <div bind:this={queueMenuEl} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
+                    {#if queueReady && isWorking && !q.kept}
+                      <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, true); }}>
+                        <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
+                      </button>
+                    {/if}
+                    {#if !q.given && !q.from}
+                      <button class="plus-item" type="button" role="menuitem" disabled={q.marked} onclick={() => editQueued(q.id)}>
+                        <i aria-hidden="true" class="codicon codicon-edit"></i><span>Edit</span>{#if q.marked}<span class="plus-hint">On your computer</span>{/if}
+                      </button>
+                    {/if}
+                    {#if canCopy && q.text}
+                      <button class="plus-item" type="button" role="menuitem" onclick={() => copyQueued(q.id, q.text)}>
+                        <i aria-hidden="true" class="codicon codicon-copy"></i><span>Copy</span>
+                      </button>
+                    {/if}
+                    {#if !q.given}
+                      <button class="plus-item" type="button" role="menuitem" onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, false); }}>
+                        <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {:else}
+              <div class="queued">{@render words()}</div>
+            {/if}
           {/each}
         {/if}
       </div>
@@ -3330,7 +3436,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder="Ask for a change. @ adds context, / shows commands"
+          placeholder={isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -3387,29 +3493,11 @@
               >
                 <i aria-hidden="true" class="codicon codicon-{stopping || thread.stopping ? 'loading codicon-modifier-spin' : 'debug-stop'}"></i>
               </button>
-            {:else if isWorking && !isComposerEmpty && !gates.length}
-              <button
-                class="btn queue-send-btn"
-                type="button"
-                disabled={!canSend}
-                onclick={() => sendComposerMessage(false)}
-              >
-                Queue
-              </button>
-              <button
-                class="btn btn-primary interrupt-btn"
-                type="button"
-                disabled={!canSend || thread.stopping}
-                onclick={() => sendComposerMessage(true)}
-              >
-                <span class="int-long">Interrupt &amp; send</span>
-                <span class="int-short">Interrupt</span>
-              </button>
             {:else}
               <button
                 class="btn btn-primary send-btn"
                 type="submit"
-                aria-label="Send message"
+                aria-label={isWorking ? "Queue message" : "Send message"}
                 disabled={!canSend}
               >
                 <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
@@ -4557,27 +4645,6 @@
     color: var(--off);
   }
 
-  .queue-send-btn,
-  .interrupt-btn {
-    min-height: 44px;
-    padding: 0 10px;
-    font-size: 13px;
-    white-space: nowrap;
-  }
-
-  .int-short {
-    display: none;
-  }
-
-  @media (max-width: 380px) {
-    .int-long {
-      display: none;
-    }
-    .int-short {
-      display: inline;
-    }
-  }
-
   .queue {
     display: flex;
     flex-direction: column;
@@ -4731,10 +4798,37 @@
     font-weight: 500;
   }
 
-  .queue-rm {
-    width: 44px;
-    height: 44px;
-    color: var(--ink-3);
+  .queued-row {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .hold {
+    flex: 1;
+    min-width: 0;
+    padding-right: 12px;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  .hold:active,
+  .hold.open {
+    border-color: var(--ink-hi);
+    background: var(--hover-2);
+  }
+
+  .queue-menu {
+    right: 0;
+    left: auto;
+    min-width: min(256px, 100%);
+  }
+
+  .queue-menu .plus-hint {
+    padding-left: 16px;
   }
 
   .scope-actions {

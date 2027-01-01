@@ -136,6 +136,7 @@ export interface RemoteWaiting {
   given?: boolean;
   kept?: boolean;
   from?: string;
+  marked?: boolean; // it can only be changed on the computer
 }
 
 export interface RemoteThreadSummary {
@@ -558,6 +559,13 @@ export const queueThreadAction = (id: string, waiting: number, send: boolean) =>
   request<{ ok?: boolean }>("POST", "/remote/api/thread/queue", {
     body: { id, waiting, send },
     timeoutMs: 15000,
+  });
+
+/** Takes a message back that waits, to change it. */
+export const takeQueued = (id: string, waiting: number) =>
+  request<{ text: string; images?: RemoteImageInput[]; files?: string[] }>("POST", "/remote/api/thread/queue", {
+    body: { id, waiting, edit: true },
+    timeoutMs: 30000,
   });
 
 export const listFiles = (query = "", signal?: AbortSignal) =>

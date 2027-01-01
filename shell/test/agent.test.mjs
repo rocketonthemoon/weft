@@ -309,7 +309,8 @@ test("what goes on behind the talk is listed, opens in a tab and can be stopped"
   for (const name of ["npm run slow", "Look at the pages"]) await win.getByRole("button", { name: `Close ${name}` }).click();
 });
 
-test("the phone app shows the same lines", async () => {
+/** Another window with cookies of its own stands for the phone, and may do what scope says. */
+async function withPhone(scope, what) {
   const ask = (what, body = {}) => win.evaluate(async ([what, body]) => {
     const r = await fetch(`/live/remote/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(`${what}: ${await r.text()}`);
@@ -318,8 +319,7 @@ test("the phone app shows the same lines", async () => {
   const port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
   await ask("enable", { enabled: true, port });
   const { code } = (await ask("pair/start")).pairing;
-  // Another window with cookies of its own stands for the phone.
-  await weft.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844, webPreferences: { partition: "phone" } }).loadURL(url).catch(() => {}); }, `http://127.0.0.1:${port}/#code=${code}`);
+  await weft.evaluate(({ BrowserWindow }, [url, scope]) => { new BrowserWindow({ width: 390, height: 844, webPreferences: { partition: `phone-${scope}` } }).loadURL(url).catch(() => {}); }, [`http://127.0.0.1:${port}/#code=${code}`, scope]);
   // weft opens windows of its own meanwhile, for the app's pages: it is the one with the phone's address.
   let phone;
   await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
@@ -329,51 +329,89 @@ test("the phone app shows the same lines", async () => {
     await phone.locator("form button").last().click();
     let asks;
     await until(async () => (asks = await win.evaluate(async () => (await (await fetch("/live/remote/status")).json()).pending?.[0]?.id)), "the phone asks to be let in");
-    await ask("pair/decide", { id: asks, trust: true, label: "Phone", scope: "read" });
-    const line = phone.getByRole("button", { name: /^Ran a command, read 2 files, 1 more step/ });
-    const thread = phone.locator(".row-title", { hasText: "tell" }).first(); // named after its first message
-    await line.or(thread).first().waitFor();
-    if (!(await line.count())) await thread.click();
-    await line.click();
-    const step = phone.locator(".fold-steps .tool-card", { hasText: "echo hello" });
-    await step.getByRole("button", { name: /^Ran echo hello/ }).click();
-    await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
-    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
-    assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
-    await say("helper 60000 Look again; note It looks.\nbackground 8000 0 npm run long");
-    const work = phone.getByRole("region", { name: "Background work" });
-    await work.getByRole("button", { name: "2 running" }).click();
-    await work.getByRole("button", { name: /npm run long/ }).click();
-    await phone.getByRole("dialog").getByText("begins").waitFor();
-    await phone.getByRole("button", { name: "Close" }).click();
-    await work.getByRole("button", { name: /Look again/ }).click();
-    await phone.getByRole("dialog").getByText("It looks.").waitFor();
-    assert.equal(await phone.getByRole("button", { name: /^Stop/ }).count(), 0, "this phone may only read");
-    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-behind.png") });
-    await phone.getByRole("button", { name: "Close" }).click();
-    await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click(); // the subagent; a command in the background goes on to its end
-    await work.getByText("1 running").waitFor();
-    await work.waitFor({ state: "hidden" });
-    await phone.getByText("Finished: npm run long").waitFor();
-    // A plan is read where it is approved.
-    await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
-    const gate = phone.getByRole("group", { name: "Approval required" });
-    await gate.getByText("May it begin with this plan?").waitFor();
-    await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
-    assert.equal(await gate.getByRole("listitem").count(), 2);
-    assert.deepEqual((await gate.getByRole("button").allInnerTexts()).map((t) => t.trim()), ["No, keep planning", "Yes, manually approve edits"]);
-    await gate.getByRole("button").last().scrollIntoViewIfNeeded();
-    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-plan.png") });
-    const [card, ...answers] = await Promise.all([gate, ...(await gate.getByRole("button").all())].map((x) => x.boundingBox()));
-    for (const b of answers) assert.ok(b.x >= card.x && b.x + b.width <= card.x + card.width, "an answer stands out of the card");
-    await until(async () => { await win.getByRole("button", { name: "No, keep planning" }).click({ timeout: 1000 }).catch(() => {}); return !(await win.getByRole("button", { name: "No, keep planning" }).count()); }, "it is answered");
-    await idle();
-    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
+    await ask("pair/decide", { id: asks, trust: true, label: "Phone", scope });
+    await what(phone);
   } finally {
     await phone.close();
     await ask("enable", { enabled: false });
   }
-});
+}
+
+test("the phone app shows the same lines", () => withPhone("read", async (phone) => {
+  const line = phone.getByRole("button", { name: /^Ran a command, read 2 files, 1 more step/ });
+  const thread = phone.locator(".row-title", { hasText: "tell" }).first(); // named after its first message
+  await line.or(thread).first().waitFor();
+  if (!(await line.count())) await thread.click();
+  await line.click();
+  const step = phone.locator(".fold-steps .tool-card", { hasText: "echo hello" });
+  await step.getByRole("button", { name: /^Ran echo hello/ }).click();
+  await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
+  assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
+  await say("helper 60000 Look again; note It looks.\nbackground 8000 0 npm run long");
+  const work = phone.getByRole("region", { name: "Background work" });
+  await work.getByRole("button", { name: "2 running" }).click();
+  await work.getByRole("button", { name: /npm run long/ }).click();
+  await phone.getByRole("dialog").getByText("begins").waitFor();
+  await phone.getByRole("button", { name: "Close" }).click();
+  await work.getByRole("button", { name: /Look again/ }).click();
+  await phone.getByRole("dialog").getByText("It looks.").waitFor();
+  assert.equal(await phone.getByRole("button", { name: /^Stop/ }).count(), 0, "this phone may only read");
+  if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-behind.png") });
+  await phone.getByRole("button", { name: "Close" }).click();
+  await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click(); // the subagent; a command in the background goes on to its end
+  await work.getByText("1 running").waitFor();
+  await work.waitFor({ state: "hidden" });
+  await phone.getByText("Finished: npm run long").waitFor();
+  // A plan is read where it is approved.
+  await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
+  const gate = phone.getByRole("group", { name: "Approval required" });
+  await gate.getByText("May it begin with this plan?").waitFor();
+  await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
+  assert.equal(await gate.getByRole("listitem").count(), 2);
+  assert.deepEqual((await gate.getByRole("button").allInnerTexts()).map((t) => t.trim()), ["No, keep planning", "Yes, manually approve edits"]);
+  await gate.getByRole("button").last().scrollIntoViewIfNeeded();
+  if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-plan.png") });
+  const [card, ...answers] = await Promise.all([gate, ...(await gate.getByRole("button").all())].map((x) => x.boundingBox()));
+  for (const b of answers) assert.ok(b.x >= card.x && b.x + b.width <= card.x + card.width, "an answer stands out of the card");
+  await until(async () => { await win.getByRole("button", { name: "No, keep planning" }).click({ timeout: 1000 }).catch(() => {}); return !(await win.getByRole("button", { name: "No, keep planning" }).count()); }, "it is answered");
+  await idle();
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
+}));
+
+test("holding a message that waits on the phone shows what can be done with it", () => withPhone("prompt", async (phone) => {
+  await idle();
+  await say("wait");
+  await win.locator(".note.busy").waitFor();
+  const box = phone.locator("textarea"), waits = phone.locator(".queued.hold"), menu = phone.getByRole("menu", { name: "This message" });
+  const thread = phone.locator(".row-title", { hasText: "tell" }).first();
+  await box.or(thread).first().waitFor();
+  if (!(await box.count())) await thread.click();
+  await until(async () => (await box.getAttribute("placeholder")) === "Queue a message", "the box says that it waits");
+  const queue = async (text) => { await box.fill(text); await phone.getByRole("button", { name: "Queue message" }).click(); await waits.filter({ hasText: text }).waitFor(); };
+  // A finger that stays. One that moves scrolls, and opens nothing.
+  const finger = (kind, y = 0) => waits.evaluate((n, [kind, y]) => { const b = n.getBoundingClientRect(); n.dispatchEvent(new PointerEvent(kind, { pointerType: "touch", bubbles: true, clientX: b.x + 40, clientY: b.y + 10 + y })); }, [kind, y]);
+  await queue("say from the phone");
+  await finger("pointerdown");
+  await finger("pointermove", 40);
+  await new Promise((ok) => setTimeout(ok, 700));
+  assert.equal(await menu.count(), 0);
+  await finger("pointerdown");
+  await menu.waitFor();
+  await finger("pointerup");
+  await menu.getByRole("menuitem", { name: "Edit" }).click();
+  await until(async () => (await box.inputValue()) === "say from the phone", "the words are in the box again");
+  assert.equal(await waits.count(), 0);
+  await queue("say from a phone");
+  await waits.click();
+  await menu.getByRole("menuitem", { name: "Don't send" }).click();
+  await waits.waitFor({ state: "detached" });
+  await queue("say at once");
+  await waits.click();
+  await menu.getByRole("menuitem", { name: /^Send immediately/ }).click();
+  await win.locator(".thread > .says", { hasText: "at once" }).waitFor();
+  await idle();
+}));
 
 test("keyboard only: files, commands, queue, stop", async () => {
   await idle();
@@ -428,7 +466,7 @@ test("keyboard only: files, commands, queue, stop", async () => {
   await win.locator(".queued", { hasText: "Sent when done" }).waitFor();
   await win.keyboard.press("Escape");
   await win.getByText("Stopped. Changes that were already made are still there.").waitFor();
-  await win.getByRole("button", { name: "Send now" }).click();
+  await win.locator(".queued").getByRole("button", { name: "Send", exact: true }).click();
   await win.locator(".thread > .says", { hasText: "queued" }).waitFor();
 });
 
@@ -444,10 +482,18 @@ test("a message can stop the agent and go at once", async () => {
   await pile.getByText("say third").waitFor(); // several are one row, with the newest
   assert.equal(await win.locator(".queued").count(), 1);
   await pile.click();
-  await win.locator(".queued", { hasText: "say third" }).getByRole("button", { name: "Send now" }).click();
+  assert.equal(await box.getAttribute("placeholder"), "Queue a message");
+  const menu = win.getByRole("menu", { name: "This message" });
+  await win.locator(".queued", { hasText: "say third" }).click({ button: "right" });
+  assert.deepEqual(await menu.getByRole("menuitem").locator("span").allInnerTexts(), ["Send immediately", "Edit", "Copy", "Don't send"]);
+  if (process.env.WEFT_SHOTS) await win.screenshot({ path: path.join(process.env.WEFT_SHOTS, "waits-menu.png") });
+  await win.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await win.keyboard.press("Enter"); // the row has the keyboard again
+  await menu.getByRole("menuitem", { name: /^Send immediately/ }).click();
   await words("third").waitFor();
   await words("second").waitFor();
-  assert.equal(await win.getByText("Stopped for your next message.").count(), 1);
+  assert.equal(await win.getByText("Stopped for your next message.").count(), stopped + 1);
   assert.equal(await win.locator(".queued").count(), 0);
   await idle();
   await say("wait");
@@ -655,5 +701,5 @@ test("a message waiting for sign-in does not say the agent stopped", async () =>
   await win.getByText("Steward wants you to sign in").first().waitFor();
   await win.getByText("Sent once you sign in").waitFor();
   assert.equal(await win.getByText(/Not sent, as the agent stopped/).count(), 0);
-  assert.equal(await win.getByRole("group", { name: "Messages that wait" }).getByRole("button", { name: "Send now" }).count(), 0);
+  assert.equal(await win.getByRole("group", { name: "Messages that wait" }).getByRole("button", { name: "Send", exact: true }).count(), 0);
 });

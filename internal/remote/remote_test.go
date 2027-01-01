@@ -187,6 +187,13 @@ func (f *fakeHost) SendThread(_ context.Context, id, text string, images []Image
 	return nil
 }
 
+func (f *fakeHost) QueueTake(_ context.Context, id string, waiting int, _ bool) (TakenMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentPrompts = append(f.sentPrompts, fmt.Sprintf("queue:%s:%d:edit", id, waiting))
+	return TakenMessage{Text: "what waited"}, nil
+}
+
 func (f *fakeHost) QueueAction(_ context.Context, id string, waiting int, send bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1669,6 +1676,16 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 		t.Fatalf("remove waiting=0 /thread/queue = %d, want 400", rr.Code)
 	}
 
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", approveTok, map[string]any{"id": "t1", "waiting": 9, "edit": true}, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("approve edit = %d, want 403", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 9, "edit": true, "send": true}, nil); rr.Code != http.StatusBadRequest {
+		t.Fatalf("edit and send = %d, want 400", rr.Code)
+	}
+	if rr := doReq(h, http.MethodPost, "/remote/api/thread/queue", promptTok, map[string]any{"id": "t1", "waiting": 9, "edit": true}, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "what waited") {
+		t.Fatalf("edit = %d: %s", rr.Code, rr.Body.String())
+	}
+
 	// Send with now: true forwards interrupt flag.
 	if rr := doReq(h, http.MethodPost, "/remote/api/thread/send", promptTok, map[string]any{"id": "t1", "text": "stop that", "now": true}, nil); rr.Code != http.StatusOK {
 		t.Fatalf("send now=true = %d: %s", rr.Code, rr.Body.String())
@@ -1686,7 +1703,7 @@ func TestThreadInterruptAndQueueRoutes(t *testing.T) {
 	fake.mu.Lock()
 	got := strings.Join(fake.sentPrompts, "|")
 	fake.mu.Unlock()
-	for _, want := range []string{"t1:stop that[now]", "queue:t1:0:send", "queue:t1:7:send", "queue:t1:8:take"} {
+	for _, want := range []string{"t1:stop that[now]", "queue:t1:0:send", "queue:t1:7:send", "queue:t1:8:take", "queue:t1:9:edit"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in sentPrompts %q", want, got)
 		}

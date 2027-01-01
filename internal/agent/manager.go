@@ -288,7 +288,7 @@ func (t *thread) copyHead() Head {
 	h := t.head
 	h.Queue = []Waiting{}
 	for _, q := range t.queue {
-		h.Queue = append(h.Queue, Waiting{q.ID, q.Text, q.given, q.Kept, q.From})
+		h.Queue = append(h.Queue, Waiting{q.ID, q.Text, q.given, q.Kept, q.From, len(q.Marks) > 0 || q.About != nil})
 	}
 	if h.Goal != nil {
 		g := *h.Goal
@@ -1095,7 +1095,10 @@ func (m *Manager) sendAll(id string) error {
 }
 
 // Take takes a message out that waits, and gives it back.
-func (m *Manager) Take(id string, waiting int) (*Request, error) {
+func (m *Manager) Take(id string, waiting int) (*Request, error) { return m.TakeIf(id, waiting, nil) }
+
+// TakeIf is Take for who can't change every message. If may says no, the message goes on waiting.
+func (m *Manager) TakeIf(id string, waiting int, may func(Request) error) (*Request, error) {
 	if err := m.ready(context.Background(), id); err != nil {
 		return nil, err
 	}
@@ -1108,6 +1111,11 @@ func (m *Manager) Take(id string, waiting int) (*Request, error) {
 	r := t.queue[at]
 	if r.given {
 		return nil, Refused("The agent has this message already. It reads it at its next step.")
+	}
+	if may != nil {
+		if err := may(r); err != nil {
+			return nil, err
+		}
 	}
 	t.queue = slices.Delete(t.queue, at, at+1)
 	m.headChanged(t)

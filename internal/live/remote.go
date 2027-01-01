@@ -366,11 +366,12 @@ func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
 	for _, w := range q {
 		txt, _ := remote.RedactText(w.Text, redact)
 		out = append(out, agent.Waiting{
-			ID:    w.ID,
-			Text:  txt,
-			Given: w.Given,
-			Kept:  w.Kept,
-			From:  w.From,
+			ID:     w.ID,
+			Text:   txt,
+			Given:  w.Given,
+			Kept:   w.Kept,
+			From:   w.From,
+			Marked: w.Marked || txt != w.Text,
 		})
 	}
 	return out
@@ -1270,6 +1271,29 @@ func (h remoteHost) QueueAction(_ context.Context, id string, waiting int, send 
 	}
 	_, err = ss.threads.Take(id, waiting)
 	return err
+}
+
+// QueueTake gives a message that waits back to the phone, to change it. What the phone does not have all of stays in line:
+// sent again from there it would have holes.
+func (h remoteHost) QueueTake(_ context.Context, id string, waiting int, redact bool) (remote.TakenMessage, error) {
+	ss, err := h.currentSession()
+	if err != nil {
+		return remote.TakenMessage{}, err
+	}
+	r, err := ss.threads.TakeIf(id, waiting, func(r agent.Request) error {
+		if txt, _ := remote.RedactText(r.Text, redact); txt != r.Text || len(r.Marks) > 0 || r.About != nil || r.From != "" {
+			return agent.Refused("Change this one on your computer.")
+		}
+		return nil
+	})
+	if err != nil {
+		return remote.TakenMessage{}, err
+	}
+	out := remote.TakenMessage{Text: r.Text, Files: r.Files}
+	for _, im := range r.Images {
+		out.Images = append(out.Images, remote.TakenImage{Data: im.Data, Mime: im.Mime, Name: im.Name})
+	}
+	return out, nil
 }
 
 type rootFileCloser struct {

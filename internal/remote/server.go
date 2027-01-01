@@ -2790,9 +2790,24 @@ func (m *Manager) handleThreadQueue(w http.ResponseWriter, r *http.Request) {
 		ID      string `json:"id"`
 		Waiting int    `json:"waiting"`
 		Send    bool   `json:"send"`
+		Edit    bool   `json:"edit"`
 	}
-	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting < 0 || (!in.Send && in.Waiting == 0) {
+	if err := decodeRemoteJSON(r, &in); err != nil || strings.TrimSpace(in.ID) == "" || in.Waiting < 0 || in.Send && in.Edit || (!in.Send && in.Waiting == 0) {
 		writeErr(w, http.StatusBadRequest, "Missing thread id or waiting id.")
+		return
+	}
+	if in.Edit {
+		m.mu.Lock()
+		redact := m.prefs.RedactSecrets
+		m.mu.Unlock()
+		taken, err := m.cfg.Host.QueueTake(r.Context(), strings.TrimSpace(in.ID), in.Waiting, redact)
+		if err != nil {
+			m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "error", err.Error())
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		m.audit.Record(r.Context(), dev.Label, "thread/queue", in.ID, "ok", fmt.Sprintf("waiting=%d action=edit", in.Waiting))
+		writeJSON(w, http.StatusOK, taken)
 		return
 	}
 	if err := m.cfg.Host.QueueAction(r.Context(), strings.TrimSpace(in.ID), in.Waiting, in.Send); err != nil {

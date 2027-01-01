@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -23,6 +22,8 @@ type Waiting struct {
 	Given bool   `json:"given,omitempty"` // the agent has it, and reads it at its next step
 	Kept  bool   `json:"kept,omitempty"`  // only the person sends it
 	From  string `json:"from,omitempty"`  // the agent that sent it
+	// For a phone: it can't change this one, as it does not have all of it.
+	Marked bool `json:"marked,omitempty"`
 }
 
 func supportsSteering(meta acp.Meta) bool {
@@ -118,74 +119,6 @@ func (t *thread) canSteerLocked(r Request) bool {
 	return t.inTurn && !t.stopping && !t.deaf && len(t.asked) == 0 &&
 		t.proc != nil && t.session != "" && t.proc.steers() &&
 		!goal && r.From == "" && !r.command(t.head.Commands)
-}
-
-// Steer sends a message mid-turn via ACP _session/steering without aborting or restarting the active turn.
-// When the agent does not advertise steering support (or steering is unavailable/rejected), it falls back cleanly
-// to the normal queue (keeping idempotency and kept/given semantics intact). It returns true if the agent accepted
-// the message mid-turn via _session/steering.
-func (m *Manager) Steer(id string, r Request) (bool, error) {
-	if strings.TrimSpace(r.Text) == "" && len(r.Images) == 0 && len(r.Files) == 0 {
-		return false, Refused("There is nothing to send.")
-	}
-	if err := m.ready(context.Background(), id); err != nil {
-		return false, err
-	}
-	m.mu.Lock()
-	t, err := m.find(id)
-	if err != nil {
-		m.mu.Unlock()
-		return false, err
-	}
-	if m.closed {
-		m.mu.Unlock()
-		return false, Refused("Another project is open now.")
-	}
-	if done, err := m.goalCommand(t, &r); done || err != nil {
-		m.mu.Unlock()
-		return false, err
-	}
-	if !t.inTurn {
-		if t.head.Status == Starting || t.head.Status == SignIn {
-			r.Kept, r.next, r.Now = false, false, false
-			t.wait(r, false)
-			m.headChanged(t)
-			m.save(t)
-			m.mu.Unlock()
-			return false, nil
-		}
-		m.uncheck(t)
-		m.begin(t, r, nil)
-		m.mu.Unlock()
-		return false, nil
-	}
-	for t.handing != nil && t.canSteerLocked(r) {
-		over := t.handing
-		m.mu.Unlock()
-		<-over
-		m.mu.Lock()
-	}
-	if !t.canSteerLocked(r) {
-		r.Kept, r.next, r.Now = false, t.stopping, false
-		t.wait(r, false)
-		m.hand(t)
-		m.headChanged(t)
-		m.save(t)
-		m.mu.Unlock()
-		return false, nil
-	}
-	r.Kept, r.next, r.Now = false, false, false
-	t.ticket++
-	r.ID, r.due, r.given, r.taken, r.stepped, r.during = t.ticket, false, true, false, false, t.message
-	at := 0
-	for at < len(t.queue) && t.queue[at].given {
-		at++
-	}
-	t.queue = slices.Insert(t.queue, at, r)
-	m.save(t)
-	resCh := m.dispatchSteeringLocked(t, r.ID, r, t.proc)
-	m.mu.Unlock()
-	return <-resCh, nil
 }
 
 // SteerQueued sends an already-queued message mid-turn via _session/steering without stopping the agent.
