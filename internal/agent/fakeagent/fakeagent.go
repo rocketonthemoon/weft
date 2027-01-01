@@ -294,9 +294,14 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 	var used *acp.Usage
 	lines := strings.Split(text, "\n")
 	step := false
+	var had []string // what it read as a step ended, before it said so: what weft sends then is for the next step
 	for n := 0; ; n++ {
 		if n >= len(lines) || step { // it reads what came meanwhile after a step, and at the end
-			more := a.read(n >= len(lines))
+			more := had
+			if len(more) == 0 && (n >= len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[n-1]), "step ")) {
+				more = a.read(n >= len(lines))
+			}
+			had = nil
 			if len(more) > 0 || step {
 				a.texts++
 			}
@@ -425,6 +430,7 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			case <-ctx.Done():
 			case <-time.After(time.Duration(ms) * time.Millisecond):
 			}
+			had = a.read(false)
 			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
 		case "wait":
 			<-ctx.Done()
