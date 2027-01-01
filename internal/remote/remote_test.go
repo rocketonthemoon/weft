@@ -408,7 +408,7 @@ func newTestEnv(t *testing.T) (*Manager, *store.Store, *fakeHost, *time.Time, st
 		"icon-192.png":          {Data: pngStub},
 		"icon-512.png":          {Data: pngStub},
 		"icon-512-maskable.png": {Data: pngStub},
-		"sw.js":                 {Data: []byte(`self.addEventListener("fetch", () => {});`)},
+		"sw.js":                 {Data: []byte(`const build = "__BUILD__"; self.addEventListener("fetch", () => {});`)},
 		"assets/app.js":         {Data: []byte("console.log('remote')")},
 	}
 	mgr, err := New(Config{
@@ -549,6 +549,21 @@ func TestPWAIsolationNeverServesDesktopUI(t *testing.T) {
 		if strings.Contains(rr.Body.String(), "DESKTOP SECRET") {
 			t.Fatalf("GET %s leaked live.html!", tc.path)
 		}
+	}
+}
+
+func TestPhoneLearnsOfANewBuild(t *testing.T) {
+	sw := func(page string) string {
+		m := &Manager{cfg: Config{UI: fstest.MapFS{"remote.html": {Data: []byte(page)}, "sw.js": {Data: []byte(`const C = "shell-__BUILD__"`)}}}}
+		mux := http.NewServeMux()
+		m.mountPWA(mux)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+		return rr.Body.String()
+	}
+	one := sw("/assets/remote-1.js")
+	if strings.Contains(one, "__BUILD__") || one != sw("/assets/remote-1.js") || one == sw("/assets/remote-2.js") {
+		t.Fatalf("the worker is not one for each build: %s", one)
 	}
 }
 

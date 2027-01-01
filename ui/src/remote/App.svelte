@@ -44,6 +44,7 @@
   import ThreadView from "./ThreadView.svelte";
 
   const PENDING_KEY = "weft_remote_pending";
+  const DRAFTS_KEY = "weft_remote_drafts";
 
   type Screen = "loading" | "pair" | "waiting" | "locked" | "home" | "thread" | "diffs";
 
@@ -84,7 +85,27 @@
   let homeError = $state("");
 
   // Lifted per-thread draft + attachments + idempotency key so switching threads/diffs never loses text/photos.
-  let threadDrafts = $state<Record<string, ThreadDraftState>>({});
+  let threadDrafts = $state<Record<string, ThreadDraftState>>(keptDrafts());
+  const withPhotos = $derived(Object.values(threadDrafts).some((d) => d.attachments.length));
+
+  /** What was written before the app reloaded itself for a new version. */
+  function keptDrafts(): Record<string, ThreadDraftState> {
+    try {
+      const was = JSON.parse(sessionStorage.getItem(DRAFTS_KEY) ?? "[]") as [string, string, string[]][];
+      sessionStorage.removeItem(DRAFTS_KEY);
+      return Object.fromEntries(was.map(([id, draft, files]) => [id, { draft: String(draft), attachments: [], files: files.map(String), idempotencyKey: newIdempotencyKey() }]));
+    } catch {
+      return {};
+    }
+  }
+  function reload() {
+    try {
+      sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.entries(threadDrafts).filter(([, d]) => d.draft.trim() || d.files.length).map(([id, d]) => [id, d.draft, d.files])));
+    } catch {
+      // no room or no storage
+    }
+    location.reload();
+  }
 
   let showProjects = $state(false);
   let showDrawer = $state(false);
@@ -634,6 +655,7 @@
         conn = next;
       },
       onOpen() {
+        window.dispatchEvent(new CustomEvent("weft-back"));
         clearResumeFallback();
         void refreshState();
         if (activeThreadId && (screen === "thread" || screen === "diffs")) {
@@ -1207,8 +1229,8 @@
 <div class="app-root" class:has-update={updateReady}>
 {#if updateReady}
   <div class="update-bar" role="status">
-    <span>Update ready</span>
-    <button class="update-reload" type="button" onclick={() => location.reload()}>Reload</button>
+    <span>{withPhotos ? "Update ready. Add your photos again after it." : "Update ready"}</span>
+    <button class="update-reload" type="button" onclick={reload}>Reload</button>
   </div>
 {/if}
 
