@@ -505,6 +505,7 @@ test("an agent gives work to another one, and the person sees both", async () =>
   await win.locator(".thread > .says").getByText(/helped/).first().waitFor();
   await shoot("helped");
   await win.getByRole("button", { name: /^Started by Skipper/ }).click();
+  await win.getByRole("region", { name: "Background work" }).getByRole("button", { name: "1 done" }).click(); // folded, as nothing runs
   await helper.getByText("Done").waitFor();
   await stop().click();
   await idle();
