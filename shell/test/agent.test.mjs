@@ -291,9 +291,10 @@ test("the phone app shows the same lines", async () => {
   await ask("enable", { enabled: true, port });
   const { code } = (await ask("pair/start")).pairing;
   // Another window with cookies of its own stands for the phone.
-  const opened = weft.waitForEvent("window");
   await weft.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 390, height: 844, webPreferences: { partition: "phone" } }).loadURL(url).catch(() => {}); }, `http://127.0.0.1:${port}/#code=${code}`);
-  const phone = await opened;
+  // weft opens windows of its own meanwhile, for the app's pages: it is the one with the phone's address.
+  let phone;
+  await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
   phone.setDefaultTimeout(10000);
   try {
     await phone.locator("form input").last().fill("Phone");
