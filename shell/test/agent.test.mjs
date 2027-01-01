@@ -362,7 +362,10 @@ test("the phone app shows the same lines", async () => {
     await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
     assert.equal(await gate.getByRole("listitem").count(), 2);
     assert.deepEqual((await gate.getByRole("button").allInnerTexts()).map((t) => t.trim()), ["No, keep planning", "Yes, manually approve edits"]);
+    await gate.getByRole("button").last().scrollIntoViewIfNeeded();
     if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-plan.png") });
+    const [card, ...answers] = await Promise.all([gate, ...(await gate.getByRole("button").all())].map((x) => x.boundingBox()));
+    for (const b of answers) assert.ok(b.x >= card.x && b.x + b.width <= card.x + card.width, "an answer stands out of the card");
     await until(async () => { await win.getByRole("button", { name: "No, keep planning" }).click({ timeout: 1000 }).catch(() => {}); return !(await win.getByRole("button", { name: "No, keep planning" }).count()); }, "it is answered");
     await idle();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");

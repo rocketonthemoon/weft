@@ -5507,6 +5507,9 @@
   .btn-reject,
   .btn-allow {
     min-height: 46px;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-size: 14px;
     font-weight: 600;
   }
