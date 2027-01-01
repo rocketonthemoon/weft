@@ -1081,7 +1081,8 @@
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
   let agentWrote = 0;
-  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); shine.wrote(given[agents.news!.thread]); }); });
+  let wroteLast = $state.raw<string[]>([]); // the files that it wrote, as far as the last word tells
+  $effect(() => { const t = agents.news?.entry.tool; if (t?.diffs?.length && t.status !== "rejected") untrack(() => { agentWrote = Date.now(); wroteLast = t.diffs!.map((d) => d.path); shine.wrote(given[agents.news!.thread]); }); });
   let followed = { thread: "", id: 0, key: "" };
   $effect(() => {
     const news = agents.news;
@@ -1405,7 +1406,7 @@
         turnShotTimers.set(t.id, timer);
       }
     }
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); refresh(false, ended.flatMap((t) => t.files.map((f) => f.path))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -3426,7 +3427,7 @@
       {#if altHeld && !choosing && !commenting && canvas.artboards.length}<div class="layer" onpointermove={measuring ? (e) => under(e).catch(fail) : undefined} onpointerleave={measuring ? () => (design.over = null) : undefined} onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 && !e.shiftKey ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
-      {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
+      {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} wrote={wroteLast} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
         {:else if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />

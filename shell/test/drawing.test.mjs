@@ -59,6 +59,7 @@ before(async () => {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
   win = await windowOf(weft);
   win.setDefaultTimeout(8000);
+  await win.addInitScript(() => { window.WebSocket = class extends WebSocket { constructor(...a) { super(...a); window.link = this; } }; });
   await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
 });
@@ -613,10 +614,26 @@ test("an agent gets a picture of an artboard, and hears how designs are made", a
   assert.deepEqual(pngsFrom(batched).map((p) => [p.width, p.height]), [[1440, 900], [390, 844]]);
 });
 
+test("the light also comes if the file changes before weft hears that the agent wrote it", async () => {
+  // What is told of agents comes late, as on a busy computer.
+  await win.evaluate(() => {
+    const take = window.link.onmessage;
+    window.link.onmessage = (e) => (typeof e.data === "string" && /^\{"type":"(threads?|entries)"/.test(e.data) ? setTimeout(() => take(e), 700) : take(e));
+    window.inTime = () => { window.link.onmessage = take; };
+  });
+  const box = win.locator(".right textarea");
+  await box.fill(`write design.weft ${text().replace("Ferry", "Ferry tomorrow").replaceAll("\n", "\\n")}`);
+  await box.press("Enter");
+  await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Ferry tomorrow" }).waitFor();
+  await until(async () => (await win.locator(".drawing .light").count()) === 1, "the light is there");
+  await until(async () => (await win.locator(".drawing .light").count()) === 0, "it goes again");
+  await win.evaluate(() => window.inTime());
+});
+
 test("light runs over the artboard that an agent changed, and over no other", async () => {
   const box = win.locator(".right textarea");
   await win.getByRole("status").getByText("Saved", { exact: true }).waitFor();
-  await box.fill(`write design.weft ${text().replace("Ferry", "Ferry today").replaceAll("\n", "\\n")}`);
+  await box.fill(`write design.weft ${text().replace("Ferry tomorrow", "Ferry today").replaceAll("\n", "\\n")}`);
   await box.press("Enter");
   await win.getByRole("tree", { name: "Layers" }).getByRole("treeitem", { name: "Ferry today" }).waitFor();
   await until(async () => (await win.locator(".drawing .light").count()) === 1, "the light is there");
