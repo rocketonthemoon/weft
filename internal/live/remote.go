@@ -382,7 +382,14 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 	if t.Goal != nil {
 		goal = t.Goal.Text
 	}
+	plus, minus := 0, 0
+	for _, f := range t.Files {
+		plus, minus = plus+f.Plus, minus+f.Minus
+	}
 	return remote.ThreadSummary{
+		Changed:        len(t.Files),
+		Plus:           plus,
+		Minus:          minus,
 		ID:             t.ID,
 		Agent:          t.Agent,
 		Title:          t.Title,

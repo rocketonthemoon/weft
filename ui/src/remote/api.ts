@@ -140,6 +140,10 @@ export interface RemoteWaiting {
 }
 
 export interface RemoteThreadSummary {
+  /** Files that the agent changed, and their lines. */
+  changed?: number;
+  plus?: number;
+  minus?: number;
   id: string;
   agent?: string;
   title: string;

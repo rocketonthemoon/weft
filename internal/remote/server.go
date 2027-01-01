@@ -322,7 +322,18 @@ func (m *Manager) mountPWA(mux *http.ServeMux) {
 	mux.HandleFunc("GET /icon-192.png", serveExact("icon-192.png", "image/png"))
 	mux.HandleFunc("GET /icon-512.png", serveExact("icon-512.png", "image/png"))
 	mux.HandleFunc("GET /icon-512-maskable.png", serveExact("icon-512-maskable.png", "image/png"))
-	mux.HandleFunc("GET /sw.js", serveExact("sw.js", "application/javascript; charset=utf-8"))
+	// A phone keeps the app open for days, and looks for a new one only when this file is another. So the page is part of it.
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		sw, err := fs.ReadFile(m.cfg.UI, "sw.js")
+		page, perr := fs.ReadFile(m.cfg.UI, "remote.html")
+		if err != nil || perr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		sum := sha256.Sum256(page)
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		_, _ = w.Write(bytes.ReplaceAll(sw, []byte("__BUILD__"), []byte(hex.EncodeToString(sum[:8]))))
+	})
 	if assets, err := fs.Sub(m.cfg.UI, "assets"); err == nil {
 		assetServer := http.StripPrefix("/assets/", http.FileServerFS(assets))
 		mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {

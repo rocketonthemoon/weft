@@ -3,6 +3,7 @@
   import { getContext } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
+  import { memory } from "./memory.ts";
   import { gave, hands, helps, input, step } from "./steps.ts";
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
@@ -41,7 +42,8 @@
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
-  const icon = $derived(hands(tool) ? "file" : helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
+  const recalls = $derived(!!memory(tool));
+  const icon = $derived(recalls ? "book" : hands(tool) ? "file" : helps(tool) || tool.title === "SubagentHandback" ? "hubot" : tool.words ? own[tool.weft?.split("_")[0] ?? ""] ?? "layout" : icons[tool.kind] ?? "tools");
   const status = $derived(tool.status);
   const says = $derived(tool.choices?.length ? "" : tool.back ? { running: "Running", done: "Done", failed: tool.code ? `Failed with code ${tool.code}` : "Failed", stopped: "Stopped" }[tool.back] : { pending: "", in_progress: "Running", completed: "Done", failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[status] ?? "");
   const busy = $derived(tool.back ? tool.back === "running" : tool.status === "in_progress" || tool.status === "pending");
@@ -82,7 +84,7 @@
   // What goes on behind the talk opens in a tab of its own.
   const opens = $derived(!onopen && !hands(tool) && !tool.choices && (!!output || !!got || !!tool.images?.length || cut || isOpen("out")));
   // Agents write what they do into the title, often with the file's whole path; the file is shown by itself then.
-  const read = $derived((tool.kind === "read" || hands(tool)) && tool.files?.length ? tool.files : null);
+  const read = $derived(!recalls && (tool.kind === "read" || hands(tool)) && tool.files?.length ? tool.files : null);
 
   // Guard approve/allow buttons against accidental pointer clicks right after mount or layout shift.
   const aimGuard = new AimGuard();
@@ -231,7 +233,7 @@
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card plain">
         <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={() => turn(`d${i}`)}>
-          <span class="did" class:now={busy}>{busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
+          <span class="did" class:now={busy}>{recalls && (busy || tool.status === "completed") ? it.did : busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
           {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}{#if busy}<State is="working" />{/if}
           <i aria-hidden="true" class="codicon codicon-chevron-{isOpen(`d${i}`) ? 'down' : 'right'} twist"></i>
@@ -241,7 +243,7 @@
     {:else}
       <div class="card plain">
         <div class="head" class:whole={isOpen("out") && !it.code}>
-          {#if tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
+          {#if !recalls && tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
           {:else if read}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="did" class:now={busy}>{it.did}</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line && f.line > 1 ? `:${f.line}` : ""}</button>{/each}
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:goes={!!onopen} class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
           {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}

@@ -1,6 +1,7 @@
 // Minimal app-shell service worker for weft remote.
 // NEVER caches /remote/api/*, /remote/ws, /live/*, /agent/*, /sw.js, or parameterized navigations (?code=...).
-const CACHE_NAME = "weft-remote-shell-v16";
+// weft fills in which build it is, so each new one replaces the one before.
+const CACHE_NAME = "weft-remote-shell-__BUILD__";
 const SHELL_URLS = [
   "/",
   "/remote.html",

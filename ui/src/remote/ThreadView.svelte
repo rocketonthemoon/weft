@@ -5,7 +5,8 @@
   import { extractQuickChoices } from "../live/markdown.ts";
   import type { Entry, Thread, Tool } from "../live/agentTypes.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
-  import { gave, helps, input, now, rows, step, together } from "../live/steps.ts";
+  import { memory } from "../live/memory.ts";
+  import { gave, helps, input, now, requests, rows, step, together } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -581,6 +582,16 @@
   let openTools = $state<Record<string, boolean>>({}); // steps, and the lines that hold several of them
   // The same lines as in weft's window: several steps are one, and a turn ends with how long it took.
   const shown = $derived(rows(entries as unknown as Entry[]));
+  /** The answer that a turn ended with: what was said last before its end. */
+  function answerOf(end: number): RemoteEntry | undefined {
+    for (let i = shown.findIndex((r) => r.id === end) - 1; i >= 0; i--) {
+      const r = shown[i];
+      if ("fold" in r) continue;
+      if ("end" in r || (r.type === "user" && !r.midway)) return undefined;
+      if (r.type === "text" && r.text) return r as unknown as RemoteEntry;
+    }
+    return undefined;
+  }
   let copiedPart = $state("");
   let copyPartTimer: number | undefined;
   let openThoughts = $state<Record<string, boolean>>({});
@@ -2499,7 +2510,11 @@
     app: "debug-restart",
   };
 
+  /** The pull requests that the agent opened in this thread. */
+  const opened = $derived(requests(entries as unknown as Entry[]));
+
   function toolIcon(t: Tool): string {
+    if (memory(t)) return "book";
     if (helps(t) || t.title === "SubagentHandback") return "hubot";
     if (t.words || t.weft) return ownToolIcons[t.weft?.split("_")[0] ?? ""] ?? "layout";
     return toolKindIcons[t.kind] ?? "tools";
@@ -2615,17 +2630,21 @@
       {:else if "end" in row}
         {@const key = `end ${row.id}`}
         {@const time = `Worked for ${took(Math.max(0, (row.end.ended ?? 0) - (row.end.began ?? 0) - (row.end.waited ?? 0)))}`}
-        <div class="on-thread">
+        {@const answer = answerOf(row.id)}
+        <div class="on-thread turn-end">
+          <div class="turn-line">
           {#if row.did.length}
             <button class="fold-head" type="button" aria-expanded={!!openTools[key]} title="Every step of this turn" onclick={() => toggleTool(key)}>
               <span class="fold-text">{time}</span>
               <i aria-hidden="true" class="codicon codicon-chevron-{openTools[key] ? 'down' : 'right'}"></i>
             </button>
-            {#if openTools[key]}
-              <div class="fold-steps">{#each row.did as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "all ")}{/each}</div>
-            {/if}
           {:else}
             <p class="fold-head">{time}</p>
+          {/if}
+          {#if answer}{@render copyAnswer(answer)}{/if}
+          </div>
+          {#if row.did.length && openTools[key]}
+            <div class="fold-steps">{#each row.did as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "all ")}{/each}</div>
           {/if}
         </div>
       {:else}
@@ -2662,18 +2681,8 @@
           {#if (entry.imageCount ?? 0) > 0}
             {@render entryImages(entry)}
           {/if}
-          {#if entry.text}
-            <div class="agent-msg-foot">
-              <button
-                class="icon-btn msg-copy-btn"
-                type="button"
-                aria-label={copiedEntryId === entry.id ? "Copied" : "Copy message"}
-                title={copiedEntryId === entry.id ? "Copied" : "Copy"}
-                onclick={() => void copyAssistantText(entry.id, entry.text ?? "")}
-              >
-                <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
-              </button>
-            </div>
+          {#if entry.text && !isWorking && row === shown.at(-1)}
+            <div class="agent-msg-foot">{@render copyAnswer(entry)}</div>
           {/if}
         </article>
         {#if quickChoices && entry.id === lastEntry?.id}
@@ -2935,6 +2944,22 @@
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
         <span class="live-text" title={liveStep}>{liveStep}</span>
+      </div>
+    {/if}
+
+    {#if thread.changed || opened.length}
+      <div class="ends">
+        {#if thread.changed}
+          <button type="button" aria-label="Changes in {thread.changed} {thread.changed === 1 ? 'file' : 'files'}, {thread.plus ?? 0} lines added, {thread.minus ?? 0} removed" onclick={() => ondiffs()}>
+            <i aria-hidden="true" class="codicon codicon-diff"></i>
+            <span>{thread.changed} {thread.changed === 1 ? "file" : "files"}</span>
+            {#if thread.plus}<span class="mono idiff-add">+{thread.plus}</span>{/if}
+            {#if thread.minus}<span class="mono idiff-del">−{thread.minus}</span>{/if}
+          </button>
+        {/if}
+        {#each opened as r (r.url)}
+          <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Pull request {r.name}, in your browser"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{opened.length > 1 ? "" : "Pull request "}{r.name}</span></a>
+        {/each}
       </div>
     {/if}
 
@@ -4408,6 +4433,18 @@
   </MobileSheet>
 {/if}
 
+{#snippet copyAnswer(entry: RemoteEntry)}
+  <button
+    class="icon-btn msg-copy-btn"
+    type="button"
+    aria-label={copiedEntryId === entry.id ? "Copied" : "Copy answer"}
+    title={copiedEntryId === entry.id ? "Copied" : "Copy"}
+    onclick={() => void copyAssistantText(entry.id, entry.text ?? "")}
+  >
+    <i aria-hidden="true" class="codicon codicon-{copiedEntryId === entry.id ? 'check' : 'copy'}"></i>
+  </button>
+{/snippet}
+
 <style>
   .file-strip {
     display: flex;
@@ -4841,6 +4878,21 @@
     align-items: center;
     gap: 6px;
     flex: none;
+  }
+
+  /* One line under the answer. The space that a finger needs reaches into the gap above it. */
+  .turn-end {
+    margin-top: -8px;
+  }
+
+  .turn-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .turn-line .msg-copy-btn {
+    margin-right: -4px;
   }
 
   .agent-msg-foot {
@@ -5380,7 +5432,7 @@
     max-width: 100%;
     min-height: 44px;
     margin: 0;
-    padding: 0 4px;
+    padding: 0;
     color: var(--ink-3);
     font-size: 13px;
     text-align: left;
@@ -6851,6 +6903,13 @@
     margin: 4px 0;
     background: var(--line-2);
   }
+
+  /* What the thread gave: its changes and its pull requests. */
+  .ends { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+  .ends > * { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font-size: 14px; text-decoration: none; }
+  .ends > :active { border-color: var(--ink-hi); background: var(--raised); }
+  .ends i { flex: none; font-size: 15px; color: var(--ink-3); }
+  .ends .mono { font-size: 13px; }
 
   .inline-diffs {
     display: flex;

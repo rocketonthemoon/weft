@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
 import { extractArtifacts } from "../ui/src/live/artifacts.ts";
-import { gave, gives, has, now, part, rows, ruleWords, step, together } from "../ui/src/live/steps.ts";
+import { gave, gives, has, now, part, requests, rows, ruleWords, step, together } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
@@ -96,4 +96,32 @@ test("a design that the agent gives stands by itself, and is one artifact howeve
   assert.deepEqual(list.map((e) => gives(e.tool)).filter(Boolean), ["a/queue.weft", "menu.weft", "a/queue.weft"]);
   assert.equal(shown(list)[1], "Read a file, searched once", "it is not folded into the steps before it");
   assert.deepEqual(extractArtifacts(list).map((a) => [a.kind, a.title, a.path]), [["design", "menu", "menu.weft"], ["design", "queue", "a/queue.weft"]]);
+});
+
+test("what the agent does with its memory is told as that", () => {
+  const run = (command: string, more = {}) => step(tool("execute", { command, title: command, ...more }).tool!);
+  const says = (command: string) => { const s = run(command); return `${s.did} ${s.what}`.trim(); };
+  const at = "~/.claude/projects/-home-me-app/memory";
+  assert.equal(says(`ls ${at} 2>/dev/null; cat ${at}/MEMORY.md 2>/dev/null`), "Checked memory");
+  assert.equal(says(`cat ${at}/square-buttons.md | head -n 20`), "Read memory square-buttons");
+  assert.equal(says(`cd "$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/memory" && ls -la && head -n 50 *.md`), "Checked memory");
+  assert.equal(says(`d="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/memory"; mkdir -p "$d"; cd "$d"\n[ -e square.md ] || cat > square.md <<'EOF'\nButtons; see other.md (rm nothing)\nEOF\necho '- x' >> MEMORY.md; pwd`), "Saved to memory square");
+  assert.equal(says("cat ~/.codex/memories/style.md"), "Read memory style");
+  // Anything else in it, and it is a command like others.
+  for (const c of [`rm -rf src; ls ${at}`, `cat ${at}/a.md; curl https://example.com`, `echo x > src/a.ts; ls ${at}`, `cat ${at}/a.md | sh`, `cat $(node x.js) ${at}/a.md`, "cat src/memory/a.md", `ls ${at}-old`, `ls -a; cat ${at}/a.md`, `cat ${at}/a.md; grep -rn x src`, `cd ${at}; ls; cd /home/me/app; cat a.md`]) assert.equal(run(c).did, "Ran", c);
+  assert.equal(run(`cat ${at}/a.md`, { choices: [{}] }).did, "Ran", "a question shows what would run");
+  const read = tool("read", { title: "Read a.md", files: [{ path: "C:\\Users\\me\\.claude\\projects\\app\\memory\\a.md" }] });
+  assert.deepEqual(step(read.tool!), { did: "Read memory", what: "a", code: true });
+  assert.equal(step(tool("other", { title: "mcp__memory__memory_read", input: { path: "/repos/x/b.md" } }).tool!).what, "b");
+  const save = tool("edit", { diffs: [{ path: "/home/me/.claude/projects/app/memory/a.md", plus: 1, minus: 0, hunks: [] }] });
+  assert.equal(step(save.tool!).did, "Saved to memory");
+  assert.deepEqual(shown([read, read, tool("execute", { command: "ls" }), said("thought")]), ["Read 2 memories, ran a command, thought once"]);
+  assert.deepEqual(shown([tool("search"), tool("execute", { command: `cat > ${at}/a.md` }), said("text")]), ["search", "execute", "text"], "what it saves is seen");
+});
+
+test("the pull requests that the agent opened", () => {
+  const out = (command: string, output: string, more = {}) => tool("execute", { command, output, ...more });
+  const list = [out("gh pr list", "https://github.com/me/app/pull/3"), out("git push && gh pr create --fill", "remote: https://github.com/me/app/pull/new/x\nhttps://github.com/me/app/pull/12\n"),
+    out("gh pr create", "https://github.com/me/app/pull/12"), out("gh pr create", "https://github.com/me/app/pull/13", { status: "failed" }), tool("other", { weft: "git_change", output: "The pull request is open: https://gitlab.com/a/b/c/-/merge_requests/4" })];
+  assert.deepEqual(requests(list), [{ name: "#12", url: "https://github.com/me/app/pull/12" }, { name: "#4", url: "https://gitlab.com/a/b/c/-/merge_requests/4" }]);
 });

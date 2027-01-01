@@ -469,6 +469,10 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - Pictures are kept small (1,000 pixels at most) and only the last 40 of a thread. The marks that agents and weft put around an output are not shown.
 - The phone app shows the same lines, from the same code (`steps.ts`). With "Redact secrets" on, what the agent gave a tool is cleaned like its output. The
   pictures of steps go to a phone only with "Allow screenshots", one at a time and when they are opened.
+- What the agent reads from or saves to its own memory (the folders of Claude Code and Codex, or a tool named `memory_…`) is a step of its own, by name. A command that does anything
+  else too stays a command, and a question always shows the whole command.
+- Under a thread whose agent changed files stands the next step in git: commit, push or create a pull request, one at a time. Pull requests that the agent opened are linked there. The phone
+  shows the changed lines and the pull requests; it changes nothing in git by itself.
 - Each step has its time and each turn what it used, under "Show details". The ring at the message box fills as the agent's memory does. Both only as far
   as the agent tells it.
 - `/usage` shows what the *provider* says is left ([quota](https://agentclientprotocol.com/rfds/quotas-and-limits) in the protocol). weft calculates none

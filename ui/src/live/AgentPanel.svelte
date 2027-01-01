@@ -8,7 +8,7 @@
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import VariationBar from "./VariationBar.svelte";
-  import { gives, has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
+  import { gives, has, lastOf, now, part, requests, rows, step, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
@@ -23,9 +23,11 @@
   import { behind, runs, type Work } from "./behind.ts";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
+  import type { Git } from "./git.svelte.ts";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind, git, ongit, onrequest }: {
+    git: Git; ongit: () => void; onrequest: () => void;
     ideas: Snippet<[string]>; // what a design looks like, from its file
     behindShown: string; onbehind: (e: Entry) => void;
     checks?: Checks | null; onchecks: (use: boolean) => void;
@@ -312,6 +314,17 @@
     if (!checks || checks.set || t?.files.length || agents.busy || !agents.entries.some((e) => e.tool?.kind === "edit" || e.tool?.diffs?.length)) return "";
     const on = [...new Set(checks.list.filter((c) => c.on).map((c) => c.command))];
     return on.length > 2 ? `${on.length} checks` : on.join(" and ");
+  });
+  // What comes after the work: into the history, to the others, and a request for it. One at a time, as each needs the one before.
+  const pulls = $derived(t ? requests(agents.entries) : []);
+  const wrote = $derived(!!t && (t.files.length > 0 || agents.entries.some((e) => e.undo))); // in this thread, also what was kept since
+  const onward = $derived.by(() => {
+    const s = git.now;
+    if (!wrote || agents.busy || s?.has !== "yes" || s.doing) return null;
+    if (git.count) return { icon: "check", name: `Commit ${git.count} ${git.count === 1 ? "file" : "files"}`, go: ongit };
+    if (!s.branch || !s.commit || !s.remote) return null;
+    if (!s.upstream || s.gone || s.ahead) return { icon: "arrow-up", name: s.upstream && !s.gone ? `Push ${s.ahead} ${s.ahead === 1 ? "commit" : "commits"}` : "Push this branch", go: ongit };
+    return s.canAsk && !pulls.length ? { icon: "git-pull-request-create", name: "Create pull request", go: onrequest } : null;
   });
   const plus = $derived(t?.files.reduce((n, f) => n + f.plus, 0) ?? 0);
   const minus = $derived(t?.files.reduce((n, f) => n + f.minus, 0) ?? 0);
@@ -786,6 +799,12 @@
         </div>
       </div>
     {/if}
+    {#if t && !aside && (onward || pulls.length)}
+      <div class="onward" role="group" aria-label="What comes next in git">
+        {#if onward}<button onclick={onward.go}><i aria-hidden="true" class="codicon codicon-{onward.icon}"></i><span>{onward.name}</span></button>{/if}
+        {#if pulls.length}<span class="of"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i>{pulls.length === 1 ? "Pull request" : "Pull requests"}{#each pulls as r (r.url)}<button title={r.url} aria-label="Pull request {r.name}, in your browser" onclick={() => shell?.openWeb?.(r.url).catch(onerror)}><span>{r.name}</span></button>{/each}</span>{/if}
+      </div>
+    {/if}
     {#if t?.queue?.length}
       {@const n = t.queue.length}
       {@const waitsSignIn = t.status === "signin" || !!t.signing}
@@ -1025,6 +1044,12 @@
   .tool-hint span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
+  .onward { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; flex: none; margin: 6px 8px 0; padding: 0 10px; }
+  .onward button { display: inline-flex; align-items: center; gap: 7px; height: 28px; color: var(--ink-hi); }
+  .onward button span { text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .onward button:hover span { text-decoration-color: currentcolor; }
+  .onward i { flex: none; color: var(--ink-3); font-size: 14px; }
+  .onward .of { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 7px; color: var(--ink-3); }
   /* In a low window it is one line. */
   .low .edits { flex-flow: row wrap; align-items: center; padding: 4px 4px 4px 10px; }
   .low .edits .sum { flex: 1 1 120px; min-width: 0; overflow: hidden; padding-right: 0; }

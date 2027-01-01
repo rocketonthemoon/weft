@@ -53,7 +53,7 @@ func (r *Repo) ownIndex() string {
 		return ""
 	}
 	_ = os.Remove(note)
-	in, err := os.Open(from)
+	in, err := openShared(from)
 	if err != nil {
 		return ""
 	}
