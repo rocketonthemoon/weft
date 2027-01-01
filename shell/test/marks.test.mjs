@@ -249,7 +249,8 @@ test("a click counts also in the moment that weft takes the picture of a place",
     window.hit = new Promise((ok) => new MutationObserver((_, o) => { if (document.querySelector(".view.closeUp")) { o.disconnect(); ok(document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label")); } }).observe(document.querySelector(".view"), { attributes: true, attributeFilter: ["class"] }));
   }, [x, y]);
   await mark("a");
-  assert.equal(await win.evaluate(() => window.hit), "More");
+  const hit = await win.evaluate(() => Promise.race([window.hit, new Promise((ok) => setTimeout(ok, 8000, "no picture was taken"))]));
+  assert.equal(hit, "More", await win.locator(".composer").innerText());
   await taken();
   // On what lies over the window meanwhile.
   const clicked = weft.evaluate(async ({ BrowserWindow }, [x, y]) => {
@@ -269,6 +270,25 @@ test("a click counts also in the moment that weft takes the picture of a place",
   await until(async () => (await more.getAttribute("aria-expanded")) === "true", "the menu opened");
   await shut();
   await taken();
+});
+
+test("a picture that the system never gives holds nothing up", async () => {
+  for (const silent of [0, 1]) { // the one that lies over the window, and the one of the place
+    while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
+    await weft.evaluate(({ BrowserWindow }, silent) => {
+      const wc = BrowserWindow.fromId(1).webContents;
+      let n = 0;
+      wc.capturePage = function (...a) {
+        if (n++ < silent) return Object.getPrototypeOf(this).capturePage.apply(this, a);
+        delete this.capturePage;
+        return new Promise(() => {});
+      };
+    }, silent);
+    await tool().click();
+    await click("h1");
+    await until(async () => (await rows().locator("img").count()) === 1, "the place has its picture");
+    await until(async () => !(await win.locator(".view.closeUp").count()), "the pages are as they were");
+  }
 });
 
 test("a new thread stands in the list while it is being made, and nothing in the list moves when it is there", async () => {

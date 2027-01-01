@@ -20,7 +20,7 @@ import { trace } from "./pick.mjs";
 import { forcedPopupWindowOptions, guardPopups } from "./popups.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
-import { web, WEB_PARTITION, wipeSession } from "./web.mjs";
+import { web, WEB_PARTITION, wipeSession, within } from "./web.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -1053,8 +1053,10 @@ ipcMain.handle("open-web", (e, address) => {
 let still;
 let stillTimer;
 let clicked = [];
+let stillOver = () => {};
 function unstill() {
   clearTimeout(stillTimer);
+  stillOver();
   const [was, clicks] = [still, clicked];
   [still, clicked] = [undefined, []];
   if (!was) return;
@@ -1069,7 +1071,12 @@ ipcMain.handle("still", async (e, on) => {
   if (!fromWeft(e)) return;
   unstill();
   if (on !== true) return;
-  stillTimer = setTimeout(unstill, 3000); // whatever happens, the window comes back
+  // Whatever happens, the window comes back, and who asked goes on: a view that is closed meanwhile never answers.
+  const over = new Promise((ok) => { stillOver = ok; });
+  stillTimer = setTimeout(unstill, 3000);
+  await Promise.race([over, cover()]);
+});
+async function cover() {
   const mine = (still = new WebContentsView({ webPreferences: { session: session.fromPartition("still"), nodeIntegration: false, contextIsolation: true, sandbox: true } }));
   const { width, height } = win.getContentBounds();
   mine.setBackgroundColor("#00000000"); // nothing of it shows before the picture is there
@@ -1096,17 +1103,26 @@ ipcMain.handle("still", async (e, on) => {
   // It answers when the cover is drawn. Keep the readback barrier so the compositor commits the cover before the underlying page scales.
   if (still === mine && !mine.webContents.isDestroyed()) await mine.webContents.capturePage();
   if (still === mine && !mine.webContents.isDestroyed()) await mine.webContents.executeJavaScript("new Promise((ok) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : ok()); f(); })");
-});
+}
 
 /** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */
 const real = (r) => { const z = win.webContents.getZoomFactor(); const [x, y] = [Math.round(r.x * z), Math.round(r.y * z)]; return { x, y, width: Math.round((r.x + r.width) * z) - x, height: Math.round((r.y + r.height) * z) - y }; };
 ipcMain.handle("text-size", (e, percent) => { if (fromWeft(e) && Number.isFinite(percent)) win.webContents.setZoomFactor(Math.min(200, Math.max(80, percent)) / 100); });
 
+/** A picture of the window. The system can fail to give one and never say so: then weft asks once more, and does not wait for ever. */
+async function seen(...r) {
+  for (const ms of [2000, 3000]) {
+    const image = win && !win.isDestroyed() ? await within(ms, win.webContents.capturePage(...r)) : null;
+    if (image) return image;
+  }
+  return null;
+}
 // A picture of a part of the window.
 ipcMain.handle("capture", async (e, rect) => {
   const r = box(rect);
   if (!fromWeft(e) || !r || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
-  let image = await win.webContents.capturePage(real(r));
+  let image = await seen(real(r));
+  if (!image) return null;
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
@@ -1114,7 +1130,8 @@ ipcMain.handle("capture", async (e, rect) => {
 // A picture of the entire weft desktop window (used by remote access).
 ipcMain.handle("capture-window", async (e) => {
   if (!fromWeft(e) || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return null;
-  let image = await win.webContents.capturePage();
+  let image = await seen();
+  if (!image) return null;
   if (image.getSize().width > 1600) image = image.resize({ width: 1600, quality: "best" });
   return image.isEmpty() ? null : image.toPNG().toString("base64");
 });
