@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lineMidpoint, measureSpacing, referenceRect, sameBox, scaleRect, toCssPx, type Rect } from "../ui/src/live/measure.ts";
+import { lineMidpoint, measureSpacing, referenceRect, sameBox, toCssPx, type Rect } from "../ui/src/live/measure.ts";
 
 const rect = (x: number, y: number, width: number, height: number): Rect => ({ x, y, width, height });
+
+const scaleRect = (r: Rect, s: number): Rect => ({ x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s });
 
 test("sameBox matches identical rects within tolerance and rejects shifted ones", () => {
   assert.equal(sameBox(rect(10, 20, 100, 40), rect(10.8, 19.4, 100.5, 39.2)), true);

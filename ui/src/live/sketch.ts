@@ -309,23 +309,6 @@ export function strokePath(points: readonly SketchPoint[], width: number, height
   return `${d} L ${at(last)}`;
 }
 
-/** Renders normalized strokes as a standalone SVG string sized to `width × height`. */
-export function buildSketchSvg(strokes: readonly SketchStroke[], width: number, height: number): string {
-  if (strokes.length === 0 || width <= 0 || height <= 0) return "";
-  const inkWidth = strokeWidthFor(width, height);
-  const haloWidth = inkWidth + 3;
-  const groups = strokes
-    .map((s) => {
-      const d = strokePath(s.points, width, height);
-      if (!d) return "";
-      return `<g><path d="${d}" stroke="${SKETCH_HALO}" stroke-width="${haloWidth.toFixed(2)}" /><path d="${d}" stroke="${SKETCH_INK}" stroke-width="${inkWidth.toFixed(2)}" /></g>`;
-    })
-    .filter(Boolean)
-    .join("");
-  if (!groups) return "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" fill="none" stroke-linecap="round" stroke-linejoin="round">${groups}</svg>`;
-}
-
 /** Traces a single stroke onto a 2D canvas context using the same midpoint quadratic Bézier curve. */
 function traceStroke(ctx: SketchCanvasContext, points: readonly SketchPoint[], width: number, height: number): void {
   if (points.length === 0) return;

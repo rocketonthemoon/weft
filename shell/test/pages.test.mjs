@@ -1,7 +1,7 @@
 // Which pages are on the canvas, what is kept of it, and a start that fails.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -260,6 +260,25 @@ test("with two agents the question waits until one is chosen, and goes there", a
   rmSync(broken);
   await bar("Bosun is done.").getByRole("button", { name: "Start again" }).click();
   await until(async () => (await bar("Bosun is done.").count()) === 0, "it runs");
+});
+
+test("weft offers to load the pages again only if none of them took up what the agent changed", async () => {
+  const send = async (text) => { await win.locator(".composer textarea").fill(text); await win.keyboard.press("Enter"); await win.locator(".note.busy").waitFor(); };
+  const idle = () => win.waitForFunction(() => !document.querySelector(".note.busy"));
+  const offer = bar("Files changed on disk.");
+  // The app's own tool shows the change while the agent still works.
+  await send("write title.js export default 1;\nrest 2500\nsay Done.");
+  await until(() => existsSync(path.join(project, "title.js")), "the file is there");
+  // The app has just started again, so the page can still be replaced by the one of the new address.
+  await until(async () => (await frame("/boats"))[0].evaluate(() => { document.querySelector("h1").textContent = "Boats of today"; return true; }), "the page changes");
+  await idle();
+  await win.waitForTimeout(600);
+  assert.equal(await offer.count(), 0, "the pages are as the code is");
+  // No page shows anything of it, as with a server of its own.
+  await send("write title.js export default 2;\nrest 500\nsay Done.");
+  await idle();
+  await offer.getByRole("button", { name: "Hard reload" }).click();
+  await offer.waitFor({ state: "detached" });
 });
 
 test("closing the project asks while an agent works", async () => {

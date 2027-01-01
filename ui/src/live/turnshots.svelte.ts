@@ -6,7 +6,7 @@ export type Mode = "before" | "after" | "split" | "diff";
 export const modes: [Mode, string][] = [["before", "Before"], ["after", "After"], ["split", "Split"], ["diff", "Diff"]];
 
 const MOST = 6_000_000; // characters of base64 of one picture
-export interface Pair { thread: string; frame: string; path: string; before: string; after: string }
+export interface Pair { thread: string; artboard: number; path: string; before: string; after: string }
 
 const load = async (data: string) => {
   const image = new Image();
@@ -63,7 +63,7 @@ export async function paint(canvas: HTMLCanvasElement, pair: Pair, mode: Mode, s
   return null;
 }
 
-export interface PendingShot { thread: string; projectId: number; frame: string; path: string; seq: number; before: string }
+export interface PendingShot { thread: string; projectId: number; artboard: number; path: string; seq: number; before: string }
 
 export class TurnShots {
   /** The pair that can be looked at. */
@@ -78,12 +78,12 @@ export class TurnShots {
   diffChanged = $state<number | null>(null);
   #pending = new Map<string, PendingShot>();
 
-  begin(thread: string, projectId: number, frame: string, path: string, seq: number, before: string | null) {
+  begin(thread: string, projectId: number, artboard: number, path: string, seq: number, before: string | null) {
     if (!before || before.length > MOST) {
       this.#pending.delete(thread);
       return;
     }
-    this.#pending.set(thread, { thread, projectId, frame, path, seq, before });
+    this.#pending.set(thread, { thread, projectId, artboard, path, seq, before });
   }
 
   pending(thread: string): PendingShot | null {
@@ -103,8 +103,8 @@ export class TurnShots {
     const b = this.#pending.get(thread);
     if (!b || b.projectId !== projectId || b.seq !== seq) return;
     this.#pending.delete(thread);
-    if (!after || after.length > MOST) return;
-    this.pair = { thread: b.thread, frame: b.frame, path: b.path, before: b.before, after };
+    if (!after || after.length > MOST || after === b.before) return; // a page that looks as before has nothing to compare
+    this.pair = { thread: b.thread, artboard: b.artboard, path: b.path, before: b.before, after };
     this.changed = null;
     this.diffChanged = null;
     this.mode = "split";

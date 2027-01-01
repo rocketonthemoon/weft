@@ -18,8 +18,6 @@ type Made struct {
 
 // written gives the tag that a page says it made the element of. It is nil when anything speaks against that: the
 // file may have changed since then, and a wrong place would change the wrong code.
-func written(tags []*Tag, e Element, codes []string) *Tag { return Sorted(tags).written(e, codes) }
-
 func (x *Set) written(e Element, codes []string) *Tag {
 	for _, m := range e.Made {
 		now := x.filesOf(m.File)

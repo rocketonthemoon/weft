@@ -74,11 +74,6 @@ type fit struct {
 // Find looks for the place that made path[0]. The rest of path are the elements around it, from the inside out.
 // The page is its address without the host; pages of plain files can be told apart by it.
 // The codes are the files as they were when the page got them.
-func Find(tags []*Tag, page string, path []Element, codes ...string) Found {
-	return Sorted(tags).Find(page, path, codes...)
-}
-
-// Find is the function Find for tags that are sorted already.
 func (x *Set) Find(page string, path []Element, codes ...string) Found {
 	if len(path) == 0 {
 		return Found{Sure: Unknown}

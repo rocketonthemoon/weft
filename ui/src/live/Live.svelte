@@ -496,8 +496,6 @@
     turnShotSeq++;
     wasWorking = {};
     turnShots.clear();
-    ghost = { on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false };
-    ghostSeq++;
   };
   const say = (text: string, brief = false, acts?: Bar["acts"]) => {
     if (brief) {
@@ -1260,41 +1258,13 @@
   const turnShotSeqByThread = new Map<string, number>();
   let sendingDiff = $state(false);
   let wasWorking: Record<string, boolean> = {};
-  let ghost = $state<{ on: boolean; file: string; board: string; boards: string[]; opacity: number; url: string; loading: boolean }>({ on: false, file: "", board: "", boards: [], opacity: 0.4, url: "", loading: false });
-  let ghostSeq = 0;
-  let lastGhostSaves = 0;
+  const began: Record<string, number> = {}; // when each thread's turn did
 
   $effect(() => {
     const p = turnShots.pair;
-    if (p && !canvas.frames.some((f) => f.name === p.frame)) {
+    if (p && !canvas.artboards.some((a) => a.id === p.artboard)) {
       untrack(() => turnShots.clearPair());
     }
-  });
-
-  $effect(() => {
-    const on = ghost.on;
-    const list = designs;
-    const sv = saves;
-    if (!on) {
-      lastGhostSaves = sv;
-      return;
-    }
-    untrack(() => {
-      if (!list.length) {
-        ghostSeq++;
-        ghost = { ...ghost, on: false, file: "", board: "", boards: [], url: "", loading: false };
-        return;
-      }
-      if (!ghost.file || !list.includes(ghost.file)) {
-        lastGhostSaves = sv;
-        loadGhost(list[0], "").catch(fail);
-        return;
-      }
-      if (sv !== lastGhostSaves) {
-        lastGhostSaves = sv;
-        loadGhost(ghost.file, ghost.board).catch(fail);
-      }
-    });
   });
 
   /** Captures a live frame headlessly so turn snapshots never disturb the canvas zoom or scroll. */
@@ -1329,46 +1299,6 @@
     }
   }
 
-  async function loadGhost(file = ghost.file, board = ghost.board) {
-    const p = project;
-    const seq = ++ghostSeq;
-    if (!p || !file || !core.shell?.draw) {
-      if (seq === ghostSeq) ghost = { ...ghost, url: "", loading: false };
-      return;
-    }
-    ghost = { ...ghost, file, loading: true };
-    const f = await core.call<{ text: string; no?: string }>("POST", `/live/file?project=${p.id}`, { path: file }).catch(() => null);
-    if (seq !== ghostSeq) return;
-    if (!f?.text) {
-      ghost = { ...ghost, file, board: "", boards: [], url: "", loading: false };
-      return;
-    }
-    const metas = listArtboards(f.text);
-    const names = metas.map((m) => m.name);
-    const chosenName = names.includes(board) ? board : (names[0] ?? "");
-    const all = chosenName ? await artboards(f.text, file, p.id).catch(() => []) : [];
-    const target = all.find((x) => x.path === chosenName) ?? all[0];
-    if (seq !== ghostSeq) return;
-    if (!target) {
-      ghost = { ...ghost, file, board: chosenName, boards: names, url: "", loading: false };
-      return;
-    }
-    const png = await core.shell.draw(target.html, target.path, 1).catch(() => null);
-    if (seq !== ghostSeq) return;
-    ghost = { ...ghost, file, board: chosenName, boards: names, url: png ? `data:image/png;base64,${png}` : "", loading: false };
-  }
-
-  async function toggleGhost() {
-    if (ghost.on) {
-      ghostSeq++;
-      ghost = { ...ghost, on: false, loading: false };
-      return;
-    }
-    const file = ghost.file && designs.includes(ghost.file) ? ghost.file : (designs[0] ?? "");
-    ghost = { ...ghost, on: true, file };
-    if (file) await loadGhost(file, ghost.board);
-  }
-
   let before: Record<string, string> = {};
   let turns: Record<string, number> = {};
   const heard: Record<string, number> = {}; // of each thread, the turns that the person knows are done
@@ -1384,6 +1314,7 @@
       const activeWork = t.status === "working";
       nextWorking[t.id] = activeWork;
       if (activeWork && !wasWorking[t.id]) {
+        began[t.id] = Date.now();
         const oldTimer = turnShotTimers.get(t.id);
         if (oldTimer !== undefined) {
           clearTimeout(oldTimer);
@@ -1391,15 +1322,16 @@
         }
         const snapFrame = untrack(() => front);
         const snapPath = untrack(() => shown(snapFrame));
-        if (projId && snapFrame && !untrack(() => draw.path)) {
+        const artboard = untrack(() => canvas.frames.find((f) => f.name === snapFrame)?.artboard); // it stays when the page loads again
+        if (projId && artboard !== undefined && !untrack(() => draw.path)) {
           const seq = ++turnShotSeq;
           turnShotSeqByThread.set(t.id, seq);
           turnShots.discard(t.id);
           turnPic(snapFrame).then((data) => {
             if (!data || project?.id !== projId || turnShotSeqByThread.get(t.id) !== seq) return;
-            const frameNow = canvas.frames.find((f) => f.name === snapFrame);
+            const frameNow = canvas.frames.find((f) => f.artboard === artboard);
             if (!frameNow || frameNow.path !== snapPath) return;
-            turnShots.begin(t.id, projId, snapFrame, snapPath, seq, data);
+            turnShots.begin(t.id, projId, artboard, snapPath, seq, data);
           });
         }
       }
@@ -1423,14 +1355,14 @@
             turnShots.discard(t.id, pending.seq);
             return;
           }
-          const frameNow = canvas.frames.find((f) => f.name === pending.frame);
+          const frameNow = canvas.frames.find((f) => f.artboard === pending.artboard);
           if (!frameNow || frameNow.path !== pending.path || draw.path) {
             turnShots.discard(t.id, pending.seq);
             return;
           }
-          turnPic(pending.frame).then((data) => {
+          turnPic(frameNow.name).then((data) => {
             if (project?.id !== projId || turnShotSeqByThread.get(t.id) !== pending.seq) return;
-            const stillFrame = canvas.frames.find((f) => f.name === pending.frame);
+            const stillFrame = canvas.frames.find((f) => f.artboard === pending.artboard);
             if (!stillFrame || stillFrame.path !== pending.path || !data) {
               turnShots.discard(t.id, pending.seq);
               return;
@@ -1441,7 +1373,7 @@
         turnShotTimers.set(t.id, timer);
       }
     }
-    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
+    if (ended.some((t) => t.files.length)) untrack(() => { agentWrote = Date.now(); wroteLast = ended.flatMap((t) => t.files.map((f) => f.path)); refresh(false, wroteLast, Math.min(...ended.map((t) => began[t.id] ?? Infinity))); for (const t of ended) if (t.files.length) shine.wrote(given[t.id]); });
     for (const t of done) tell(`${agents.list.find((a) => a.id === t.agent)?.name ?? "Your agent"} ${t.goal ? "stopped before the goal was reached" : "is done"}${t.failing?.length && !t.goal ? `, but ${t.failing.join(" and ")} failed` : ""}`, t.title || "New thread", t.id);
     const now: Record<string, string> = {};
     for (const t of agents.threads) {
@@ -1998,6 +1930,7 @@
     if (!frame) return;
     if (m.kind === "moved") {
       changesReady = false;
+      tookUp = Date.now();
       started();
       if (design.over?.frame === m.name) design.over = null; // it was on the page before
       loads[m.name] = (loads[m.name] ?? 0) + 1;
@@ -2013,6 +1946,7 @@
       if (m.name === front) survey(m.name);
     } else if (m.kind === "changed") {
       changesReady = false;
+      tookUp = Date.now();
       if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
       if (m.name === front) survey(m.name, false);
       stills.changed(m.name);
@@ -2749,6 +2683,7 @@
   // Tools that reload the page by themselves keep what the person did there. For the others weft loads it again.
   const reloads = /\b(npm|pnpm|yarn|bun|bunx|npx|node|vite|next|nuxt|astro|deno|ng)\b/;
   let refreshed = 0;
+  let tookUp = 0; // when a page last changed or loaded by itself
   async function hardReloadCanvas() {
     changesReady = false;
     await core.shell?.clearCache?.();
@@ -2762,7 +2697,8 @@
     ));
     return results.some((r) => (r?.swapped ?? 0) > 0) && results.every((r) => r !== null);
   }
-  function refresh(anyway = false, files?: string[]) {
+  /** from: when the work on the files began. A page that changed since then has them already. */
+  function refresh(anyway = false, files?: string[], from = Infinity) {
     if (!anyway && files?.length && files.every(isDesign)) return; // the app has nothing of them, and the canvas shows them by itself
     refreshed = Date.now();
     stills.all();
@@ -2786,7 +2722,7 @@
         if (swapped || project?.id !== projId) return;
         if (p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
           reloadAll();
-        } else if (canvas.artboards.length) {
+        } else if (canvas.artboards.length && tookUp < from) {
           changesReady = true;
         }
       });
@@ -2795,7 +2731,7 @@
     if (anyway || p && !reloads.test(`${p.command} ${p.means ?? ""}`)) {
       changesReady = false;
       reloadAll();
-    } else if (canvas.artboards.length) {
+    } else if (canvas.artboards.length && tookUp < from) {
       changesReady = true;
     }
   }
@@ -2951,7 +2887,7 @@
     if (e.key === "Escape") {
       if (approved && (editing || proposed)) { proposed = null; editing = false; }
       else if (sketchingKey !== null) sketchingKey = null;
-      else if (turnShots.on || ghost.on) { turnShots.on = false; if (ghost.on) { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; } }
+      else if (turnShots.on) turnShots.on = false;
       else if (choosing || moving || commenting) setWay("use");
       else design.none();
       return;
@@ -3275,7 +3211,6 @@
       {#if checkPill}<button class="check-pill" class:bad={checkPill.kind === "failed"} title="Open Run and checks" onclick={() => openLeft("run")}><State is={checkPill.kind} /><span class="cname">{checkPill.name}</span>{#if checkPill.status}<span class="cstate">{checkPill.status}</span>{/if}</button>{/if}
       <span class="space"></span>
       {#if turnShots.pair}<button class="overlay-btn" aria-pressed={turnShots.on} title="Compare before and after the last turn" onclick={() => { if (!turnShots.on) turnShots.mode = "split"; turnShots.on = !turnShots.on; }}><i aria-hidden="true" class="codicon codicon-diff"></i><span>Compare</span></button>{/if}
-      {#if designs.length && canvas.artboards.length}<button class="overlay-btn" aria-pressed={ghost.on} title="Overlay a .weft artboard over the page" onclick={() => toggleGhost().catch(fail)}><i aria-hidden="true" class="codicon codicon-layers"></i><span>Ghost</span></button>{/if}
       <button class="icon slim" aria-label="Zoom out" title="Zoom out" onclick={() => zoomBy(1 / 1.25)}><i aria-hidden="true" class="codicon codicon-zoom-out"></i></button>
       {@render zoomMenu(cam.z)}
       <button class="icon slim" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBy(1.25)}><i aria-hidden="true" class="codicon codicon-zoom-in"></i></button>
@@ -3283,9 +3218,8 @@
       <button class="icon" aria-label="Export" title="Export (Ctrl+Shift+E)" disabled={!canvas.artboards.length} onclick={() => openExport().catch(fail)}><i aria-hidden="true" class="codicon codicon-export"></i></button>
     </div>{/if}
     <div class="notes" bind:clientHeight={notesHigh}><Bars {bars} {busy} /></div>
-    {#if !home && !draw.path && !covered && ((turnShots.on && turnShots.pair) || ghost.on)}
-      <div class="overlay-strip" inert={appHidden} role="region" aria-label="Canvas overlays">
-        {#if turnShots.on && turnShots.pair}
+    {#if !home && !draw.path && !covered && turnShots.on && turnShots.pair}
+      <div class="overlay-strip" inert={appHidden} role="region" aria-label="Before and after the last turn">
           <span class="overlay-path" title="Comparing {turnShots.pair.path}">{turnShots.pair.path}</span>
           <div class="seg" role="group" aria-label="Turn comparison mode">
             {#each turnModes as [m, label] (m)}<button aria-pressed={turnShots.mode === m} onclick={() => (turnShots.mode = m)}>{label}</button>{/each}
@@ -3294,24 +3228,6 @@
           {#if turnShots.mode === "diff" && turnShots.changed !== null}<span class="px-count">{turnShots.changed === 0 ? "No visual change" : `${turnShots.changed.toLocaleString()} px`}</span>{/if}
           <button class="send-back" disabled={sendingDiff || turnShots.diffChanged === 0} title={turnShots.diffChanged === 0 ? "No visual change detected" : "Attach diff image to the composer"} onclick={() => sendRegression().catch(fail)}>Send diff to agent</button>
           <button class="icon" aria-label="Close comparison" title="Close comparison" onclick={() => (turnShots.on = false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
-        {/if}
-        {#if ghost.on}
-          {#if turnShots.on && turnShots.pair}<span class="sep" aria-hidden="true"></span>{/if}
-          <span class="sel-wrap"><select aria-label="Design file" title={ghost.file.split("/").at(-1)} value={ghost.file} onchange={(e) => loadGhost(e.currentTarget.value, "").catch(fail)}>
-            {#each designs as d (d)}<option value={d}>{d.split("/").at(-1)}</option>{/each}
-          </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
-          {#if ghost.boards.length > 1}
-            <span class="sel-wrap"><select aria-label="Artboard" title={ghost.board} value={ghost.board} onchange={(e) => loadGhost(ghost.file, e.currentTarget.value).catch(fail)}>
-              {#each ghost.boards as b (b)}<option value={b}>{b}</option>{/each}
-            </select><i aria-hidden="true" class="codicon codicon-chevron-down"></i></span>
-          {/if}
-          {#if ghost.loading}<span class="overlay-note" role="status">Loading…</span>
-          {:else if !activeBoard}<span class="overlay-note" role="status">Open a page first</span>
-          {:else if !ghost.url}<span class="overlay-note" role="status">No artboards in this design</span>
-          {:else}<span class="overlay-note" title="Overlaying on {activeBoard.path}">→ {activeBoard.path}</span>{/if}
-          <label class="opacity-ctl" title="Ghost overlay opacity"><span>{Math.round(ghost.opacity * 100)}%</span><input class="slider" type="range" min="0.05" max="1" step="0.05" aria-label="Ghost overlay opacity" style:--at="{((ghost.opacity - 0.05) / 0.95) * 100}%" disabled={!ghost.url || !activeBoard} value={ghost.opacity} oninput={(e) => (ghost = { ...ghost, opacity: Number(e.currentTarget.value) })} /></label>
-          <button class="icon" aria-label="Close ghost overlay" title="Close ghost overlay" onclick={() => { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; }}><i aria-hidden="true" class="codicon codicon-close"></i></button>
-        {/if}
       </div>
     {/if}
 
@@ -3414,15 +3330,12 @@
           {/if}
         {/if}
         {#if !taking && turnShots.on && turnShots.pair}
-          {@const a = place(turnShots.pair.frame)}
+          {@const a = canvas.artboards.find((x) => x.id === turnShots.pair?.artboard)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
               <TurnOverlay pair={turnShots.pair} mode={turnShots.mode} split={turnShots.split} onchanged={(n) => { turnShots.changed = n; if (n !== null) turnShots.diffChanged = n; }} />
             </div>
           {/if}
-        {/if}
-        {#if !taking && ghost.on && ghost.url && activeBoard}
-          <img class="ghost" src={ghost.url} alt="" draggable="false" aria-hidden="true" style:left="{activeBoard.x}px" style:top="{activeBoard.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" style:opacity={ghost.opacity} />
         {/if}
         {#if !taking}{#each canvas.frames as f (f.name)}
           {@const a = artboardsById.get(f.artboard)}
@@ -3647,7 +3560,6 @@
   @container (max-width: 480px) { .overlay-btn span { display: none; } }
   .overlay-strip { position: relative; z-index: 4; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 12px 5px 22px; border: 0; border-radius: 0; background: var(--over); box-shadow: 0 0 0 3px var(--canvas, var(--table)); font-size: 12px; }
   .overlay-strip .overlay-path { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-hi); font: 11.5px/18px var(--mono); }
-  .overlay-strip .overlay-note { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
   .overlay-strip .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 2px; overflow: hidden; }
   .overlay-strip .seg button { height: 22px; padding: 0 8px; color: var(--ink); }
   .overlay-strip .seg button:hover { background: var(--hover-2); }
@@ -3662,15 +3574,6 @@
   .overlay-strip .send-back { height: 22px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); white-space: nowrap; }
   .overlay-strip .send-back:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .overlay-strip .send-back:disabled { border-color: var(--line-2); color: var(--off); cursor: default; }
-  .overlay-strip .sel-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 150px; }
-  .overlay-strip .sel-wrap > .codicon-chevron-down { position: absolute; right: 5px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
-  .overlay-strip select { display: block; appearance: none; width: 100%; min-width: 0; height: 22px; line-height: 20px; padding: 0 22px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink-hi); font: inherit; cursor: pointer; }
-  .overlay-strip select:hover { border-color: var(--ink-hi); }
-  .overlay-strip option { background: var(--over); }
-  .overlay-strip .opacity-ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .overlay-strip .opacity-ctl span { min-width: 34px; text-align: right; }
-  .overlay-strip .sep { width: 1px; height: 16px; background: var(--line-2); }
-  .ghost { position: absolute; object-fit: contain; object-position: top left; pointer-events: none; }
   .space { flex: 1; }
   .zoom { position: relative; }
   .percent { width: 40px; height: 24px; padding: 0 4px; border-radius: 2px; text-align: right; font-variant-numeric: tabular-nums; }

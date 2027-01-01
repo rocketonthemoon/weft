@@ -69,7 +69,7 @@ func TestWritten(t *testing.T) {
 				c.file = "file:///home/me/app/src/app.jsx"
 			}
 			e.Made = []Made{{File: c.file, Line: line, Col: col, Sure: c.sure}}
-			got := written(append(Scan("app.jsx", "<td>no</td>"), Scan("src/app.jsx", c.now)...), e, []string{app})
+			got := Sorted(append(Scan("app.jsx", "<td>no</td>"), Scan("src/app.jsx", c.now)...)).written(e, []string{app})
 			if c.want == "" {
 				if got != nil {
 					t.Fatalf("weft is sure of line %d", got.Line)
@@ -86,7 +86,7 @@ func TestWritten(t *testing.T) {
 		m.Sure = true
 		e := li
 		e.Made = []Made{m}
-		if got := written(Scan("src/app.jsx", app), e, []string{app}); got != nil {
+		if got := Sorted(Scan("src/app.jsx", app)).written(e, []string{app}); got != nil {
 			t.Fatalf("%+v: line %d", m, got.Line)
 		}
 	}
@@ -95,7 +95,7 @@ func TestWritten(t *testing.T) {
 	tag := Scan("src/app.jsx", app)
 	e := li
 	e.Made = []Made{{File: "/home/me/app/src/app.jsx", Line: line, Col: tag[len(tag)-1].Col, Sure: true, Code: -1}}
-	if got := Find(tag, "/", []Element{e}, app); got.Sure != Exact || got.Tag != tag[len(tag)-1] {
+	if got := Sorted(tag).Find("/", []Element{e}, app); got.Sure != Exact || got.Tag != tag[len(tag)-1] {
 		t.Fatalf("got %+v", got)
 	}
 }

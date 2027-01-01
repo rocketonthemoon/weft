@@ -64,10 +64,6 @@ export function createPopupLimiter({
     recordGesture() {
       lastGesture = now();
     },
-    hasRecentGesture() {
-      const t = now();
-      return t - lastGesture >= 0 && t - lastGesture <= gestureMs;
-    },
     allow({ openCount = 0 } = {}) {
       const t = now();
       if (openCount >= maxOpen) return false;
@@ -76,10 +72,6 @@ export function createPopupLimiter({
       if (openedAt.length >= maxPerWindow) return false;
       openedAt.push(t);
       return true;
-    },
-    recentCount() {
-      prune(now());
-      return openedAt.length;
     },
   };
 }

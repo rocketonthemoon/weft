@@ -242,12 +242,6 @@ func parseServeJSON(raw []byte, httpsPort int, desiredTarget string, owned *owne
 	st.ServeError = fmt.Sprintf("Another app is already served at / (%s).", proxy)
 }
 
-// CheckTailscale inspects local Tailscale state read-only using `tailscale status --json`.
-// It never runs privileged or mutating Tailscale commands.
-func CheckTailscale(ctx context.Context, port int) TailscaleStatus {
-	return tailscaleStatusWithRunner(ctx, osTailscaleRunner{}, port, nil, 0)
-}
-
 func (m *Manager) readOwnedRoute(ctx context.Context) *ownedServeRoute {
 	if m.cfg.Store == nil {
 		return nil

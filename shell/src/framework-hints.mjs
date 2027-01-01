@@ -6,9 +6,6 @@
  * into a page script via `.toString()` alongside `trace` in `pick.mjs`.
  */
 
-export const ASTRO_SOURCE_FILE = "data-astro-source-file";
-export const ASTRO_SOURCE_LOC = "data-astro-source-loc";
-
 /** True when `file` looks like a plausible project source path (not a framework/dependency internal). */
 export function isOwnSourceFile(file) {
   return (

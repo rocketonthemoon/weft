@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import {
-  ASTRO_SOURCE_FILE,
-  ASTRO_SOURCE_LOC,
   isOwnSourceFile,
   observeAstroSources,
   readAstroHint,
@@ -62,12 +60,12 @@ class FakeMutationObserver {
 test("Astro 5 MutationObserver captures stripped attributes into WeakMap without clobbering", () => {
   const doc = {};
   const { notes, observer, disconnect } = observeAstroSources(doc, new WeakMap(), FakeMutationObserver);
-  assert.deepEqual(observer.observed.options.attributeFilter, [ASTRO_SOURCE_FILE, ASTRO_SOURCE_LOC]);
+  assert.deepEqual(observer.observed.options.attributeFilter, ["data-astro-source-file", "data-astro-source-loc"]);
   assert.equal(observer.observed.options.attributeOldValue, true);
 
   const el = makeElement("button", {
-    [ASTRO_SOURCE_FILE]: "/app/src/components/Hero.astro",
-    [ASTRO_SOURCE_LOC]: "14:4",
+    "data-astro-source-file": "/app/src/components/Hero.astro",
+    "data-astro-source-loc": "14:4",
   });
 
   // Live attributes take precedence before Astro strips them.
@@ -79,17 +77,17 @@ test("Astro 5 MutationObserver captures stripped attributes into WeakMap without
   assert.equal(live.taken, false);
 
   // Astro removes the attributes; observer records oldValue.
-  el.removeAttribute(ASTRO_SOURCE_FILE);
-  el.removeAttribute(ASTRO_SOURCE_LOC);
+  el.removeAttribute("data-astro-source-file");
+  el.removeAttribute("data-astro-source-loc");
   observer.emit([
-    { target: el, attributeName: ASTRO_SOURCE_FILE, oldValue: "/app/src/components/Hero.astro" },
-    { target: el, attributeName: ASTRO_SOURCE_LOC, oldValue: "14:4" },
+    { target: el, attributeName: "data-astro-source-file", oldValue: "/app/src/components/Hero.astro" },
+    { target: el, attributeName: "data-astro-source-loc", oldValue: "14:4" },
   ]);
 
   // A subsequent mutation with null/empty oldValue must not overwrite the captured hint.
   observer.emit([
-    { target: el, attributeName: ASTRO_SOURCE_FILE, oldValue: null },
-    { target: el, attributeName: ASTRO_SOURCE_LOC, oldValue: "" },
+    { target: el, attributeName: "data-astro-source-file", oldValue: null },
+    { target: el, attributeName: "data-astro-source-loc", oldValue: "" },
   ]);
 
   const stripped = readAstroHint(el, notes);

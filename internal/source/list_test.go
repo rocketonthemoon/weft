@@ -40,7 +40,7 @@ func places(t *testing.T, tags []*Tag, nodes []Element, ups []int) (out []string
 		for at := i; at >= 0; at = ups[at] {
 			path = append(path, nodes[at])
 		}
-		f := Find(tags, "/", path)
+		f := Sorted(tags).Find("/", path)
 		s := fmt.Sprint(f.Sure, f.Also)
 		if f.Tag != nil {
 			s += fmt.Sprint(" ", f.Tag.Line, ":", f.Tag.Col)

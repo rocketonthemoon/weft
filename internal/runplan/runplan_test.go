@@ -133,7 +133,7 @@ func TestPages(t *testing.T) {
 		"fieldbook": {},
 	} {
 		p := detect(t, apps+dir).Processes
-		if got := Pages(apps+dir, p[len(p)-1]); !reflect.DeepEqual(got, want) {
+		if got, _ := Sources(apps+dir, p[len(p)-1]); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", dir, got, want)
 		}
 	}
@@ -199,7 +199,7 @@ func TestOnlyContainers(t *testing.T) {
 	write("front/package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"1"}}`)
 	write("front/app/page.tsx", "")
 	write("front/app/about/page.tsx", "")
-	if got := Pages(dir, Process{Command: "docker compose up", FoundIn: "docker-compose.yml", Pages: true}); strings.Join(got, " ") != "/ /about" {
+	if got, _ := Sources(dir, Process{Command: "docker compose up", FoundIn: "docker-compose.yml", Pages: true}); strings.Join(got, " ") != "/ /about" {
 		t.Errorf("%v", got)
 	}
 	if err := os.RemoveAll(filepath.Join(dir, "front")); err != nil {

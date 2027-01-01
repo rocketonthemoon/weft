@@ -8,14 +8,8 @@ import (
 	"strings"
 )
 
-// Pages lists the routes that the files of a process show, such as /trips/[id]. Frameworks that keep their routes in
-// code give none: their pages are found through links.
-func Pages(folder string, p Process) []string {
-	list, _ := Sources(folder, p)
-	return list
-}
-
-// Sources lists the routes as Pages does, and the file of the project that each one is written in.
+// Sources lists the routes that the files of a process show, such as /trips/[id], and the file of the project that each one
+// is written in. Frameworks that keep their routes in code give none: their pages are found through links.
 func Sources(folder string, p Process) ([]string, map[string]string) {
 	fsys, done := inside(folder)
 	defer done()
