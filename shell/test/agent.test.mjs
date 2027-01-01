@@ -411,6 +411,16 @@ test("holding a message that waits on the phone shows what can be done with it",
   await menu.getByRole("menuitem", { name: /^Send immediately/ }).click();
   await win.locator(".thread > .says", { hasText: "at once" }).waitFor();
   await idle();
+  // What runs is said once.
+  writeFileSync(path.join(project, "slow.mjs"), "setTimeout(String, 4000);\n");
+  await say("run node slow.mjs");
+  await win.getByRole("button", { name: "Allow", exact: true }).click();
+  const runs = async () => (await phone.locator("main").last().innerText()).match(/Running node slow/g)?.length;
+  await until(runs, "the phone says what runs");
+  await new Promise((ok) => setTimeout(ok, 600)); // the thread's state can follow the step
+  assert.equal(await runs(), 1);
+  await idle();
+  rmSync(path.join(project, "slow.mjs"));
 }));
 
 test("keyboard only: files, commands, queue, stop", async () => {

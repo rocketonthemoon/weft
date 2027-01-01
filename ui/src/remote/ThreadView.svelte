@@ -695,6 +695,11 @@
     return `${it.did} ${it.what.split("\n")[0]}`.trim();
   });
 
+  /** The step that runs has a line of its own, which says so. Among folded steps it has none. */
+  const stepShown = $derived.by(() => {
+    const going = now(entries as unknown as Entry[]);
+    return !!going && shown.some((r) => r === going);
+  });
   const liveStep = $derived(activeTool || thread.focus || thread.step || "Working…");
 
   const statusText = $derived(
@@ -2926,7 +2931,7 @@
         <StatusDot status="starting" label="Starting" />
         <span class="live-text">Starting {activeAgentLabel}…</span>
       </div>
-    {:else if isWorking}
+    {:else if isWorking && !stepShown}
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
         <span class="live-text" title={liveStep}>{liveStep}</span>
