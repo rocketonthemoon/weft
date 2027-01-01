@@ -16,7 +16,7 @@
 //	step MS             the same, as a tool call
 //	used IN OUT CACHE   tells what this turn used
 //	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
-//	helper MS NAME      starts a subagent, which goes on after the turn; "; note TEXT; write PATH TEXT" is what it does
+//	helper MS NAME      starts a subagent, which goes on after the turn; "; note TEXT; write PATH TEXT; elicit" is what it does
 //	background MS CODE COMMAND  pretends to run a command in the background, which ends with that code
 //	wait                until it is stopped
 //	hang                does not even stop
@@ -115,8 +115,12 @@ func (a *Agent) Initialize(_ context.Context, in acp.InitializeRequest) (acp.Ini
 		AgentCapabilities: acp.AgentCapabilities{PromptCapabilities: acp.PromptCapabilities{Image: true}}, AuthMethods: []acp.AuthMethod{}}
 	r.AgentCapabilities.McpCapabilities.Http = os.Getenv("FAKE_STDIO") == ""
 	r.AgentCapabilities.LoadSession = os.Getenv("FAKE_MEMORY") != ""
-	if os.Getenv("FAKE_STEER") != "" {
-		r.Meta = acp.Meta{"steering": json.RawMessage(`{"supported":true}`)}
+	if s := os.Getenv("FAKE_STEER"); s != "" && s != "session" {
+		if s == "cap" {
+			r.AgentCapabilities.Meta = acp.Meta{"steering": json.RawMessage(`true`)}
+		} else {
+			r.Meta = acp.Meta{"steering": json.RawMessage(`{"supported":true}`)}
+		}
 	}
 	if os.Getenv("FAKE_SIGNIN") != "" {
 		if os.Getenv("FAKE_LOGOUT") != "" {
@@ -189,7 +193,11 @@ func (a *Agent) NewSession(ctx context.Context, r acp.NewSessionRequest) (acp.Ne
 			AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{SessionUpdate: "available_commands_update",
 				AvailableCommands: []acp.AvailableCommand{{Name: "tidy", Description: "Tidies up"}}}}})
 	}()
-	return acp.NewSessionResponse{SessionId: acp.SessionId(id), ConfigOptions: a.options(), Modes: a.modes()}, nil
+	res := acp.NewSessionResponse{SessionId: acp.SessionId(id), ConfigOptions: a.options(), Modes: a.modes()}
+	if os.Getenv("FAKE_STEER") == "session" {
+		res.Meta = acp.Meta{"steering": json.RawMessage(`{"supported":true}`)}
+	}
+	return res, nil
 }
 
 // LoadSession implements acp.AgentLoader.
@@ -371,6 +379,8 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			if err == nil && res.Outcome.Selected != nil {
 				say(string(res.Outcome.Selected.OptionId))
 			}
+		case "elicit":
+			a.elicit(ctx, r.SessionId, rest, say)
 		case "tool", "quiet", "polite":
 			title := "mcp__weft__" + name
 			if what == "polite" {

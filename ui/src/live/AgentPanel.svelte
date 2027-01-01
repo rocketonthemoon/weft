@@ -7,6 +7,7 @@
   import ChecksCard from "./ChecksCard.svelte";
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
+  import VariationBar from "./VariationBar.svelte";
   import { has, lastOf, now, part, rows, step, together, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
@@ -14,7 +15,8 @@
   import State from "./State.svelte";
   import { kinds, many, took } from "./usage.ts";
   import { often } from "./schedule.ts";
-  import type { Schedule } from "./agentTypes.ts";
+  import type { Mark, Schedule } from "./agentTypes.ts";
+  import { finalizeMarkForSend } from "./sketch.ts";
   import Marks from "./Marks.svelte";
   import UsageStrip from "./UsageStrip.svelte";
   import Behind from "./Behind.svelte";
@@ -23,11 +25,11 @@
   import ToolCard from "./ToolCard.svelte";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
+  let { agents, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind }: {
     behindShown: string; onbehind: (e: Entry) => void;
     checks?: Checks | null; onchecks: (use: boolean) => void;
     web?: WebTab; onweb: (what: "stop" | "exa") => void; onsee: () => void;
-    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; activePage?: string; design: boolean;
+    agents: Agents; draft: Request; unsent: Set<string>; follow: boolean; pages: string[]; activePage?: string; design: boolean; sketching?: number | null; onsketch?: (m: Mark) => void;
     onpage: (page: string) => void; onplan: (list: Process[]) => void; onpropose: ComponentProps<typeof Says>["onpropose"];
     reviewing: boolean; onreview: () => void; onsettings: () => void; onpowers: () => void; ondetails: () => void; reading: boolean; onread: () => void; schedules: Schedule[]; onschedule: (text?: string) => void; onterminal?: () => void; onerror: (e: unknown) => void; onnote: (s: string, brief?: boolean, acts?: Bar["acts"]) => void;
   } = $props();
@@ -67,6 +69,7 @@
   let edits = $state(false);
   let workChoice = $state<boolean | null>(null);
   let allowEditsTurn = $state<number | null>(null);
+  let dismissedToolHint = $state<Record<string, boolean>>({});
   const autoAnswered = new Set<number>();
   let again = $state<{ id: number; text: string } | null>(null);
   let composer: Composer | undefined = $state();
@@ -172,6 +175,22 @@
   }
 
   const t = $derived(agents.thread);
+  const threadVariations = $derived(t ? agents.variations.filter((v) => v.thread === t.id) : []);
+  function keepPrompt(setId: string, variantId: string, variantName: string) {
+    const which = variantId === "original" ? "the original" : `"${variantName}" (\`${variantId}\`)`;
+    return `Keep ${which} of the "${setId}" variations as the real code. Remove the other variants and the weft:variation scaffolding (localStorage key, weft:variation listener, and data-weft-variation/data-weft-variant attributes).`;
+  }
+  async function useVariation(setId: string, variantId: string, variantName: string) {
+    if (!t) return;
+    if (!agents.agent) return none();
+    try {
+      await agents.send({ text: keepPrompt(setId, variantId, variantName), images: [], about: null, marks: [], files: [] });
+      await agents.clearVariation(t.id, setId, true);
+      focus();
+    } catch (e) {
+      onerror(e);
+    }
+  }
   // Live activity & elapsed timer while working, plus stall detection if silent for >= 30s.
   let turnStart = $state(0);
   let lastPulse = $state(0);
@@ -449,7 +468,7 @@
     }
     if (agents.open === from) focus();
   }
-  async function queueAct(body: { waiting?: number; send?: boolean }) {
+  async function queueAct(body: { waiting?: number; send?: boolean; steer?: boolean }) {
     const from = agents.open;
     const id = body.waiting;
     if (id !== undefined) {
@@ -532,7 +551,7 @@
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={(choice, custom) => { act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
         {:else}<p class="note">{e.text}</p>{/if}
 {/snippet}
 
@@ -711,6 +730,12 @@
     {#if work.length}<Behind list={work} open={workOpen} shown={behindShown} {stopping} onopen={(w) => (w.thread ? agents.read(w.thread.id).catch(onerror) : onbehind(w.entry!))} onstop={stopWork} ontoggle={() => (workChoice = !workOpen)} />{/if}
     {#if t || activePlan}<UsageStrip quota={t?.quota} context={t?.used && t.size ? { used: t.used, size: t.size, compact: !agents.busy && t.commands.some((c) => c.name === "compact") ? () => { plan = null; agents.send({ text: "/compact", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined } : undefined} by={agents.agent?.name ?? "The agent"} open={!!activePlan} asking={!!activePlan?.asking} untold={!!activePlan?.untold} wrong={activePlan?.wrong ?? ""} own={t?.commands.some((c) => c.name === "usage") ? () => { plan = null; agents.send({ text: "/usage", images: [], about: null, marks: [], files: [] }).catch(onerror); } : undefined} onopen={() => usage()} onclose={(restoreFocus = true) => { plan = null; if (restoreFocus) void composer?.focus(); }} onweb={(address) => { shell?.openWeb?.(address).catch(onerror); }} />{/if}
     {#if t?.goal && !aside}<GoalStrip goal={t.goal} thread={agents.open} by={agentName(t.agent)} busy={agents.busy} checking={agents.checking} ondo={(what) => act("goal", { do: what })} oncheck={() => act("check")} />{/if}
+    {#if t?.toolReach?.hint && !agents.busy && !dismissedToolHint[t.id] && !aside}
+      <div class="tool-hint" role="status">
+        <span>{agentName(t.agent)} didn't reach weft's MCP tools this turn. Check its MCP config or permissions in <button class="link" onclick={onpowers}>Tools</button> or <button class="link" onclick={onsettings}>Agent settings</button>.</span>
+        <button class="icon" aria-label="Dismiss MCP notice" title="Dismiss" onclick={() => { dismissedToolHint = { ...dismissedToolHint, [t.id]: true }; }}><i aria-hidden="true" class="codicon codicon-close"></i></button>
+      </div>
+    {/if}
     {#if offer && !aside}
       <div class="offer"><span>Run {offer} after each change? {agentName(t!.agent)} then repairs what it broke.</span><div class="tools"><button onclick={() => onchecks(true)}>Choose checks</button><button title="Not in this project. You find them in the Run view." onclick={() => onchecks(false)}>Don't run checks</button></div></div>
     {/if}
@@ -746,6 +771,7 @@
           {@const words = parts(q.text)[0]}
           {@const rowBusy = !!busyQueue[q.id] || busyQueueAll}
           <div class="queued"><i aria-hidden="true" class="codicon codicon-clock" class:off={q.kept}></i><span class="what"><span title={words}>{words}</span>{#if !q.kept || n > 1}<small>{q.kept ? "Not sent" : state(q)}</small>{/if}</span>
+            {#if ready && t.midway && agents.busy && !q.given && !q.kept && !q.from && !isCommand(q)}<button class="choose" aria-label="Steer" title="Send mid-turn without stopping" disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, steer: true })}>Steer</button>{/if}
             {#if ready}<button class="choose" aria-label="Send now" title={agents.busy && !q.kept ? "Stops the agent, and sends this" : ""} disabled={t.stopping || rowBusy} onclick={() => queueAct({ waiting: q.id, send: true })}>{agents.busy && !q.kept ? "Send now" : "Send"}</button>{/if}
             {#if !q.given && !q.from}<button class="icon" aria-label="Edit" title="Edit" disabled={rowBusy} onclick={() => take(q.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
             {#if !q.given}<button class="icon" aria-label="Don't send" title="Don't send" disabled={rowBusy} onclick={() => queueAct({ waiting: q.id })}><i aria-hidden="true" class="codicon codicon-close"></i></button>{/if}</div>
@@ -754,8 +780,18 @@
     {/if}
     </div>
     </div>
-    <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: instead.marks.map(({ at: _, key: _k, ...m }) => m) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+    {#each threadVariations as vs (vs.id)}
+      <VariationBar
+        set={vs}
+        busy={agents.busy}
+        onselect={(variantId) => agents.selectVariation(t!.id, vs.id, variantId).catch(onerror)}
+        onuse={(variantId, variantName) => useVariation(vs.id, variantId, variantName)}
+        ondiscard={() => agents.clearVariation(t!.id, vs.id).then(() => focus(), onerror)}
+        onescape={() => focus()}
+      />
+    {/each}
+    <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
+      onsent={() => { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -929,6 +965,8 @@
   .low .pile .what > span { flex: 1 1 0; min-width: 0; }
   .reached { display: flex; gap: 10px; color: var(--ink-hi); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .reached > :global(svg) { margin-top: 3.5px; }
+  .tool-hint { display: flex; align-items: flex-start; gap: 6px; flex: none; margin: 6px 8px 0; padding: 6px 6px 6px 10px; background: var(--raised); color: var(--ink-3); font-size: 12px; line-height: 17px; }
+  .tool-hint span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .offer { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 10px; background: var(--raised); overflow-wrap: anywhere; }
   .edits { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 6px 8px 0; padding: 8px 6px 8px 10px; background: var(--raised); }
   /* In a low window it is one line. */

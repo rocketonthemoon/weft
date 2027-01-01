@@ -40,7 +40,7 @@ const shoot = (name) => (process.env.WEFT_SHOTS ? win.screenshot({ path: path.jo
 before(async () => {
   execFileSync("go", ["build", "-o", fake, "./internal/agent/fakeagent/fake-agent"], { cwd: path.join(shellDir, "..") });
   mkdirSync(project);
-  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script>");
+  writeFileSync(path.join(project, "index.html"), "<!doctype html><title>Trips</title><h1>Trips</h1><a href='book.html'>Book</a><a href='https://example.com/x?key=abc' target=_blank>Map</a><script>const v = new URLSearchParams(location.search).get('v'); if (v) { document.title = 'Trips v' + v; document.querySelector('h1').textContent = 'Trips v' + v; console.log('variant ' + v); }</script><p id=look></p><script>{ const show = () => { look.textContent = localStorage['weft:variation:hero'] ?? 'original'; look.dataset.weftVariation = 'hero'; look.dataset.weftVariant = look.textContent; }; addEventListener('weft:variation', show); show(); }</script>");
   writeFileSync(path.join(project, "inner.html"), `<!doctype html><title>Inner</title><button id="inner-btn">Nested Tap</button><p id="inner-out">idle</p><script>document.getElementById("inner-btn").onclick = () => { document.getElementById("inner-out").textContent = "nested clicked"; };</script>`);
   writeFileSync(path.join(project, "book.html"), `<!doctype html><title>Book</title><style>body { margin: 20px } label { display: block; margin: 8px } #over { position: absolute; left: 0; top: 500px; width: 400px; height: 60px; background: #eee }</style>
 <h1>Book a trip</h1>
@@ -202,6 +202,26 @@ test("weft asks before code runs in a page", async () => {
   await idle();
 });
 
+test("the person goes through the variations of a part, and the page on the canvas follows", async () => {
+  const look = () => Promise.all(win.frames().map((f) => f.locator("#look").textContent({ timeout: 300 }).catch(() => ""))).then((l) => l.find(Boolean));
+  const answer = await ask(`tool page_variations ${JSON.stringify({ action: "set", set: "hero", title: "Top of the page", variants: [{ id: "compact", name: "Compact" }, { id: "big", name: "Big covers" }] })}`);
+  assert.match(answer, /weft:variation/);
+  const bar = win.getByRole("group", { name: "Variations: Top of the page" });
+  await bar.getByText("Compact", { exact: true }).waitFor();
+  await until(async () => (await look()) === "compact", "the page shows what the agent chose");
+  for (const [name, id] of [["Big covers", "big"], ["Original", "original"], ["Compact", "compact"]]) {
+    await bar.getByRole("button", { name: "Next variation" }).click();
+    const said = bar.getByText(name, { exact: true });
+    await said.waitFor();
+    assert.ok(await said.evaluate((e) => e.scrollWidth <= e.clientWidth), `${name} is not cut off`);
+    await until(async () => (await look()) === id, `the page shows ${id}`);
+  }
+  await shoot("variations");
+  await bar.getByRole("button", { name: /^Discard/ }).click();
+  await until(async () => (await look()) === "original", "the page is as it was");
+  assert.equal(await bar.count(), 0);
+});
+
 test("the person can write while the agent types, and each text stays where it belongs", async () => {
   const { of } = await names("/book.html");
   const box = win.getByRole("combobox", { name: /^Message/ });
@@ -327,6 +347,44 @@ test("keys stay in order when a page takes the focus and the window is slow", as
     });
     all += "1234";
     await until(async () => (await box.inputValue()).length >= all.length, "all keys are there");
+    assert.equal(await box.inputValue(), all);
+  }
+  await box.fill("");
+});
+
+test("a key that is still on its way is not overtaken when a page takes the focus", async () => {
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  let all = "";
+  for (let n = 0; n < 6; n++) {
+    await box.focus();
+    await win.waitForTimeout(100);
+    // Weft's page is busy. It still has the first key before it when a page takes the focus, and the second key comes after that.
+    await weft.evaluate(async ({ BrowserWindow }) => {
+      const wc = BrowserWindow.fromId(1).webContents;
+      const press = (k) => {
+        let kept = false;
+        const look = (e) => (kept = e.defaultPrevented);
+        wc.on("before-input-event", look);
+        wc.sendInputEvent({ type: "keyDown", keyCode: k });
+        wc.off("before-input-event", look);
+        if (!kept) for (const type of ["char", "keyUp"]) wc.sendInputEvent({ type, keyCode: k });
+      };
+      const busy = wc.executeJavaScript(`(() => {
+        const from = performance.now(), past = (ms) => { while (performance.now() - from < ms); };
+        past(150);
+        document.querySelector(".view iframe").focus();
+        past(400);
+      })()`);
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      await wait(50);
+      press("8");
+      for (let i = 0; i < 40 && wc.focusedFrame === wc.mainFrame; i++) await wait(10);
+      press("4");
+      await busy;
+    });
+    all += "84";
+    await until(async () => (await box.inputValue()).length >= all.length, "both keys are there");
     assert.equal(await box.inputValue(), all);
   }
   await box.fill("");
@@ -766,6 +824,17 @@ test("PR-4 page_log: structured filtering, clear, reload persistence, page_run n
   await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
   assert.equal(reloadCalls, 0);
 
+  // So does one that was clicked or typed in, but only until it loads again.
+  Object.assign(fakeFrame, { processId: 7, routingId: 9, executeJavaScript: async () => false });
+  h.touch("weft-1");
+  await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 });
+  assert.equal(reloadCalls, 0);
+  fakeFrame.reload = () => { reloadCalls++; fakeWc.emit("did-start-navigation", { frame: fakeFrame, url: fakeFrame.url }); return true; };
+  fakeWc.emit("did-frame-navigate", {}, fakeFrame.url, 200, "", false, 7, 9);
+  assert.deepEqual(await h.errors("weft-1", { began: t0 - 10, since: t0 - 10 }), [], "what does not come again was of half a change");
+  assert.equal(reloadCalls, 1);
+  assert.equal(h.log("weft-1").total > 0, true);
+
   // clear wipes the slot and reports count cleared
   const cleared = await ask('tool page_log {"page":"/book.html","clear":true}');
   assert.match(cleared, /Cleared [1-9]\d* log entr(?:y|ies) from \/book\.html\./);
@@ -1012,8 +1081,9 @@ test("PR-8 page_audit, pixel diff, and CSS hot-swap", async () => {
   assert.ok(frameName, "expected iframe name for Audit");
   const swapRes = await win.evaluate((name) => window.weftShell.ask(name, "swapStyle", ["pr8.css"]), frameName);
   assert.deepEqual(swapRes, { swapped: 1 });
-  const linkHref = await page("Audit").locator('link[rel="stylesheet"]').getAttribute("href");
-  assert.match(linkHref, /[?&]weft=\d+/);
+  // The old one stays until the new one is loaded, so that the page never stands there without its style.
+  const links = () => page("Audit").locator('link[rel="stylesheet"]').evaluateAll((list) => list.map((l) => l.getAttribute("href")));
+  await until(async () => { const l = await links(); return l.length === 1 && /[?&]weft=\d+/.test(l[0]); }, "the new style sheet takes the place of the old one");
   await until(async () => (await page("Audit").locator("body").evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(230, 244, 255)", "CSS hot-swap background did not apply");
   const kept = await page("Audit").locator("body").evaluate(() => ({ scrollY: window.scrollY, state: window.__pr8State }));
   assert.equal(kept.state, "kept-after-scroll");

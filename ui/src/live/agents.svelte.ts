@@ -1,8 +1,9 @@
 // What weft knows about agents and their threads, kept up to date by the core.
 import { call } from "./api.ts";
 import { newest } from "./newest.ts";
+import { finalizeMarkForSend } from "./sketch.ts";
 
-import type { Agent, Offer, Request, Entry, Review, Thread } from "./agentTypes.ts";
+import type { Agent, Offer, Request, Entry, Review, Thread, VariationEvent, VariationSet } from "./agentTypes.ts";
 export type * from "./agentTypes.ts";
 
 interface AgentList { agents: Agent[]; default: string }
@@ -75,16 +76,21 @@ export class Agents {
       this.news = null;
       this.threads = [];
       this.every = [];
+      this.variations = [];
       this.question = undefined;
       this.open = "";
     }
     if (!project) return;
-    const list = await this.ask<Thread[]>("GET", "/live/threads");
+    const [list, vars] = await Promise.all([
+      this.ask<Thread[]>("GET", "/live/threads"),
+      this.ask<VariationSet[]>("GET", "/live/variations").catch(() => [] as VariationSet[]),
+    ]);
     if (project !== this.#project) return;
     // Keep threads added locally while the list request was in flight.
     const merged = newest(this.threads, list);
     const seen = new Set(merged.map((x) => x.id));
     this.threads = [...this.threads.filter((x) => !seen.has(x.id)), ...merged];
+    this.variations = vars;
     if (this.open) await this.read(this.open);
   }
 
@@ -109,12 +115,16 @@ export class Agents {
   }
 
   /** Takes what the core tells. */
-  told(type: "threads" | "thread" | "entries", value: unknown) {
+  told(type: "threads" | "thread" | "entries" | "variations", value: unknown) {
     if (type === "threads") {
       this.threads = newest(this.threads, value as Thread[]);
       if (this.open && !this.thread) this.read("", true);
     } else if (type === "thread") this.#head(value as Thread);
-    else {
+    else if (type === "variations") {
+      const ev = value as VariationEvent;
+      this.variations = ev.sets ?? [];
+      if (ev.set && ev.variant !== undefined) this.onvariation?.(ev.set, ev.variant === "" ? null : ev.variant);
+    } else {
       const v = value as { thread: string; entries: Entry[] };
       if (v.thread !== this.open) return;
       this.#merge(v.entries);
@@ -200,9 +210,23 @@ export class Agents {
     const id = coming ? (await coming).id : this.open && !fresh ? this.open : await this.start(this.agent?.id ?? "", fresh);
     if (project !== this.#project) return;
     onthread?.(id);
-    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    const marks = await Promise.all(r.marks.map((m) => finalizeMarkForSend(m)));
+    if (project !== this.#project) return;
+    await this.ask("POST", "/live/threads/ask", { thread: id, now, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks });
     if (project !== this.#project) return;
     this.sent(id, r);
+  }
+  /** Sends a message mid-turn via ACP _session/steering without stopping the agent. */
+  async steer(r: Request, onthread?: (id: string) => void): Promise<boolean> {
+    const project = this.#project;
+    const coming = !this.open ? this.#started : null;
+    const id = coming ? (await coming).id : this.open || await this.start(this.agent?.id ?? "");
+    if (project !== this.#project) return false;
+    onthread?.(id);
+    const res = await this.ask<{ ok: boolean; steered: boolean }>("POST", "/live/threads/steer", { thread: id, ...r, images: r.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: r.marks.map(({ at: _, key: _k, ...m }) => m) });
+    if (project !== this.#project) return false;
+    this.sent(id, r);
+    return !!res?.steered;
   }
   sent: (thread: string, r: Request) => void = () => {};
   /** Takes a message out that waits, to change it. It is in the message box of its thread again. */
@@ -246,6 +270,20 @@ export class Agents {
   setHands = (id: string, on: boolean) => this.ask<HandGroup[]>("POST", "/live/hands", { id, on });
   allowed = () => this.ask<string[]>("GET", "/live/allowed");
   disallow = (rule: string) => this.ask("POST", "/live/disallow", { rule });
+  variations = $state.raw<VariationSet[]>([]);
+  onvariation?: (set: string, variant: string | null) => void;
+  selectVariation = async (thread: string, set: string, variant: string) => {
+    const updated = await this.ask<VariationSet>("POST", "/live/variations/select", { thread, set, variant });
+    this.variations = this.variations.map((v) => (v.id === updated.id ? updated : v));
+    this.onvariation?.(set, variant);
+    return updated;
+  };
+  clearVariation = async (thread: string, set: string, keepPreview = false) => {
+    const rest = await this.ask<VariationSet[]>("POST", "/live/variations/clear", { thread, set, keep: keepPreview });
+    this.variations = [...this.variations.filter((v) => v.thread !== thread), ...rest];
+    if (!keepPreview) this.onvariation?.(set, null);
+    return rest;
+  };
 }
 
 /** The person's own key for the web search. weft only says whether there is one. */

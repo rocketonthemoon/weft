@@ -1,10 +1,11 @@
+import type { SketchStroke } from "./sketch.ts";
 // What the core tells about agents and their threads.
 export interface Agent { id: string; name: string; command: string; args: string[]; env: Record<string, string>; secrets: string[]; source?: string; version?: string }
 export interface Offer { id: string; name: string; version: string; about: string; website?: string; license?: string; runs: string; download?: string; checked: boolean; missing?: string }
 export interface Picture { data: string; mime: string; name?: string; page?: string }
 export interface About { page: string; address?: string; element?: string; source?: string }
-/** A place on a page that the person marked. label: for the person. key and at (where it is): only for as long as it is in the message. */
-export interface Mark extends About { label: string; image?: Picture; key?: number; at?: { path: string; width: number; height: number; spot: Spot } }
+/** A place on a page that the person marked. label: for the person. note: what the person wrote beside its number, which goes to the agent with it. key, at, sketch, and baseImage: only for as long as it is in the message. */
+export interface Mark extends About { label: string; image?: Picture; note?: string; key?: number; at?: { path: string; width: number; height: number; spot: Spot }; sketch?: SketchStroke[]; baseImage?: Picture }
 /** An element, said so that it can be found again after its page changed. fx, fy: a point, in parts of its size. */
 export interface Spot { place: number[]; tag: string; label: string; text: string; fx: number; fy: number; x: number; y: number }
 export interface Request { text: string; images: Picture[]; about: About | null; marks: Mark[]; files: string[]; more?: string /* goes below the text and is only for the agent */ }
@@ -13,9 +14,21 @@ export interface Hunk { oldLine: number; newLine: number; lines: Line[]; yours?:
 export interface Diff { path: string; plus: number; minus: number; hunks: Hunk[] }
 export interface Choice { id: string; name: string; kind: string }
 export interface Question { text: string; options?: string[]; multi?: boolean; answer?: string }
+export interface ElicitationOption { value: string; title: string; description?: string }
+export interface ElicitationField {
+  name: string; type: "string" | "number" | "integer" | "boolean" | "enum" | "multiselect";
+  title?: string; description?: string; required?: boolean; default?: unknown;
+  options?: ElicitationOption[];
+  minLength?: number; maxLength?: number; pattern?: string; format?: string;
+  minimum?: number; maximum?: number; minItems?: number; maxItems?: number;
+}
+export interface Elicitation {
+  id?: string; message: string; title?: string; description?: string;
+  fields: ElicitationField[]; action?: "accept" | "decline" | "cancel"; values?: Record<string, unknown>;
+}
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
-  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; always?: string; words?: string; weft?: string;
+  files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; elicitation?: Elicitation; always?: string; words?: string; weft?: string;
   /** What it gave to look at, and what the agent gave it. */
   images?: Picture[]; input?: Record<string, unknown>;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
@@ -45,6 +58,8 @@ export interface ChangedFile { path: string; kind: "added" | "changed" | "delete
 export interface Review extends ChangedFile { rev: string; hunks: Hunk[] }
 /** A message that waits. given: the agent has it, and reads it after its current step. kept: only the person sends it. */
 export interface Waiting { id: number; text: string; given?: boolean; kept?: boolean; from?: string }
+/** Lightweight MCP reachability summary for the thread's agent session. */
+export interface ToolReach { offered?: boolean; connected?: boolean; calls?: number; hint?: boolean }
 export interface Thread {
   id: string; v: number; agent: string; title: string; updated: number; status: "starting" | "idle" | "checking" | "working" | "asking" | "signin" | "broken"; problem?: string;
   options: Option[]; commands: { name: string; about: string; hint?: string }[]; ways?: { id: string; name: string; about?: string }[]; canLogout?: boolean; signing?: "browser" | "terminal"; signInUrl?: string; stopping?: boolean;
@@ -53,7 +68,13 @@ export interface Thread {
   images: boolean; met?: boolean; files: ChangedFile[]; look: number; queue: Waiting[]; midway?: boolean /* it reads messages while it works */; access: "ask" | "risky" | "full"; parent?: string; uses?: number; used?: number; size?: number;
   /** Optional live phase summary and helper metadata (compatible before & after PR-B5). */
   focus?: string; scope?: string; lastMessage?: string;
+  toolReach?: ToolReach;
 }
+/** A real-code UI variation option shown above the composer. */
+export interface Variant { id: string; name: string }
+/** Persisted variation set tied to a project and thread. */
+export interface VariationSet { id: string; thread: string; title: string; variants: Variant[]; active: string; updated: number }
+export interface VariationEvent { thread?: string; set?: string; variant?: string | null; sets: VariationSet[] }
 /** What an agent does by itself at set times. Times are of the clock on the wall. */
 export interface Schedule { id: number; text: string; agent: string; every: "once" | "hour" | "day" | "weekdays" | "week" | "cron"; at: string; day: number; date?: string; cron?: string; maxRuns?: number; runsDone?: number; target?: string; access?: string; on: boolean; why?: string; last: number; next?: number; waits?: string; by?: string; runs: Run[] }
 export interface Run { due: number; late?: boolean; thread?: string; skipped?: string; times?: number }

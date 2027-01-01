@@ -6,18 +6,21 @@ import { constants, copyFile, mkdtemp, rm, statfs, writeFile } from "node:fs/pro
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getCliStatus, installCli, resolveLaunchFolder, uninstallCli } from "./cli-install.mjs";
 import { startCore } from "./core.mjs";
 import { Drafts } from "./drafts.mjs";
 import { capturePage, film, isHidden, make, pictureOf, Trouble } from "./export.mjs";
-import { guard, guardWindows, originOf } from "./guard.mjs";
+import { guard, isLoopbackOrigin, mayOpen, originOf } from "./guard.mjs";
 import { hands } from "./hands.mjs";
 import { Log } from "./log.mjs";
 import { look } from "./look.mjs";
+import { readAstroHint, readPreactHint, readSvelteHint } from "./framework-hints.mjs";
 import { maps, unravel } from "./made.mjs";
 import { trace } from "./pick.mjs";
+import { forcedPopupWindowOptions, guardPopups } from "./popups.mjs";
 import { newer, page } from "./update.mjs";
 import { watch } from "./watch.mjs";
-import { web } from "./web.mjs";
+import { web, WEB_PARTITION, wipeSession } from "./web.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..", "..");
@@ -45,18 +48,18 @@ app.commandLine.appendSwitch("enable-blink-features", "BlockingFocusWithoutUserA
 app.commandLine.appendSwitch("ignore-connections-limit", "localhost");
 // An app with https on this computer has a certificate that somebody made at home. That is fine for the app on the canvas
 // and for nothing else: the core only lets in apps on localhost, so what is sent never leaves the computer.
-const isLoopbackOrigin = (origin) => {
-  const u = URL.parse(origin);
-  if (!u || !/^https?:$/.test(u.protocol)) return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
-};
 app.on("certificate-error", (e, contents, url, error, certificate, answer) => {
   const home = contents === win?.webContents && appOrigin && isLoopbackOrigin(appOrigin) && originOf(url.replace(/^wss:/, "https:")) === appOrigin;
   if (home) e.preventDefault();
   answer(Boolean(home));
 });
-app.on("web-contents-created", (_, contents) => guardWindows(contents, (url) => contents === win?.webContents && agentHands?.stops(url), () => core?.origin ?? ""));
+const popupGuards = new WeakMap();
+app.on("web-contents-created", (_, contents) => {
+  popupGuards.set(contents, guardPopups(contents, {
+    stops: (url) => contents === win?.webContents && agentHands?.stops(url),
+    coreOrigin: () => core?.origin ?? "",
+  }));
+});
 
 // A question of weft holds everything up until it is answered. The log says which one it was.
 for (const kind of ["showMessageBox", "showMessageBoxSync", "showErrorBox"]) {
@@ -72,7 +75,30 @@ let win;
 let agentHands;
 let webTabs;
 let appOrigin = "";
+let previewPreloadId;
 let captureAbort = new AbortController();
+
+/** Registers the minimal isolated preview preload strictly for the approved loopback app origin. */
+function syncPreviewPreload(origin) {
+  const ses = win?.webContents?.isDestroyed() === false ? win.webContents.session : undefined;
+  if (!ses || !core) return;
+  if (previewPreloadId) {
+    try { ses.unregisterPreloadScript(previewPreloadId); } catch { /* already gone */ }
+    previewPreloadId = undefined;
+  }
+  if (!origin || origin === core.origin || !isLoopbackOrigin(origin)) return;
+  // Use includeGlobs/excludeGlobs instead of Chrome match patterns because ports (:5173) and IPv6 ([::1]) require glob matching.
+  // Also, in Electron 45, registerPreloadScript({ type: "frame" }) only runs inside subframes when
+  // nodeIntegrationInSubFrames is true — which is safe ONLY because webPreferences.preload is NOT set
+  // on the BrowserWindow; weft's privileged preload.cjs is registered with excludeGlobs for subframes
+  // and gated to top-level core.origin via includeGlobs below.
+  previewPreloadId = ses.registerPreloadScript({
+    type: "frame",
+    filePath: path.join(here, "preview-preload.cjs"),
+    includeGlobs: [`${origin}/*`],
+    excludeGlobs: [`${core.origin}/*`, core.origin],
+  });
+}
 
 /** Starts the core. A new one after a crash gets the port of the one before, so that the window can stay as it is. */
 async function runCore(port = 0) {
@@ -82,7 +108,7 @@ async function runCore(port = 0) {
     bin: coreBin,
     args: ["-ui", uiDir, "-state", stateDir, ...(port ? ["-port", String(port)] : [])],
     secret,
-    onApp: (origin) => { appOrigin = origin; },
+    onApp: (origin) => { appOrigin = origin; syncPreviewPreload(origin); },
     onSay: (text) => { process.stderr.write(text.replaceAll(secret, "…")); log.writeAsync("core", text); },
     onExit: (code, signal) => { coreGone(code, signal).catch((e) => say(`restart: ${e?.stack ?? e}`)); },
   });
@@ -190,7 +216,7 @@ ipcMain.handle("end-pages", async (e) => {
   pages.fresh();
 });
 
-const forWeb = () => session.fromPartition("persist:web"); // apart from weft, the app on the canvas and its sign-ins
+const forWeb = () => session.fromPartition(WEB_PARTITION); // in-memory only, apart from weft, the app on the canvas, and its sign-ins
 
 /** Starts the first core. What keeps it from starting is often something that the person can put right. */
 async function firstCore() {
@@ -228,8 +254,10 @@ async function start() {
       // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
       // So there a page fills weft's window, and the window stays as it is.
       disableHtmlFullscreenWindowResize: isMac,
-      preload: path.join(here, "preload.cjs"),
-      nodeIntegrationInSubFrames: true, // runs the preload in the app's frames too; Node.js itself stays off
+      // Intentionally omit webPreferences.preload so preload.cjs never runs in subframes.
+      // Instead, registerPreloadScript loads preload.cjs strictly on core.origin (top-level only)
+      // and preview-preload.cjs strictly on the approved loopback app origin.
+      nodeIntegrationInSubFrames: true, // required by Electron 45 for session.registerPreloadScript to execute inside app <iframe>s; Node.js itself stays off
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
       additionalArguments: [`--weft-version=${app.getVersion()}`],
     },
@@ -250,7 +278,9 @@ async function start() {
   });
   // weft's own page ran out of memory or broke. The core still has the project and what runs.
   let broke = 0;
+  win.webContents.on("did-start-loading", () => { rendererReady = false; });
   win.webContents.on("render-process-gone", (_, { reason }) => {
+    rendererReady = false;
     if (reason === "clean-exit") return;
     say(`the window broke: ${reason}`);
     if (Date.now() - broke > 30_000) win.reload();
@@ -277,8 +307,19 @@ async function start() {
   await coreReady;
   if (!core || !win || win.isDestroyed()) return;
   log.writeAsync("weft", `the core runs after ${Math.round(performance.now())} ms`);
+  syncPreviewPreload(appOrigin);
+  // Register weft's privileged preload strictly for core.origin (and guard top-level inside preload.cjs).
+  // It is never attached via webPreferences.preload and never executes on non-core origins.
+  win.webContents.session.registerPreloadScript({
+    type: "frame",
+    filePath: path.join(here, "preload.cjs"),
+    includeGlobs: [`${core.origin}/*`, core.origin],
+  });
   agentHands = hands({ win, app: () => appOrigin, tell: (m) => win?.webContents.mainFrame.send("page", m), ask: (name, what, args) => askPage(pageNamed(name), what, args) });
-  webTabs = web({ win, session: forWeb(), View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
+  const webSession = forWeb();
+  await wipeSession(webSession);
+  if (!core || !win || win.isDestroyed()) return;
+  webTabs = web({ win, session: webSession, View: WebContentsView, tell: (m) => win?.webContents.mainFrame.send("page", m), call: () => { win?.webContents.focus(); choose("commands"); }, leave: (back) => { win?.webContents.focus(); choose(back ? "part-before" : "part-next"); } });
   const follow = followFrames();
   guard({
     win, core, app: () => appOrigin, isFile: follow.isFile, quiet: isHidden,
@@ -357,13 +398,21 @@ function followFrames() {
   ipcMain.on("writing", (e, on) => { if (fromWeft(e)) agentHands.writes(on === true); });
   ipcMain.on("frame", (e, m) => {
     if (e.sender !== wc) return;
-    if (m?.kind === "inner") return agentHands.pressed(); // in a page inside of a page
+    if (m?.kind === "inner") { // in a page inside of a page
+      let top = e.senderFrame;
+      while (top?.parent && top.parent !== wc.mainFrame) top = top.parent;
+      if (top) agentHands.touch(top.name);
+      if (m.key !== true) agentHands.pressed();
+      return;
+    }
     const f = e.senderFrame;
     const k = entry(f);
     if (!k) return;
     if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
+      agentHands.touch(k.name);
+      popupGuards.get(wc)?.limiter.recordGesture();
       const mine = agentHands.mine(k.name, m);
       tell({ kind: "press", name: k.name, agent: mine });
     } else if (m?.kind === "links" && Array.isArray(m.links)) {
@@ -375,7 +424,8 @@ function followFrames() {
     } else if (m?.kind === "hover") {
       if (agentHands.acts(k.name)) return;
       const b = where(m.box);
-      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
+      const pb = where(m.parentBox);
+      tell({ kind: "hover", name: k.name, id: b ? Number(m.id) || 0 : 0, label: String(m.label ?? "").slice(0, 40), box: b, parentBox: pb, place: Array.isArray(m.place) ? m.place.slice(0, 1000).map(Number).filter(Number.isInteger) : [] });
     } else if (m?.kind === "boxes" && Array.isArray(m.boxes)) {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
     } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
@@ -421,7 +471,10 @@ function followFrames() {
     if (e.isMainFrame || !appOrigin || originOf(e.url) === appOrigin || !/^https?:/i.test(e.url)) return;
     if (!e.frame || e.frame.parent !== wc.mainFrame) return;
     e.preventDefault();
-    if (!agentHands.stops(e.url)) openWindow(e.url);
+    if (agentHands.stops(e.url)) return;
+    const pg = popupGuards.get(wc);
+    if (pg && !pg.limiter.allow({ openCount: pg.openWindows.size })) return;
+    openWindow(e.url, { trackIn: pg?.openWindows });
   };
   wc.on("will-frame-navigate", leave);
   wc.on("will-redirect", leave);
@@ -435,10 +488,15 @@ function followFrames() {
   };
 }
 
-function openWindow(url) {
-  if (originOf(url) === core.origin) return;
-  const w = new BrowserWindow({ width: 1000, height: 760, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+function openWindow(url, { trackIn } = {}) {
+  if (!mayOpen(url) || originOf(url) === core.origin) return null;
+  const w = new BrowserWindow({ width: 1000, height: 760, ...forcedPopupWindowOptions() });
+  if (trackIn) {
+    trackIn.add(w);
+    w.once("closed", () => trackIn.delete(w));
+  }
   w.loadURL(url).catch(() => {}); // the window shows what went wrong
+  return w;
 }
 
 // Questions to the helper in a page of the app that wait for their answer.
@@ -705,10 +763,11 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (!fromWeft(e)) return null;
   if (what === "returned") return agentHands.returned(String(name));
   if (what === "took") return agentHands.took();
-  if (what === "came") return agentHands.came(String(name));
+  if (what === "came") return agentHands.came(String(name), m === true);
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name), m && typeof m === "object" ? m : undefined);
   if (what === "errors") return agentHands.errors(String(name), m && typeof m === "object" ? m : {});
+  if (what === "variation") return agentHands.variation(String(name), m && typeof m === "object" ? m : {});
   if (what === "diff-picture") {
     try {
       const action = m?.action;
@@ -742,6 +801,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   const frame = frameNamed(e, name);
   if (!frame) return { no: "That page does not answer." };
   if (what === "act") return agentHands.act(name, m ?? {});
+  if (what === "motion") return agentHands.motion(name, m ?? {});
   if (what !== "run") return null;
   // The code runs among the page's own scripts, like in a browser's console.
   const serializeResult = (value) => {
@@ -907,7 +967,10 @@ ipcMain.handle("trace", async (e, name, places, words) => {
   let traceTimer;
   const late = new Promise((ok) => { traceTimer = setTimeout(ok, 4000, null); traceTimer.unref?.(); });
   try {
-    const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(places.slice(0, 600))}, ${JSON.stringify(had)})`).catch(() => null), late]));
+    const capped = places.slice(0, 600);
+    const astro = await Promise.race([askPage(frame, "astroSources", [capped]).catch(() => []), late]);
+    const hints = `{ readAstroHint: ${readAstroHint}, readPreactHint: ${readPreactHint}, readSvelteHint: ${readSvelteHint} }`;
+    const got = plain(await Promise.race([frame.executeJavaScript(`(${trace})(${JSON.stringify(capped)}, ${JSON.stringify(had)}, ${JSON.stringify(Array.isArray(astro) ? astro : [])}, ${hints})`).catch(() => null), late]));
     if (!Array.isArray(got?.nodes)) return got;
     const codes = await unravel(got.nodes, Array.isArray(got.scripts) ? got.scripts : [], (scripts) => Promise.race([frame.executeJavaScript(`(${maps})(${JSON.stringify(scripts)})`).catch(() => null), late]));
     return { nodes: got.nodes, ask: got.ask, codes };
@@ -1214,6 +1277,28 @@ function hurry() {
   setTimeout(() => { ending = false; }, 60_000); // another program can stop a shutdown
 }
 
+let pendingFolder = resolveLaunchFolder(process.argv, { cwd: process.cwd(), appPath: app.isPackaged ? "" : app.getAppPath() });
+let rendererReady = false;
+ipcMain.handle("take-launch-folder", (e) => {
+  if (!fromWeft(e)) return "";
+  rendererReady = true;
+  const folder = pendingFolder;
+  pendingFolder = "";
+  return folder;
+});
+ipcMain.handle("cli-status", (e) => (fromWeft(e) ? getCliStatus() : null));
+ipcMain.handle("install-cli", (e) => (fromWeft(e) ? installCli() : null));
+ipcMain.handle("uninstall-cli", (e) => (fromWeft(e) ? uninstallCli() : null));
+
+async function installCliFromMenu() {
+  try {
+    const res = await installCli();
+    await dialog.showMessageBox(win, { type: "info", message: "Installed 'weft' command", detail: res.message, buttons: ["OK"] });
+  } catch (err) {
+    dialog.showErrorBox("Could not install 'weft' command", String(err?.message ?? err));
+  }
+}
+
 ipcMain.handle("choose-folder", async (e) => {
   if (!fromWeft(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: "Choose the folder of the project", properties: ["openDirectory", "createDirectory"] });
@@ -1255,10 +1340,21 @@ else {
       { role: "toggleDevTools" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { label: "Terminal", submenu: [{ label: "New Terminal", accelerator: "Control+Shift+`", click: () => choose("terminal") }] },
     { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close", accelerator: "CommandOrControl+Shift+W" }, ...(process.platform === "darwin" ? [{ type: "separator" }, { role: "front" }] : [])] },
-    { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
+    { role: "help", submenu: [{ label: "Keyboard Shortcuts", click: () => choose("keys") }, { label: "Install 'weft' Command…", click: () => { installCliFromMenu().catch((e) => say(`cli: ${e?.message ?? e}`)); } }, { label: "Show the Log", click: () => shell.showItemInFolder(log.file) }, { label: "weft on GitHub", click: () => shell.openExternal("https://github.com/rocketonthemoon/weft") }] },
   ]));
   protocol.registerSchemesAsPrivileged([film]);
-  app.on("second-instance", () => { win?.show(); win?.focus(); });
+  app.on("second-instance", (_, commandLine, workingDirectory) => {
+    const folder = resolveLaunchFolder(commandLine, { cwd: workingDirectory || process.cwd(), appPath: app.isPackaged ? "" : app.getAppPath() });
+    if (folder) {
+      if (rendererReady && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.mainFrame.send("open-folder", folder);
+      } else {
+        pendingFolder = folder;
+      }
+    }
+    win?.show();
+    win?.focus();
+  });
   app.whenReady().then(() => {
     log.writeAsync("weft", `ready after ${Math.round(performance.now())} ms`);
     // What a shutdown or a log-off sends on Linux and on a Mac. Not earlier: Electron would put its own in their place.

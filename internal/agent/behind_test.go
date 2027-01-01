@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,24 @@ func TestStopOneSubagentOrAll(t *testing.T) {
 	h, list = b.until(Idle)
 	if s := subOf(list); s.Tool.Status != "stopped" || h.Turns != 1 || texts(list, "") != "" { // what it makes of that is not wanted
 		t.Errorf("%s, turns %d", s.Tool.Status, h.Turns)
+	}
+}
+
+func TestASubagentAsksWithAForm(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.must(b.m.Ask(b.thread, Request{Text: "helper 200 Scout; elicit"}))
+	form := func(e Entry) bool { return e.Tool != nil && e.Tool.Elicitation != nil && len(e.Tool.Choices) > 0 }
+	_, list := b.waitFor("it asks", func(h Head, l []Entry) bool { return h.Status == Asking && slices.ContainsFunc(l, form) })
+	e := list[slices.IndexFunc(list, form)]
+	if s := subOf(list); e.Of != s.Sub.ID {
+		t.Errorf("it is of %q, not of the subagent", e.Of)
+	}
+	b.must(b.m.AnswerElicitation(b.thread, e.ID, "accept", map[string]any{"service": "api", "env": "prod"}))
+	_, list = b.until(Idle)
+	if got := texts(list, subOf(list).Sub.ID); !strings.Contains(got, "accept:") {
+		t.Error(got)
 	}
 }
 

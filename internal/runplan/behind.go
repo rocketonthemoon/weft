@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 // What a command stands for: the scripts that a package manager runs, the recipes of make, and so on. The person reads
@@ -49,24 +48,13 @@ func (d *detector) behind(dir, command string) string {
 
 // visible shows signs that would hide or turn the text around, and shortens what is very long.
 func visible(s string) string {
-	var out strings.Builder
-	for _, r := range s {
-		switch {
-		case r == '\n':
-			out.WriteRune(r)
-		case r == '\t':
-			out.WriteString("  ")
-		case r == '\r':
-		case unicode.Is(unicode.C, r) || r == unicode.ReplacementChar:
-			fmt.Fprintf(&out, "<U+%04X>", r)
-		default:
-			out.WriteRune(r)
-		}
-	}
-	if r := []rune(out.String()); len(r) > longBehind {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\t", "  ")
+	clean := SanitizeDisplay(s)
+	if r := []rune(clean); len(r) > longBehind {
 		return fmt.Sprintf("%s\n… %d more characters, with the fingerprint %x", string(r[:longBehind]), len(r)-longBehind, sha256.Sum256([]byte(s)))
 	}
-	return out.String()
+	return clean
 }
 
 var (

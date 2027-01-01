@@ -20,6 +20,8 @@
   import DrawLayers from "./DrawLayers.svelte";
   import DrawPanel from "./DrawPanel.svelte";
   import { Design, type Shown as OnlyShown } from "./design.svelte.ts";
+  import { measureSpacing, referenceRect } from "./measure.ts";
+  import SpacingGuides from "./SpacingGuides.svelte";
   import Layers from "./Layers.svelte";
   import Review from "./Review.svelte";
   import RunCard from "./RunCard.svelte";
@@ -50,6 +52,8 @@
   import type { Mark, Schedule, Spot } from "./agentTypes.ts";
   import BehindTab from "./BehindTab.svelte";
   import ThreadText from "./ThreadText.svelte";
+  import NotePopover from "./NotePopover.svelte";
+  import { placeTitle, setNote } from "./markNotes.ts";
   import ArtifactView from "./ArtifactView.svelte";
   import { extractArtifacts, type Artifact } from "./artifacts.ts";
   import OpenTabs, { type Front } from "./OpenTabs.svelte";
@@ -70,12 +74,15 @@
   import { Search, type OnPage } from "./search.svelte.ts";
   import TurnOverlay from "./TurnOverlay.svelte";
   import { modes as turnModes, TurnShots } from "./turnshots.svelte.ts";
+  import SketchOverlay from "./SketchOverlay.svelte";
+  import { compositeSketchOnPng, type SketchStroke } from "./sketch.ts";
 
   let canvas = $state(model.emptyCanvas());
   let cam = $state<model.Camera>({ x: 48, y: 48, z: 0.5 });
   let projects = $state<core.Project[]>([]);
   let project = $state.raw<core.Project | null>(null);
   let plan = $state.raw<core.Process[]>([]);
+  let changedScripts = $state.raw<string[]>([]);
   let checks = $state.raw<core.Checks | null>(null);
   let approved = $state(false);
   let processes = $state.raw<core.Running[]>([]);
@@ -506,6 +513,68 @@
   };
   let told = $state.raw<{ text: string; acts: Bar["acts"] } | null>(null); // what can be done about the notice
   let altHeld = $state(false);
+  let sketchingKey = $state<number | null>(null);
+  const sketchSeq = new Map<number, number>();
+  $effect(() => {
+    if (sketchingKey === null) return;
+    if (covered || !draft.marks.some((m) => m.key === sketchingKey && m.at)) sketchingKey = null;
+  });
+  function setMarkCapture(key: number, here: number | undefined, data: string) {
+    const m = project?.id === here ? markOf(key) : undefined;
+    if (!m) return;
+    const base = { data, mime: "image/png" };
+    m.baseImage = base;
+    const strokes = m.sketch;
+    if (!strokes?.length) {
+      m.image = { ...base };
+      if (!draft.marks.includes(m)) others = { ...others };
+      return;
+    }
+    const seq = (sketchSeq.get(key) ?? 0) + 1;
+    sketchSeq.set(key, seq);
+    compositeSketchOnPng(base.data, strokes, base.mime).then((composited) => {
+      const cur = project?.id === here ? markOf(key) : undefined;
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base, mime: "image/png", data: composited };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    }, () => {
+      const cur = project?.id === here ? markOf(key) : undefined;
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    });
+  }
+  function updateMarkSketch(key: number, strokes: SketchStroke[]) {
+    const m = markOf(key);
+    if (!m) return;
+    m.sketch = strokes.length ? strokes : undefined;
+    if (!draft.marks.includes(m)) others = { ...others };
+    const seq = (sketchSeq.get(key) ?? 0) + 1;
+    sketchSeq.set(key, seq);
+    const base = m.baseImage;
+    if (!base) return;
+    if (!strokes.length) {
+      m.image = { ...base };
+      if (!draft.marks.includes(m)) others = { ...others };
+      return;
+    }
+    compositeSketchOnPng(base.data, strokes, base.mime).then((composited) => {
+      const cur = markOf(key);
+      if (!cur || sketchSeq.get(key) !== seq || cur.baseImage !== base) return;
+      cur.image = { ...base, mime: "image/png", data: composited };
+      if (!draft.marks.includes(cur)) others = { ...others };
+    }, () => {});
+  }
+  function toggleSketch(m: { key?: number; at?: { path: string } }) {
+    if (!m.key || !m.at) return;
+    if (sketchingKey === m.key) { sketchingKey = null; return; }
+    toCanvas();
+    setWay("use");
+    const frame = canvas.frames.find((f) => f.path === m.at?.path);
+    const a = frame && place(frame.name);
+    if (a && active !== a.id) void show(a);
+    sketchingKey = m.key;
+  }
   let mark = $state<{ frame: string; x: number; y: number; width: number; height: number } | null>(null); // being drawn, on its page
 
   let side = $state<"agent" | "design">("agent"); // what the right column shows
@@ -666,7 +735,7 @@
   // What is not saved is kept a moment after it was typed, and is there again when the folder is opened.
   const drafts = new Drafts(() => ({ tabs: code.kept, path: code.path, shown: code.shown, draft: $state.snapshot(draft) as Request, thread: agents.open, others }));
   $effect(() => {
-    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image]), others, agents.open];
+    void [code.typed, code.path, code.shown, code.tabs.length, code.dirty.length, JSON.stringify([draft.text, draft.more, draft.about, draft.files]), draft.images.length, draft.marks.map((m) => [m.at, m.source, !!m.image, m.note, m.sketch?.length ?? 0]), others, agents.open];
     untrack(() => drafts.touch());
   });
   let threadsRead: Promise<unknown> = Promise.resolve(); // the threads of the project are being read
@@ -1357,6 +1426,10 @@
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
     link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    agents.onvariation = (set, variant) => {
+      for (const f of canvas.frames) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
+      stills.all(); // no old picture in place of a page
+    };
     const again = () => chosenSettings.load().catch(fail); // another editor can have changed them
     addEventListener("focus", again);
     core.shell?.onComment(() => { if (draw.path) say("Comment is for the pages of the app. In a design, choose a part and press Ask agent."); else setWay("comment"); });
@@ -1396,9 +1469,13 @@
       else if (what === "terminal") newTerminal();
       else toggleTerminal();
     });
+    core.shell?.onOpenFolder?.((folder) => { if (folder) openProject(folder).catch(fail); });
     core.getLayout().then((l) => { sizes = l; laid++; if (l.bottomShut) panel = false; }, fail);
     agents.load().catch(fail);
-    core.getState().then(take, fail);
+    core.getState().then((s) => {
+      take(s);
+      core.shell?.takeLaunchFolder?.().then((folder) => { if (folder) openProject(folder).catch(fail); }).catch(fail);
+    }, fail);
   });
 
   let waits: string[] = []; // files that have to be saved before the thing that failed
@@ -1570,6 +1647,7 @@
     }
     if (s.approved && !approved) { proposed = null; editing = false; }
     plan = s.plan;
+    changedScripts = s.changedScripts ?? [];
     checks = s.checks;
     if (s.project?.id === project?.id) tellLate(s.schedules ?? []);
     schedules = s.schedules ?? [];
@@ -1967,8 +2045,9 @@
   let entered = 0;
   function hover(m: Extract<core.PageMessage, { kind: "hover" }>) {
     clearTimeout(hoverTimer);
+    if (measuring) return; // weft lies over the page then, and looks itself what is under the pointer
     const told = performance.now();
-    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, place: m.place } : null;
+    const next = m.id && m.box ? { frame: m.name, id: m.id, label: m.label, box: m.box, parentBox: m.parentBox, place: m.place } : null;
     if (!design.over && next) design.over = next;
     // After a page loads again, a name can still count as pointed at. What the page itself felt since then is right.
     else hoverTimer = window.setTimeout(() => { if (!onTag() || (next && entered < told)) design.over = next; }, next ? 90 : 300);
@@ -1987,7 +2066,7 @@
   });
   // A page can fail to say that the pointer left it. Where weft itself feels the pointer, it is on no page.
   $effect(() => {
-    if (!design.over || choosing || commenting) return;
+    if (!design.over || choosing || commenting || measuring) return;
     const off = (e: PointerEvent) => {
       if ((e.target as Element).closest?.(".tag, iframe")) return;
       removeEventListener("pointermove", off, true);
@@ -2012,7 +2091,7 @@
         hoverDue = 0;
         const m = hoverLast;
         hoverLast = null;
-        if (!m || (!choosing && !commenting) || taking || mark) return;
+        if (!m || (!choosing && !commenting && !measuring) || taking || mark) return;
         hoverBusy = true;
         try { await underHover(m); } finally { hoverBusy = false; if (hoverLast) void under(hoverLast, false); }
       });
@@ -2036,8 +2115,9 @@
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
     const frame = a && canvas.frames.find((f) => f.artboard === a.id);
     if (!a || !frame) return void (design.over = null);
-    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; place: number[] } | null;
-    if (!o || !choosing && !commenting || taking || mark) return;
+    const o = (await core.shell?.ask(frame.name, "under", x - a.x, y - a.y)) as { id: number; label: string; box: core.Rect; parentBox?: core.Rect; place: number[] } | null;
+    if (!o || !choosing && !commenting && !measuring || taking || mark) return;
+    clearTimeout(hoverTimer);
     design.over = { frame: frame.name, ...o };
   }
   $effect(() => () => cancelAnimationFrame(hoverDue));
@@ -2120,10 +2200,7 @@
         const m = project?.id === here ? markOf(key) : undefined;
         if (!m) return;
         const data = await picture(onPage(detail.box, 24), a);
-        if (data && project?.id === here && markOf(key) === m) {
-          m.image = { data, mime: "image/png" };
-          if (!draft.marks.includes(m)) others = { ...others };
-        }
+        if (data) setMarkCapture(key, here, data);
       })().catch(fail).finally(() => { if (agents.marking === mine) agents.marking = null; });
       agents.marking = mine;
     } else {
@@ -2227,6 +2304,7 @@
     commenting = to === "comment";
     collecting = false;
     if (!choosing && !commenting) design.over = null;
+    if (to !== "use") sketchingKey = null;
   }
   const mostMarks = 10; // places in one message
   const hint = $derived({
@@ -2246,8 +2324,26 @@
   /** The marked places on a page, where they are now. */
   const marksOn = (name: string, path: string) => (markAt[name] ?? []).flatMap((p) => {
     const i = draft.marks.findIndex((m) => m.key === p.id && m.at?.path === path);
-    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height }];
+    return i < 0 ? [] : [{ ...p, n: i + 1, width: draft.marks[i].at!.width, height: draft.marks[i].at!.height, label: draft.marks[i].label, note: draft.marks[i].note, sketch: draft.marks[i].sketch ?? [], mark: draft.marks[i] }];
   });
+  // The note of a place, written beside its number on the page. The number is a button; with the marking layer over it, a click there finds it too.
+  let noting = $state.raw<{ id: number; key: number; label: string; n: number; anchor: { left: number; top: number; right: number; bottom: number }; back: HTMLElement } | null>(null);
+  let notes = 0;
+  function noteOf(b: HTMLElement) {
+    const key = Number(b.dataset.mark);
+    const i = draft.marks.findIndex((m) => m.key === key);
+    if (i < 0) return;
+    const r = b.getBoundingClientRect();
+    noting = { id: ++notes, key, label: draft.marks[i].label, n: i + 1, anchor: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, back: b };
+  }
+  const numberAt = (e: PointerEvent) => document.elementsFromPoint(e.clientX, e.clientY).find((x): x is HTMLElement => x instanceof HTMLElement && !!x.dataset.mark);
+  function noted() {
+    const back = noting?.back;
+    noting = null;
+    if (back?.isConnected) back.focus();
+  }
+  $effect(() => { if (noting && !draft.marks.some((m) => m.key === noting!.key)) noting = null; }); // it was taken out, sent, or the thread changed
+
   function markClick(e: PointerEvent, more: boolean) {
     const { x, y } = onCanvas(e);
     const a = canvas.artboards.find((b) => x >= b.x && x < b.x + model.WIDTH && y >= b.y && y < b.y + model.HEIGHT);
@@ -2403,7 +2499,7 @@
       if (Date.now() >= until) collecting = false;
       if (!add({})) return; // taken out, sent, or another project
       const data = await picture(onPage(area, label === "Area" ? 0 : 24), a); // an element with a little of what is around it
-      if (data) add({ image: { data, mime: "image/png" } });
+      if (data) setMarkCapture(key, here, data);
     };
     await Promise.all([where(), looks()]);
   }
@@ -2781,6 +2877,7 @@
     if (e.key === "Enter" && commenting) { e.preventDefault(); collecting = e.shiftKey; return markHere(e.shiftKey); }
     if (e.key === "Escape") {
       if (approved && (editing || proposed)) { proposed = null; editing = false; }
+      else if (sketchingKey !== null) sketchingKey = null;
       else if (turnShots.on || ghost.on) { turnShots.on = false; if (ghost.on) { ghostSeq++; ghost = { ...ghost, on: false, loading: false }; } }
       else if (choosing || moving || commenting) setWay("use");
       else design.none();
@@ -2902,6 +2999,15 @@
   // With many pages, the small ones rest: a picture is in their place.
   let pointed = $state(""); // the page that the pointer went to
   const everyone = $derived(taking || closeUp || choosing || altHeld || commenting); // any page may be needed
+  const canMeasure = $derived(choosing || commenting || (side === "design" && agentShown));
+  const measuring = $derived(altHeld && !taking && !mark && canMeasure);
+  const spacing = $derived.by(() => {
+    if (!measuring || !design.over) return null;
+    const o = design.over;
+    const selected = design.id && design.frame === o.frame ? design.boxes.find((b) => b.id === design.id) ?? null : null;
+    const target = referenceRect(o.box, selected, o.parentBox);
+    return target ? measureSpacing(o.box, target, 1) : null;
+  });
   const seen = () => {
     const v = view?.getBoundingClientRect();
     const workedSet = new Set(worked);
@@ -3137,7 +3243,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" class:closeUp class:grab={spaceHeld || moving} class:panning bind:this={view} bind:clientWidth={viewWide} bind:clientHeight={viewHigh} onwheel={wheel} onpointerdown={pan}>
       {#if project && (!approved || proposed || editing)}
-        <div class="empty" inert={appHidden}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
+        <div class="empty" inert={appHidden}>{#key project.id + JSON.stringify(proposed ?? plan)}<RunCard name={project.name} plan={proposed ?? plan} from={proposed ? "agent" : editing ? "you" : "weft"} {changedScripts} {busy} onagent={() => askToRun()} oncancel={approved ? () => { proposed = null; editing = false; } : undefined} onrun={async (list) => { [panel, untouched] = [true, true]; if (await act(core.run(project!.id, list))) { proposed = null; editing = false; } else if (proposed) proposeRun(list.map((p) => ({ ...p, typed: undefined }))); }} />{/key}</div>
       {:else if !canvas.artboards.length && project}
         <div class="empty" inert={appHidden}>
           {#if own.some(failed)}{@const bad = own.find(failed)!}
@@ -3198,30 +3304,38 @@
             {/if}
           {/if}
         {/each}
-        {#if design.id && design.boxes.length && !altHeld && !taking}
+        {#if design.id && design.boxes.length && (!altHeld || measuring) && !taking}
           {@const a = place(design.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
               {#each design.boxes as b (b.id)}<div class="same" class:one={b.id === design.id} class:off={design.scope === "one" && b.id !== design.id} class:others={design.touched.includes(b.id)} style:left="{b.x}px" style:top="{b.y}px" style:width="{b.width}px" style:height="{b.height}px" style:border-radius={b.round}></div>{/each}
             </div>
             {@const b = design.boxes.find((x) => x.id === design.id)}
-            {#if b && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
+            {#if b && !measuring && b.y + b.height > 0 && b.y < model.HEIGHT}<span class="tag fixed" style:left="{a.x + Math.max(0, b.x)}px" style:top="{a.y + Math.max(0, b.y)}px">{design.layer?.from.name || design.layer?.label}</span>{/if}
           {/if}
         {/if}
-        {#if design.over && design.over.id !== design.id && !altHeld && !taking && !mark && (choosing || commenting || (side === "design" && agentShown))}
+        {#if design.over && design.over.id !== design.id && (!altHeld || measuring) && !taking && !mark && canMeasure}
           {@const o = design.over}
           {@const a = place(o.frame)}
           {#if a}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><div class="same" style:left="{o.box.x}px" style:top="{o.box.y}px" style:width="{o.box.width}px" style:height="{o.box.height}px"></div></div>
             <!-- Shown small while using the app, neither the box nor the tag should get in the way. -->
-            {#if !choosing && !commenting}
-              <!-- Each name is its own button: one that jumps to another place would say that the pointer left it. -->
-              {#key `${o.frame} ${o.id}`}
-                <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (entered = performance.now())} onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{calledOf(o)}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
-              {/key}
-            {:else}
-              <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{calledOf(o)}</span>
+            {#if !measuring}
+              {#if !choosing && !commenting}
+                <!-- Each name is its own button: one that jumps to another place would say that the pointer left it. -->
+                {#key `${o.frame} ${o.id}`}
+                  <button class="tag" bind:this={tag} title="Look at its design" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px" onpointerenter={() => (entered = performance.now())} onpointerleave={() => (design.over = null)} onclick={() => pick(o.frame, o.id, o).catch(fail)}>{calledOf(o)}<i aria-hidden="true" class="codicon codicon-edit"></i></button>
+                {/key}
+              {:else}
+                <span class="tag fixed" style:left="{a.x + Math.max(0, o.box.x)}px" style:top="{a.y + Math.max(0, o.box.y)}px">{calledOf(o)}</span>
+              {/if}
             {/if}
+          {/if}
+        {/if}
+        {#if spacing && design.over}
+          {@const a = place(design.over.frame)}
+          {#if a}
+            <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px"><SpacingGuides measurement={spacing} /></div>
           {/if}
         {/if}
         {#if !taking && turnShots.on && turnShots.pair}
@@ -3241,9 +3355,29 @@
           {#if a && list.length}
             {@const badges = model.markBadges(list, cam.z)}
             <div class="clip" style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px">
-              {#each list as m, i (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
-              {#if draft.marks.length > 1}{#each list as m, i (m.id)}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><b>{m.n}</b></div>{/each}{/if}
+              {#each list as m (m.id)}<div class="mark" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"></div>{/each}
+              {#each list as m (m.id)}{#if m.sketch.length && sketchingKey !== m.id}<div class="mark-sketch" style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><SketchOverlay width={m.width} height={m.height} zoom={cam.z} number={m.n} strokes={m.sketch} active={false} onchange={() => {}} ondone={() => {}} /></div>{/if}{/each}
+              {#each list as m, i (m.id)}{#if draft.marks.length > 1 || m.note}<div class="mark-badge" class:under={badges[i].under} class:right={badges[i].right} class:inside={badges[i].inside} style:left="{m.x}px" style:top="{m.y}px" style:width="{m.width}px" style:height="{m.height}px"><button type="button" class="num" class:has={!!m.note} data-mark={m.id} aria-haspopup="dialog" aria-label={m.note ? `Edit the note of place ${m.n}` : `Add a note to place ${m.n}`} title={placeTitle(m.n, m.label, m.note)} onpointerdown={(e) => e.stopPropagation()} onclick={(e) => noteOf(e.currentTarget)}>{m.n}</button></div>{/if}{/each}
             </div>
+            {#each list as m (m.id)}
+              {#if sketchingKey === m.id}
+                <div class="mark-sketch-edit" style:left="{a.x + m.x}px" style:top="{a.y + m.y}px" style:width="{m.width}px" style:height="{m.height}px">
+                  <SketchOverlay width={m.width} height={m.height} zoom={cam.z} number={m.n} strokes={m.sketch} active={true} onchange={(next) => updateMarkSketch(m.id, next)} ondone={() => (sketchingKey = null)} />
+                </div>
+              {:else if !choosing && !commenting && !altHeld && sketchingKey === null}
+                <button
+                  type="button"
+                  class="mark-pencil"
+                  class:has={m.sketch.length > 0}
+                  aria-label={m.sketch.length ? `Edit sketch on ${m.label || "area"}` : `Sketch on ${m.label || "area"}`}
+                  title={m.sketch.length ? "Edit sketch" : "Sketch on area"}
+                  style:left="{a.x + m.x + m.width}px"
+                  style:top="{a.y + m.y}px"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => { e.stopPropagation(); toggleSketch(m.mark); }}
+                ><i aria-hidden="true" class="codicon codicon-edit"></i></button>
+              {/if}
+            {/each}
           {/if}
         {/each}{/if}
         {#if !taking}{#each canvas.frames.filter((f) => lit.has(f.name)) as f (f.name)}
@@ -3259,9 +3393,9 @@
           {#if a}<div class="mark" style:left="{a.x + mark.x}px" style:top="{a.y + mark.y}px" style:width="{mark.width}px" style:height="{mark.height}px"></div>{/if}
         {/if}
       </div>
-      {#if altHeld && canvas.artboards.length}<div class="layer" onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
-      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
-      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerdown={(e) => { e.stopPropagation(); drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
+      {#if altHeld && !choosing && !commenting && canvas.artboards.length}<div class="layer" onpointermove={measuring ? (e) => under(e).catch(fail) : undefined} onpointerleave={measuring ? () => (design.over = null) : undefined} onpointerdown={(e) => { e.stopPropagation(); drawMark(e); }}></div>{/if}
+      {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
+      {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 && !e.shiftKey ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
       {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
@@ -3298,7 +3432,7 @@
       <div class="part" class:away={side !== "agent"}>
         {#if project}
           {#key project.id}<AgentPanel bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
-            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} onpage={pageToo}
+            onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
               const signIn = processes.find((p) => p.status !== "ended" && (name ? p.name === name : p.name.startsWith("Sign in to "))) ?? processes.find((p) => p.status !== "ended" && p.name.startsWith("Sign in to "));
@@ -3318,6 +3452,7 @@
   {#if !home}<div class="edge" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
+  {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}
   {#if picking}<BranchPicker {git} onclose={() => (picking = false)} oncommit={() => { openLeft("git"); committing++; }} onerror={fail} onnote={say} />{/if}
   <footer>
@@ -3483,14 +3618,22 @@
   .layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
   .hint { position: absolute; left: 50%; bottom: 57px; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; z-index: 2; margin: 0; padding: 5px 12px; transform: translateX(-50%); background: var(--over); pointer-events: none; box-shadow: 0 0 0 3px var(--canvas, var(--table)); }
   .mark { position: absolute; border: calc(2px * var(--u)) solid var(--blue); box-shadow: var(--around); pointer-events: none; }
+  .mark-sketch { position: absolute; pointer-events: none; }
+  .mark-sketch-edit { position: absolute; z-index: 5; pointer-events: auto; }
+  .mark-pencil { position: absolute; z-index: 4; display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--over); color: var(--ink-hi); box-shadow: 0 2px 6px rgb(0 0 0 / 35%); transform: translate(-100%, calc(-100% - 4px)) scale(var(--u)); transform-origin: 100% 100%; pointer-events: auto; }
+  .mark-pencil:hover { background: var(--raised); border-color: var(--ink-hi); }
+  .mark-pencil.has { color: #ef4444; }
+  .mark-pencil i { font-size: 12px !important; }
   /* Render badges in a second sibling pass above all .mark outlines so later boxes never occlude earlier numbers. */
   .mark-badge { position: absolute; z-index: 2; pointer-events: none; }
-  .mark-badge b { position: absolute; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
-  .mark-badge.under b { top: 100%; bottom: auto; transform-origin: 0 0; }
-  .mark-badge.right b { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
-  .mark-badge.under.right b { transform-origin: 100% 0; }
-  .mark-badge.inside b { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
-  .mark-badge.inside.right b { left: auto; right: 0; transform-origin: 100% 0; }
+  .mark-badge .num { position: absolute; pointer-events: auto; cursor: pointer; padding: 0; border-radius: 0; line-height: 1; font-family: inherit; left: calc(-2px * var(--u)); bottom: 100%; display: grid; place-items: center; width: 20px; height: 20px; background: var(--blue); color: var(--on); font-size: 11px; font-weight: 600; transform: scale(var(--u)); transform-origin: 0 100%; }
+  .mark-badge.under .num { top: 100%; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.right .num { left: auto; right: calc(-2px * var(--u)); transform-origin: 100% 100%; }
+  .mark-badge.under.right .num { transform-origin: 100% 0; }
+  .mark-badge.inside .num { left: 0; top: 0; bottom: auto; transform-origin: 0 0; }
+  .mark-badge.inside.right .num { left: auto; right: 0; transform-origin: 100% 0; }
+  .mark-badge .num:focus-visible { outline: 2px solid var(--ink-hi); outline-offset: 1px; }
+  .mark-badge .num.has::after { content: ""; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--on); box-shadow: 0 0 0 1.5px var(--blue); } /* it has a note */
   .clip { position: absolute; overflow: hidden; pointer-events: none; }
   /* On a page of any colour: a light line with a dark one on both sides. */
   .same { position: absolute; border: calc(1px * var(--u)) solid var(--blue); box-shadow: var(--around); }

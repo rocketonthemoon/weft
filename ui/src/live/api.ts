@@ -11,7 +11,7 @@ export interface Check { id: string; name: string; command: string; dir: string;
 /** The project's own checks. Nothing runs until the person chose. asks: a script is another one now. */
 export interface Checks { set: boolean; asks?: boolean; repair: boolean; list: Check[]; gone?: Check[]; last: Record<string, { status: "running" | "passed" | "failed" | "stopped"; output?: string; ms?: number }> }
 export interface State {
-  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; plan: Process[]; processes: Running[]; checks: Checks | null; schedules: Schedule[] | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
+  launch: string; mended: string; rev: number; app: string; projects: Project[] | null; project: Project | null; approved: boolean; changedScripts?: string[]; plan: Process[]; processes: Running[]; checks: Checks | null; schedules: Schedule[] | null; routes: string[]; sources: Record<string, string>; canvas?: Partial<Kept>;
 }
 
 export type PageMessage =
@@ -25,7 +25,7 @@ export type PageMessage =
   | { kind: "changed"; name: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "fullscreen"; name: ""; on: boolean }
-  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; place?: number[] }
+  | { kind: "hover"; name: string; id: number; label: string; box?: Rect; parentBox?: Rect; place?: number[] }
   | { kind: "boxes"; name: string; boxes: Box[] }
   | { kind: "pins"; name: string; pins: { id: number; x: number; y: number }[] }
   | { kind: "export"; name?: ""; done: number; total: number }
@@ -48,6 +48,11 @@ export interface WeftShell {
   onPage(fn: (m: PageMessage) => void): void;
   endPages(): Promise<void>; // the pages of the app on the canvas, when they hang
   chooseFolder(): Promise<string | null>;
+  takeLaunchFolder?(): Promise<string>;
+  onOpenFolder?(fn: (folder: string) => void): void;
+  cliStatus?(): Promise<{ installed: boolean; path: string; fallbackPath?: string; onPath: boolean; platform: string } | null>;
+  installCli?(): Promise<{ installed: boolean; path: string; usedFallback: boolean; onPath: boolean; message: string } | null>;
+  uninstallCli?(): Promise<{ removed: boolean; paths: string[]; skipped: string[]; message: string } | null>;
   keepDraft(folder: string, text: string): Promise<void>;
   keepDraftNow(folder: string, text: string | null): boolean; // waits; only for a window that closes
   readDraft(folder: string): Promise<unknown>;
@@ -79,7 +84,7 @@ export interface WeftShell {
   captureWindow?(): Promise<string | null>;
   describe(name: string, rect: Rect): Promise<{ element: string; component: string; file: string; place: number[] } | null>;
   ask(name: string, what: string, ...args: unknown[]): Promise<unknown>;
-  hands(what: "act" | "run" | "log" | "errors" | "diff-picture" | "returned" | "took" | "came" | "rest", name: string, m?: object): Promise<unknown>;
+  hands(what: "act" | "run" | "motion" | "log" | "errors" | "diff-picture" | "variation" | "returned" | "took" | "came" | "rest", name: string, m?: object | boolean): Promise<unknown>;
   trace(name: string, places: number[][], words?: { place: number[]; text: string }[]): Promise<{ nodes: { up: number }[]; ask: number[]; codes: string[] } | null>;
   platform: string;
   version: string;
@@ -138,10 +143,10 @@ export const restart = (id = "") => call<State>("POST", "/live/restart", { id })
 export const stop = (id = "") => call<State>("POST", "/live/stop", { id });
 
 type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } | { type: "output"; id: string; data?: string }
-  | { type: "threads" | "thread" | "entries"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
+  | { type: "threads" | "thread" | "entries" | "variations"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries" | "variations", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
   let socket: WebSocket;
   let before = false;
   const open = () => {
@@ -170,7 +175,7 @@ export function listen(on: { state(s: State): void; clear(id: string): void; out
         const say = (type: string, value?: object) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
         say("got");
         on.errand(m.id, m.value).then((value) => say("done", value));
-      } else if (m.type === "threads" || m.type === "thread" || m.type === "entries") on.told(m.type, m.value);
+      } else if (m.type === "threads" || m.type === "thread" || m.type === "entries" || m.type === "variations") on.told(m.type, m.value);
     };
     socket.onclose = () => setTimeout(open, 1000);
   };

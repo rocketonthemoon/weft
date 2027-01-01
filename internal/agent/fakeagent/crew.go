@@ -29,7 +29,7 @@ func tells(v any) (u acp.SessionUpdate) {
 
 type obj = map[string]any
 
-// helper starts a subagent that works for a while. Lines that it does are after "; ": "note TEXT" or "write PATH TEXT".
+// helper starts a subagent that works for a while. Lines that it does are after "; ": "note TEXT", "write PATH TEXT" or "elicit".
 func (a *Agent) helper(session acp.SessionId, rest string) {
 	parts := strings.Split(rest, "; ")
 	first, name, _ := strings.Cut(parts[0], " ")
@@ -63,6 +63,10 @@ func (a *Agent) helper(session acp.SessionId, rest string) {
 			switch what {
 			case "note":
 				send(child, obj{"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": obj{"type": "text", "text": body}})
+			case "elicit":
+				a.elicit(ctx, child, body, func(s string) {
+					send(child, obj{"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": obj{"type": "text", "text": s}})
+				})
 			case "write":
 				path, text, _ := strings.Cut(body, " ")
 				path = filepath.Join(a.dir, filepath.FromSlash(path))

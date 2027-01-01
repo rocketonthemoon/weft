@@ -2,7 +2,8 @@
 export type Inline =
   | { kind: "text" | "code" | "italic" | "strike"; text: string }
   | { kind: "bold"; text: string; parts: Inline[] }
-  | { kind: "link"; text: string; to: string };
+  | { kind: "link"; text: string; to: string }
+  | { kind: "blockedImage"; text: string; to: string; host: string };
 export type AlertKind = "note" | "tip" | "important" | "warning" | "caution";
 export type Block =
   | { kind: "text"; parts: Inline[] }
@@ -41,9 +42,35 @@ export interface CodeToken {
   text: string;
 }
 
+/** Detects remote http(s) or protocol-relative image URLs so agent markdown never auto-fetches them. */
+export function parseRemoteImageUrl(raw: string): { href: string; host: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^\/\//.test(trimmed)
+    ? `https:${trimmed}`
+    : /^https?:/i.test(trimmed)
+      ? trimmed
+      : null;
+  if (!candidate) return null;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (!u.host) return { href: "", host: "unknown host" };
+    // Strip embedded credentials from the rendered metadata and click-to-open href.
+    const safe = new URL(u.href);
+    safe.username = "";
+    safe.password = "";
+    return { href: safe.href, host: u.host };
+  } catch {
+    // Malformed http(s)/protocol-relative URL: still block so the browser cannot coerce it.
+    const fallback = candidate.replace(/^[a-z]+:\/\//i, "").split(/[/?#\\]/)[0] || "unknown host";
+    return { href: "", host: fallback.slice(0, 120) };
+  }
+}
+
 export function inline(s: string): Inline[] {
   const out: Inline[] = [];
-  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(([^)\s]+)\)/g;
   let at = 0;
   for (const m of s.matchAll(re)) {
     if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
@@ -51,7 +78,19 @@ export function inline(s: string): Inline[] {
     else if (m[2] !== undefined) out.push({ kind: "bold", text: m[2], parts: inline(m[2]) });
     else if (m[3] !== undefined) out.push({ kind: "strike", text: m[3] });
     else if (m[4] !== undefined) out.push({ kind: "italic", text: m[4] });
-    else out.push({ kind: "link", text: m[5], to: m[6] });
+    else if (m[5] !== undefined) {
+      const target = m[6] ?? m[7];
+      const remote = parseRemoteImageUrl(target);
+      if (remote) {
+        out.push({ kind: "blockedImage", text: m[5], to: remote.href, host: remote.host });
+      } else if (m[5]) {
+        // Preserve existing behavior for local/relative/non-remote image references.
+        out.push({ kind: "text", text: "!" });
+        out.push({ kind: "link", text: m[5], to: target });
+      } else {
+        out.push({ kind: "text", text: m[0] });
+      }
+    } else out.push({ kind: "link", text: m[8], to: m[9] });
     at = m.index + m[0].length;
   }
   if (at < s.length) out.push({ kind: "text", text: s.slice(at) });
@@ -552,7 +591,7 @@ export function extractQuickChoices(text: string): { question: string; options: 
   const prev = blocks.at(-2);
   if (last?.kind !== "list" || last.items.length < 2 || last.items.length > 6) return null;
   if (last.items.some((it) => it.depth > 0)) return null;
-  const plain = (parts: Inline[]): string => parts.map((p) => (p.kind === "bold" ? plain(p.parts) : p.text)).join("").trim();
+  const plain = (parts: Inline[]): string => parts.map((p) => (p.kind === "bold" ? plain(p.parts) : p.kind === "blockedImage" ? (p.text || p.host) : p.text)).join("").trim();
   const prompt = prev?.kind === "text" || prev?.kind === "heading" ? plain(prev.parts) : "";
   const numbered = last.ordered || last.items.every((it) => /^\[?\d+\]?[.):]?\s+/.test(plain(it.parts)));
   const asks = prompt.includes("?") || /\b(which|choose|pick|select|prefer)\b/i.test(prompt);

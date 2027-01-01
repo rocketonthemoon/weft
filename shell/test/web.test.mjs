@@ -28,14 +28,14 @@ const tab = (name) => win.locator(".files").getByRole("tab", { name });
 const front = () => win.locator(".files").getByRole("tab", { selected: true }).innerText();
 /** The page of the web itself, which is not a part of weft's page. Chromium never answers what is asked just as another page takes its place. */
 const inPage = (code) => weft.evaluate(({ webContents, session }, js) => Promise.race([
-  webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web"))?.mainFrame.executeJavaScript(js) ?? null,
+  webContents.getAllWebContents().find((w) => w.session === session.fromPartition("web"))?.mainFrame.executeJavaScript(js) ?? null,
   new Promise((_, no) => setTimeout(no, 3000, new Error("the page did not answer"))),
 ]), code);
 const views = () => weft.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()) ?? BrowserWindow.getAllWindows()[0]).contentView.children.map((v) => ({ shown: v.getVisible(), ...v.getBounds() })));
 /** Clicks where an element of that page is, as the person's mouse does. */
 const clickIn = async (selector) => {
   const at = await inPage(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }; })()`);
-  await weft.evaluate(({ webContents, session }, p) => { const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("persist:web")); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, ...p, button: "left", clickCount: 1 }); }, at);
+  await weft.evaluate(({ webContents, session }, p) => { const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("web")); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, ...p, button: "left", clickCount: 1 }); }, at);
 };
 
 before(async () => {
@@ -51,7 +51,7 @@ before(async () => {
   await weft.evaluate(({ session }, port) => {
     const html = (body, more = {}) => new Response(`<!doctype html>${body}`, { headers: { "content-type": "text/html; charset=utf-8", ...more } });
     globalThis.asked = [];
-    const webSession = session.fromPartition("persist:web");
+    const webSession = session.fromPartition("web");
     const realResolve = webSession.resolveHost.bind(webSession);
     webSession.resolveHost = (host, ...rest) => {
       const h = String(host).toLowerCase().replace(/\.+$/, "");
@@ -136,7 +136,7 @@ test("a page opens in the background, in a tab apart from everything else", asyn
   assert.equal(allWindows.some((w) => /other\.example\.com/i.test(w.url)), false, `it opens no window: ${JSON.stringify(allWindows)}`);
   assert.equal(await weft.evaluate(() => globalThis.asked.some((a) => a.includes("other.example.com"))), false, "it opens no window");
   assert.equal(await weft.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({ domain: "docs.example.com" })).length), 0);
-  assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("persist:web").cookies.get({ domain: "docs.example.com" })).length), 1);
+  assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("web").cookies.get({ domain: "docs.example.com" })).length), 1);
 });
 
 /** The person chooses in the settings with what weft searches. null: as at the start. */
@@ -168,7 +168,7 @@ test("a page is read without its menus, and little is read quickly", async () =>
 test("a page that nobody looks at stands still, and goes on when it is seen", async () => {
   assert.match(await ask('tool web {"pages":["https://docs.example.com/film"]}'), /A film runs here/);
   // Whether it draws can't be seen here: Playwright keeps it awake. rest.test.mjs looks at that.
-  const still = async () => (await inPage("document.querySelector('#v').paused").catch(() => false)) && weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("persist:web")).getBackgroundThrottling());
+  const still = async () => (await inPage("document.querySelector('#v').paused").catch(() => false)) && weft.evaluate(({ webContents, session }) => webContents.getAllWebContents().find((w) => w.session === session.fromPartition("web")).getBackgroundThrottling());
   const rests = () => until(still, "the film stands still");
   await rests();
   await tab("Film").click();
@@ -179,7 +179,7 @@ test("a page that nobody looks at stands still, and goes on when it is seen", as
   await rests();
   // An agent that comes back to it finds a page that lives. weft itself looks when the page comes: a slow computer would look after the reading.
   const awake = weft.evaluate(({ webContents, session }) => new Promise((ok) => {
-    const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("persist:web"));
+    const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("web"));
     setTimeout(ok, 8000, "the page never came");
     w.on("did-navigate", function look(_, url) {
       if (new URL(url).hostname !== "slow.example.com") return;
@@ -223,7 +223,7 @@ test("the person types on while an agent opens a page", async () => {
   const text = "abcdefghij".repeat(6);
   await win.keyboard.type(text, { delay: 60 }); // 3.6 seconds, and the page comes after 2.5
   assert.equal(await field.inputValue(), text);
-  assert.equal(await weft.evaluate(({ BrowserWindow, webContents, session }) => { const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()); return webContents.getAllWebContents().some((w) => w.session === session.fromPartition("persist:web") && w.isFocused()) || !main?.webContents.isFocused(); }), false, "weft itself keeps the keyboard");
+  assert.equal(await weft.evaluate(({ BrowserWindow, webContents, session }) => { const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()); return webContents.getAllWebContents().some((w) => w.session === session.fromPartition("web") && w.isFocused()) || !main?.webContents.isFocused(); }), false, "weft itself keeps the keyboard");
   await field.fill("");
   await idle();
 });
@@ -285,7 +285,7 @@ test("the bar above the page", async () => {
   await until(async () => !(await views()).some((v) => v.shown), "no empty page over it");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await until(async () => (await views()).some((v) => v.shown), "the page is there again");
-  await weft.evaluate(({ webContents, session }) => { const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("persist:web")); w.focus(); w.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: [process.platform === "darwin" ? "meta" : "control"] }); });
+  await weft.evaluate(({ webContents, session }) => { const w = webContents.getAllWebContents().find((x) => x.session === session.fromPartition("web")); w.focus(); w.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: [process.platform === "darwin" ? "meta" : "control"] }); });
   await win.getByRole("dialog", { name: "All commands" }).waitFor();
   await win.keyboard.press("Escape");
   // A menu of weft that reaches over the page is not cut.
@@ -341,5 +341,5 @@ test("the tab closes, and what sites stored is forgotten", async () => {
   await shoot("settings");
   await win.getByRole("button", { name: "Forget what sites have stored" }).click();
   await win.getByText("Forgotten.").waitFor();
-  assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("persist:web").cookies.get({})).length), 0);
+  assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("web").cookies.get({})).length), 0);
 });

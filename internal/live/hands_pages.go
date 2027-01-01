@@ -12,28 +12,30 @@ import (
 
 // seen is what the window gives for a page: what weft says, and what the page says.
 type seen struct {
-	Text  string   `json:"text"`
-	Page  string   `json:"page"`
-	Says  string   `json:"says"`
-	PNG   []byte   `json:"png"`
-	PNGs  [][]byte `json:"pngs,omitempty"`
-	Names []string `json:"names"` // of the elements that were asked about, in their order
+	Text   string        `json:"text"`
+	Page   string        `json:"page"`
+	Says   string        `json:"says"`
+	PNG    []byte        `json:"png"`
+	PNGs   [][]byte      `json:"pngs,omitempty"`
+	JPEG   []byte        `json:"jpeg,omitempty"`
+	Motion *motionReport `json:"motion,omitempty"`
+	Names  []string      `json:"names"` // of the elements that were asked about, in their order
 }
 
 type onPage struct {
-	Page string `json:"page,omitempty" about:"path; default: last"`
+	Page string `json:"page,omitempty" about:"path"`
 }
 
 // step is one thing that an agent does on a page.
 type step struct {
-	Do       string `json:"do" one:"click|double|hover|rightClick|drag|wheel|type|add|keys|choose|scroll|expect" about:"type replaces, add appends"`
-	Element  string `json:"element,omitempty" about:"id from page_read"`
-	Selector string `json:"selector,omitempty" about:"CSS selector"`
-	Role     string `json:"role,omitempty" about:"with text: target role"`
-	Text     string `json:"text,omitempty" about:"value, keys, option, dir, or assert text"`
-	To       string `json:"to,omitempty" about:"drag target"`
+	Do       string `json:"do" one:"click|double|hover|rightClick|drag|wheel|type|add|keys|choose|scroll|expect"`
+	Element  string `json:"element,omitempty" about:"id"`
+	Selector string `json:"selector,omitempty" about:"CSS"`
+	Role     string `json:"role,omitempty" about:"role"`
+	Text     string `json:"text,omitempty"`
+	To       string `json:"to,omitempty" about:"target"`
 	Expect   string `json:"expect,omitempty" one:"visible|gone|url|count|noErrors"`
-	Count    *int   `json:"count,omitempty" about:"for expect:count"`
+	Count    *int   `json:"count,omitempty"`
 }
 
 const mostSteps = 30
@@ -185,7 +187,7 @@ func (s *Server) pageTools() {
 			Mode   string `json:"mode,omitempty" one:"full|compact|interactive" about:"interactive: controls, headings, landmarks"`
 		}) (tools.Result, error) {
 			return s.onPage(ctx, u, "read", in)
-		})
+		}).alwaysLoad()
 	add(s, "page_picture", "Take a picture of a page", looks, "PNG of a page (viewport, fullPage, element, scale, diff).", nil,
 		func(ctx context.Context, u use, in struct {
 			Page      string `json:"page,omitempty" about:"path; default: last"`
@@ -203,7 +205,7 @@ func (s *Server) pageTools() {
 				return tools.Result{}, err
 			}
 			return s.onPage(ctx, u, "picture", in)
-		})
+		}).alwaysLoad()
 	add(s, "page_audit", "Audit a page", looks, "Layout, img, a11y, contrast checks.", nil,
 		func(ctx context.Context, u use, in onPage) (tools.Result, error) {
 			return s.onPage(ctx, u, "audit", in)
@@ -299,7 +301,7 @@ func (s *Server) pageTools() {
 			}
 			return words{text: "On " + oneLine(is.Page) + ":\n" + strings.Join(lines, "\n")}, nil
 		},
-		func(ctx context.Context, u use, in steps) (tools.Result, error) { return s.onPage(ctx, u, "do", in) })
+		func(ctx context.Context, u use, in steps) (tools.Result, error) { return s.onPage(ctx, u, "do", in) }).alwaysLoad()
 	type code struct {
 		Page string `json:"page,omitempty" about:"path; default: last"`
 		Code string `json:"code" about:"async fn body; returns JSON"`
@@ -311,6 +313,7 @@ func (s *Server) pageTools() {
 			return words{text: "Run this code in " + oneLine(is.Page) + ":\n" + in.Code}, err
 		},
 		func(ctx context.Context, u use, in code) (tools.Result, error) { return s.onPage(ctx, u, "run", in) })
+	s.variationTools()
 }
 
 func parseViewport(raw string) (int, int, error) {
@@ -336,6 +339,9 @@ func (s *Server) onPage(ctx context.Context, u use, what string, in any) (tools.
 		return tools.Result{}, err
 	}
 	out := tools.Result{Text: got.Text, PNG: got.PNG, PNGs: got.PNGs}
+	if len(out.PNG) == 0 && len(got.JPEG) > 0 {
+		out.PNG = got.JPEG
+	}
 	if got.Says != "" {
 		out.Text = strings.TrimSpace(out.Text + "\n" + quoted("from the page "+got.Page, got.Says))
 	}

@@ -2,8 +2,10 @@
   // What would run, for the person to read, change and approve. Nothing runs before that.
   import { onMount, tick } from "svelte";
   import type { Process } from "./api.ts";
+  import { AimGuard } from "./aim.ts";
+  import { watchMove } from "./move.ts";
 
-  let { name, plan, busy, from = "weft", onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
+  let { name, plan, busy, from = "weft", changedScripts = [], onrun, onagent, oncancel }: { name: string; plan: Process[]; busy: boolean; from?: "weft" | "agent" | "you"; changedScripts?: string[]; onrun: (list: Process[]) => void; onagent: () => void; oncancel?: () => void } = $props();
 
   const blank = (): Process => ({ id: "", name: "App", command: "", dir: "", pages: true });
   // svelte-ignore state_referenced_locally
@@ -30,11 +32,58 @@
     e.preventDefault();
     if (ready && !busy) onrun($state.snapshot(list));
   }
+
+  const aimGuard = new AimGuard();
+  let settled = $state(false);
+  let settleTimer = 0;
+  function clearSettleTimer() {
+    if (settleTimer) {
+      window.clearTimeout(settleTimer);
+      settleTimer = 0;
+    }
+  }
+  function scheduleSettle(ms: number) {
+    clearSettleTimer();
+    settled = ms <= 0;
+    if (ms > 0) {
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        const left = aimGuard.remainingMs(Date.now());
+        if (left > 0) scheduleSettle(left);
+        else settled = true;
+      }, ms);
+    }
+  }
+  function onRunClick(e: MouseEvent) {
+    const now = Date.now();
+    const rect = form?.getBoundingClientRect() ?? null;
+    if (aimGuard.shouldBlockEvent(e, now, rect)) {
+      e.preventDefault();
+      scheduleSettle(aimGuard.remainingMs(now));
+    }
+  }
+  $effect(() => {
+    const el = form;
+    if (!el) return;
+    const readRect = () => el.getBoundingClientRect();
+    aimGuard.mount(readRect(), Date.now());
+    scheduleSettle(aimGuard.remainingMs());
+    const checkShift = () => {
+      const now = Date.now();
+      if (aimGuard.noteRect(readRect(), now)) scheduleSettle(aimGuard.remainingMs(now));
+    };
+    const still = watchMove(el, checkShift);
+    return () => {
+      clearSettleTimer();
+      still();
+    };
+  });
 </script>
 
-<form class="card" bind:this={form} onsubmit={submit} aria-label="Run {name}">
+<form class="card" bind:this={form} data-settled={settled ? "true" : "false"} onsubmit={submit} aria-label="Run {name}">
   <h2>{from === "you" ? `What ${name} runs` : known ? `Run ${name}` : `How does ${name} start?`}</h2>
   <p>{known ? from === "agent" ? "Your agent proposes this. Read it before you run it." : from === "you" ? "What runs now stops first." : `weft ${!files.length ? "read the project and found this" : `found this in ${files.length > 3 ? `${files.length} files` : files.join(", ")}`}. Change it if it is wrong.` : "The files of the project don't say it. Type the command that starts it, as in a terminal, or let your agent read the project and propose one."}</p>
+  {#if from === "weft" && changedScripts.length}<p class="note">Approval needed again because lifecycle script changed: <code>{changedScripts.join(", ")}</code></p>{/if}
   {#each list as p, i (p)}
     <div class="process">
       <div class="top">
@@ -60,7 +109,7 @@
     <button type="button" class="second" disabled={busy} onclick={onagent}>Let your agent find out</button>
     <div class="end">
       {#if oncancel}<button type="button" class="second" disabled={busy} onclick={oncancel}>Cancel</button>{/if}
-      <button class="go" disabled={!ready || busy} title={!ready ? "Enter a command first" : ""}>{busy ? "Starting" : "Run"}</button>
+      <button class="go" class:settling={!settled} aria-disabled={!settled || undefined} disabled={!ready || busy} title={!ready ? "Enter a command first" : ""} onclick={onRunClick}>{busy ? "Starting" : "Run"}</button>
     </div>
   </footer>
 </form>
@@ -89,7 +138,9 @@
   .second { border: 1px solid var(--edge); }
   .second:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .second:disabled { opacity: 0.5; cursor: default; }
-  .go { background: var(--blue); color: var(--on); font-weight: 600; }
+  .go { background: var(--blue); color: var(--on); font-weight: 600; transition: opacity 150ms ease-out; }
+  .go:enabled.settling { opacity: 0.65; }
+  @media (prefers-reduced-motion: reduce) { .go { transition: none; } }
   .go:hover:enabled { background: var(--blue-hover); }
   .go:disabled { opacity: 1; background: var(--over); color: var(--off); cursor: default; }
 </style>

@@ -21,13 +21,14 @@ var version = "dev"
 
 // process is a running agent with the connection to it.
 type process struct {
-	rev   int // of the settings that it was started with
-	conn  *acp.ClientSideConnection
-	init  acp.InitializeResponse
-	group *term.Group
-	gone  chan struct{}
-	stdin *lane
-	aside *aside
+	rev          int // of the settings that it was started with
+	conn         *acp.ClientSideConnection
+	init         acp.InitializeResponse
+	sessionSteer atomic.Bool
+	group        *term.Group
+	gone         chan struct{}
+	stdin        *lane
+	aside        *aside
 
 	mu   sync.Mutex
 	said []byte // the end of what it wrote to its error output
@@ -128,9 +129,10 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		ClientInfo:      &acp.Implementation{Name: "weft", Title: acp.Ptr("weft"), Version: version},
 		ClientCapabilities: acp.ClientCapabilities{
-			Auth:     acp.AuthCapabilities{Terminal: true},
-			Fs:       acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
-			Terminal: true,
+			Auth:        acp.AuthCapabilities{Terminal: true},
+			Elicitation: &acp.ElicitationCapabilities{Form: &acp.ElicitationFormCapabilities{}},
+			Fs:          acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
+			Terminal:    true,
 			// It shows subagents by themselves, and what the agent's own commands print while they run.
 			Subagents: &acp.SubagentCapabilities{},
 			Meta:      acp.Meta{"terminal_output": json.RawMessage("true"), "terminal_output_delta": json.RawMessage("true")},

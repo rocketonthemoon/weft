@@ -1,17 +1,19 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import type { Agents, Option, Request, Picture } from "./agents.svelte.ts";
+  import type { Agents, Mark, Option, Request, Picture } from "./agents.svelte.ts";
   import { fitting, mention, mentions } from "./mention.ts";
   import { isDesign } from "./draw.svelte.ts";
   import { key as onKey } from "./shortcuts.ts";
   import Pick from "./Pick.svelte";
   import ModelPick from "./ModelPick.svelte";
   import Marks from "./Marks.svelte";
+  import { setNote } from "./markNotes.ts";
 
   import { many } from "./usage.ts";
+  import { AIM_GUARD_MS, LateStop, toAimRect, type AimRect } from "./aim.ts";
 
-  let { agents, draft = $bindable(), pages, activePage = "", onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
-    agents: Agents; draft: Request; pages: string[]; activePage?: string;
+  let { agents, draft = $bindable(), pages, activePage = "", sketching = null, onsketch, onpage, onpowers, onusage, onschedule, onnone, onsent, onanswer, onerror }: {
+    agents: Agents; draft: Request; pages: string[]; activePage?: string; sketching?: number | null; onsketch?: (m: Mark) => void;
     onpage: (page: string) => void; onpowers: () => void; onusage: (again?: boolean) => void; onschedule: (text?: string) => void; onnone: () => void; onsent: () => void; onanswer: (choice: string, instead?: Request) => Promise<void>; onerror: (e: unknown) => void;
   } = $props();
 
@@ -169,6 +171,42 @@
     return first.startsWith("/") && commands.some((c) => c.name === first.slice(1));
   };
 
+  /** Steers the active turn mid-flight via ACP _session/steering without stopping it. */
+  export async function steer() {
+    if (sending) return;
+    if (empty) return;
+    const seq = ++sendSeq;
+    sending = true;
+    try {
+      if (!(await pictured()) || empty) return;
+      if (!agents.agent) return onnone();
+      if (needsModel) {
+        promptModel();
+        return;
+      }
+      const { more, ...r } = $state.snapshot(draft) as Request;
+      if (more) r.text = `${r.text}\n\n---\n${more}`;
+      const project = agents.project;
+      let from = agents.open;
+      draft = { text: "", images: [], about: null, marks: [], files: [] };
+      was = "";
+      found = [];
+      clearHint();
+      onsent();
+      if (seq === sendSeq) sending = false;
+      try {
+        await agents.steer(r, (id) => { from = id; });
+      } catch (e) {
+        if (agents.project !== project) return;
+        back(from, r);
+        if (agents.open === from) fail(e);
+        else onerror(e);
+      }
+    } finally {
+      if (seq === sendSeq) sending = false;
+    }
+  }
+
   /** now: the agent stops for it. */
   export async function send(now = false) {
     if (sending) return;
@@ -308,7 +346,7 @@
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
       if (!yes) return;
       e.preventDefault();
-      if (e.repeat || Date.now() - came < 500) return; // it was meant for the question before, or for none
+      if (e.repeat || Date.now() - came < AIM_GUARD_MS) return; // it was meant for the question before, or for none
       onanswer(yes.id).catch(onerror);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -394,6 +432,49 @@
   }
 
   const starts = $derived(t?.status === "starting" && !!t.queue.length);
+  const stopShown = $derived(
+    (no || free) && hasReply
+      ? isQuestion && (agents.busy || agents.checking || starts)
+      : (agents.busy || agents.checking || starts) && empty,
+  );
+  const lateStop = new LateStop();
+  let stopBtn = $state<HTMLButtonElement | undefined>();
+  let lastStopRect: AimRect | null = null;
+  let wasStopShown = false;
+  $effect.pre(() => {
+    const shown = stopShown;
+    if (wasStopShown && !shown) {
+      const r = stopBtn?.isConnected ? stopBtn.getBoundingClientRect() : lastStopRect;
+      lateStop.noteStopGone(r ? toAimRect(r) : null, Date.now());
+      lastStopRect = null;
+    } else if (!wasStopShown && shown) {
+      lateStop.clear();
+    }
+    wasStopShown = shown;
+  });
+  $effect(() => {
+    const el = stopBtn;
+    if (!el) return;
+    const record = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) lastStopRect = toAimRect(r);
+    };
+    record();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(record) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", record, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", record);
+    };
+  });
+  function sendClick(e: MouseEvent, now = false) {
+    if (lateStop.shouldIgnoreEvent(e, Date.now())) {
+      e.preventDefault();
+      return;
+    }
+    void send(now);
+  }
   // The agent's own settings: how it asks goes with when weft asks, the rest is for the model.
   const offered = $derived((t?.options ?? []).filter((o) => o.values?.length > 1));
   const mode = $derived(offered.find((o) => o.category === "mode"));
@@ -424,7 +505,7 @@
   let preloadKey = "";
   let preloadState = $state<"idle" | "loading" | "failed">("idle");
   let preloadSeq = 0;
-  $effect(() => { void agents.open; void agents.project; clearHint(); opened = ""; });
+  $effect(() => { void agents.open; void agents.project; clearHint(); opened = ""; lateStop.clear(); lastStopRect = null; });
   $effect(() => {
     const key = agents.project && agents.agent ? `${agents.project}:${agents.agent.id}` : "";
     if (key !== preloadKey) {
@@ -526,7 +607,7 @@
       {/each}
     </div>
   {/if}
-  {#if draft.marks.length}<Marks list={draft.marks} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} />{/if}
+  {#if draft.marks.length}<Marks list={draft.marks} {onsketch} {sketching} onremove={(m) => { draft.marks = draft.marks.filter((x) => x !== m); clearHint(); box.focus(); }} onnote={(m, note) => setNote(m, note)} />{/if}
   {#if draft.images.length}
     <ul class="pictures" aria-label="Attached pictures">
       {#each draft.images as p, i (i)}
@@ -565,16 +646,21 @@
     <span class="space"></span>
     {#if (no || free) && hasReply}
       {#if isQuestion && (agents.busy || agents.checking || starts)}
-        <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+        <button bind:this={stopBtn} class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
       {/if}
       <button class="words" class:first={instead} disabled={sending} aria-busy={sending || undefined} title={instead ? "Enter" : ""} onclick={reject}>{no ? "Reject and say this" : "Answer this"}</button>
     {:else if (agents.busy || agents.checking || starts) && empty}
-      <button class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+      <button bind:this={stopBtn} class="icon round" aria-label="Stop" title={t?.stopping ? "Stopping" : agents.checking ? "Stop the checks (Esc)" : "Stop (Esc)"} disabled={t?.stopping} onclick={() => agents.act("stop").catch(onerror)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {:else if agents.busy && !empty && !asks.length}
       <button class="words" disabled={sending} title={`Wait for ${name} to finish (Enter)`} onclick={() => send(false)}>Queue</button>
-      <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={() => send(true)}>Interrupt &amp; send</button>
+      {#if t?.midway && !waitsDone(draft.text, t.commands)}
+        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Send mid-turn to ${name} without stopping`} onclick={() => steer()}>Steer</button>
+        <button class="words" disabled={sending || t?.stopping} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={(e) => sendClick(e, true)}>Interrupt &amp; send</button>
+      {:else}
+        <button class="words first" disabled={sending || t?.stopping} aria-busy={sending || undefined} title={`Stop ${name} and send this now (${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)})`} onclick={(e) => sendClick(e, true)}>Interrupt &amp; send</button>
+      {/if}
     {:else}
-      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={() => send()}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
+      <button class="icon round" aria-label="Send" aria-busy={sending || undefined} title={!agents.agent ? "Choose an agent first" : sending ? "Preparing message" : agents.busy ? `Send (Enter). ${name} reads it ${t?.midway && !waitsDone(draft.text, t.commands) ? "between two steps" : "when it is done"}. ${onKey("Mod", mac)}${mac ? "" : "+"}${onKey("Enter", mac)} stops it and sends now` : "Send (Enter)"} disabled={sending || (empty && !draft.marks.length)} onclick={(e) => sendClick(e)}><i aria-hidden="true" class="codicon {sending ? 'codicon-loading codicon-modifier-spin' : 'codicon-arrow-up'}"></i></button>
     {/if}
   </div>
   </div>

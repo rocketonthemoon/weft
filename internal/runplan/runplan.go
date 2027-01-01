@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,18 +30,23 @@ type Process struct {
 
 // Plan is everything that has to run.
 type Plan struct {
-	Processes []Process `json:"processes"`
+	Processes []Process         `json:"processes"`
+	Scripts   map[string]string `json:"scripts,omitempty"` // SHA-256 hashes of lifecycle scripts in package.json
 }
 
-// Covers reports whether a person who approved p also approved now: the same commands that mean the same.
-// A setup that is no longer needed changes nothing; a new one does.
+// Covers reports whether a person who approved p also approved now: the same commands that mean the same,
+// with the same pinned lifecycle script hashes. A setup that is no longer needed changes nothing; a new one does.
+// An old approval without recorded script hashes re-prompts once when now has lifecycle scripts.
 func (p Plan) Covers(now Plan) bool {
-	return slices.EqualFunc(p.Processes, now.Processes, func(a, b Process) bool {
+	if !slices.EqualFunc(p.Processes, now.Processes, func(a, b Process) bool {
 		if b.Setup == "" {
 			a.Setup = ""
 		}
 		return a == b
-	})
+	}) {
+		return false
+	}
+	return maps.Equal(p.Scripts, now.Scripts)
 }
 
 // Explain fills in what a command stands for now, such as the script that a package manager would run.
@@ -52,7 +58,7 @@ func Explain(folder string, p *Process) {
 
 func explain(fsys fs.FS, p *Process) {
 	d := detector{fsys: fsys}
-	p.Means = d.behind(p.Dir, p.Command)
+	p.Means = SanitizeDisplay(d.behind(p.Dir, p.Command))
 }
 
 const maxDepth = 3
@@ -80,7 +86,9 @@ func Detect(dir string) (Plan, error) {
 		}
 		break
 	}
-	return d.plan(), nil
+	plan := d.plan()
+	plan.Scripts = scriptHashes(d.fsys, plan)
+	return plan, nil
 }
 
 // folders calls fn for each folder that can hold a part of the project.

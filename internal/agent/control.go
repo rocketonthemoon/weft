@@ -37,6 +37,7 @@ func (m *Manager) servers(t *thread, p *process) []acp.McpServer {
 	}
 	m.mu.Lock()
 	key := t.key
+	t.mcpOffered = true
 	m.mu.Unlock()
 	if p.init.AgentCapabilities.McpCapabilities.Http {
 		return []acp.McpServer{{Http: &acp.McpServerHttpInline{Type: "http", Name: "weft", Url: c.Address,
@@ -134,10 +135,41 @@ func (h *Hand) Work() (context.Context, error) {
 // manyUses is when the person hears that an agent uses weft a lot.
 const manyUses = 100
 
+// Connected records that the thread's agent reached weft's MCP server/bridge.
+func (h *Hand) Connected() {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if !h.t.mcpConnected {
+		h.t.mcpConnected = true
+		h.m.syncToolReach(h.t)
+	}
+}
+
+// syncToolReach updates t.head.ToolReach to reflect MCP connectivity, clearing any stale hint once reached.
+// m.mu is held.
+func (m *Manager) syncToolReach(t *thread) {
+	tr := ToolReach{
+		Offered:   t.mcpOffered,
+		Connected: t.mcpConnected,
+		Calls:     t.mcpCalls,
+	}
+	if t.head.ToolReach == nil || *t.head.ToolReach != tr {
+		t.head.ToolReach = &tr
+		m.headChanged(t)
+	}
+}
+
 // Count counts the uses in a turn. An agent can go round in circles, and that costs its plan.
 func (h *Hand) Count() {
 	h.m.mu.Lock()
 	defer h.m.mu.Unlock()
+	h.t.mcpCalls++
+	h.t.mcpConnected = true
+	if h.t.head.ToolReach == nil || !h.t.head.ToolReach.Connected || h.t.head.ToolReach.Hint {
+		h.m.syncToolReach(h.t)
+	} else {
+		h.t.head.ToolReach.Calls = h.t.mcpCalls
+	}
 	if h.t.uses++; h.t.uses%manyUses == 0 && h.t.inTurn {
 		h.t.head.Uses = h.t.uses
 		h.m.headChanged(h.t)

@@ -85,6 +85,15 @@ Download [weft 0.6.1](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.
 
 The installers are not signed yet, so macOS and Windows will warn when you open them.
 
+From the desktop app, choose **Help → Install 'weft' Command…** to install the `weft` CLI so you can run `weft .` in any project folder.
+
+Each release also attaches a dual-arch Homebrew cask (`weft.rb`, generated with `scripts/gen-cask.mjs` from `SHA256SUMS`), and Linux users can verify and install via `scripts/install.sh`:
+
+```sh
+# Linux (verifies SHA256SUMS; installs AppImage to ~/.local/bin when published, or downloads the .deb with --deb)
+./scripts/install.sh --deb
+```
+
 Or run weft from the code, with git, [Go](https://go.dev/dl/) and Node.js 22.18 or newer:
 
 ```sh
@@ -106,7 +115,9 @@ first; otherwise both stay installed.
 - **Earlier versions stay.** Everything that you or an agent change through weft can come back from the file's History. It keeps the last
   50 versions of each file, or as many as you choose in Settings.
 - **Closing loses nothing.** Text that you did not save is there the next time, still not saved.
-- Copies of `.env` files are among the earlier versions. Only your user can read them, but so can the programs that you run.
+- `.env` files, credential folders (such as `.ssh`, `.aws`, `.kube`, `.docker` and `.config/gcloud`), and private keys are left out of undo
+  history by default. You can opt `.env` files back in under Settings ("Include .env files in undo history"), where only your user can read
+  them, as can the programs that you run.
 - It is no backup: the history is on the same disk. Push your work, too. All cases, their tests and the limits:
   [What can go wrong](docs/live-app-canvas/failures.md).
 - weft asks before it runs commands it hasn't run before, and again when they change.

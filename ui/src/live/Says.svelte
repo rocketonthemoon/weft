@@ -94,6 +94,17 @@
     {:else if p.kind === "bold"}<strong>{@render inl(p.parts)}</strong>
     {:else if p.kind === "italic"}<em>{p.text}</em>
     {:else if p.kind === "strike"}<del>{p.text}</del>
+    {:else if p.kind === "blockedImage"}
+      {@const label = p.text ? `Image blocked: ${p.text} (${p.host})` : `Image blocked (${p.host})`}
+      {#if p.to}
+        <a class="img-blocked" href={p.to} title="Remote image blocked to prevent automatic loading: {p.to}" target="_blank" rel="noreferrer noopener">
+          <i aria-hidden="true" class="codicon codicon-shield"></i><span>{label}</span><i aria-hidden="true" class="codicon codicon-link-external"></i>
+        </a>
+      {:else}
+        <span class="img-blocked" title="Remote image blocked to prevent automatic loading">
+          <i aria-hidden="true" class="codicon codicon-shield"></i><span>{label}</span>
+        </span>
+      {/if}
     {:else if p.kind === "link"}
       {@const fl = fileLink(p.to, p.text)}
       {#if fl && openFile}
@@ -336,6 +347,10 @@
   .file-chip:hover { background: var(--over); border-color: var(--ink-hi); }
   .file-chip i { flex: none; font-size: 12px; color: var(--ink-3); }
   .file-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .img-blocked { display: inline-flex; align-items: center; gap: 5px; vertical-align: -2px; max-width: 100%; min-height: 20px; padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink-2); font: 11.5px/18px var(--mono); text-decoration: none; user-select: text; }
+  a.img-blocked:hover { background: var(--over); border-color: var(--edge); color: var(--ink-hi); text-decoration: none; }
+  .img-blocked i { flex: none; font-size: 12px; color: var(--ink-3); }
+  .img-blocked span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .code-box { border: 1px solid var(--line-2); border-radius: 2px; background: var(--well); overflow: hidden; }
   .art-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--raised); color: var(--ink); text-align: left; white-space: normal; }
   button.art-card:hover { background: var(--over); border-color: var(--edge); }

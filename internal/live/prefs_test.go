@@ -50,3 +50,29 @@ func TestLayout(t *testing.T) {
 		t.Fatalf("kept: %+v", l)
 	}
 }
+
+func TestIncludeEnvFilesSetting(t *testing.T) {
+	s, _ := server(t)
+	if s.includeEnvFiles() {
+		t.Fatal("expected false when settings.json does not exist")
+	}
+	path := filepath.Join(s.cfg.State, settingsFile)
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"absent key", `{"editor.fontSize": 14}`, false},
+		{"explicit false", `{"files.includeEnvFiles": false}`, false},
+		{"explicit true", `{"files.includeEnvFiles": true}`, true},
+		{"bom comments trailing comma", "\ufeff// header\n{\n  \"other\": \"http://example.com\", // url\n  \"files.includeEnvFiles\": true, // opt in\n}\n", true},
+		{"string value fails closed", `{"files.includeEnvFiles": "true"}`, false},
+		{"broken json fails closed", `{ "files.includeEnvFiles": true `, false},
+	}
+	for _, tc := range cases {
+		file(t, path, tc.text)
+		if got := s.includeEnvFiles(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

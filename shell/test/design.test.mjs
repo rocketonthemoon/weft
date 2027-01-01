@@ -402,3 +402,20 @@ test("an element is chosen with the button too, however small the page is", asyn
   assert.equal(await win.getByRole("button", { name: "Choose an element" }).getAttribute("aria-pressed"), "false"); // returns to Use the app after choosing
   assert.equal(await win.locator(".view > .layer").count(), 0);
 });
+
+test("with Alt held, the space between two elements stays in sight", async () => {
+  await win.locator(".tools").getByRole("button", { name: /^Choose/ }).click();
+  await win.mouse.click(...await spot("h1", 14, 14));
+  await win.getByRole("tab", { name: "Design", selected: true }).waitFor();
+  const space = await (await live()).evaluate(() => Math.round(document.querySelector(".trip").getBoundingClientRect().top - document.querySelector("h1").getBoundingClientRect().bottom));
+  await win.mouse.move(...await spot(".trip", 300, 8));
+  await win.keyboard.down("Alt");
+  await win.mouse.move(...await spot(".trip", 304, 10), { steps: 4 });
+  const badge = win.locator(".redlines .badge", { hasText: `${space}px` });
+  await badge.first().waitFor({ timeout: 5000 });
+  await win.waitForTimeout(900); // the pointer rests, and the lines are there to be read
+  await shoot("design-spacing");
+  assert.ok(await badge.count(), "the lines stay as long as Alt is held");
+  await win.keyboard.up("Alt");
+  await win.locator(".redlines").waitFor({ state: "detached" });
+});

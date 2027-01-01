@@ -7,7 +7,7 @@ import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 export interface Errand { what: string; thread: string; by: string; in: Input }
 type Target = string | { element?: string; selector?: string; role?: string; text?: string };
 interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
-interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean }
+interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean; selector?: string; frames?: number; durationMs?: number; slowMotion?: number; reducedMotion?: boolean }
 
 const isScrollDir = (t?: string) => /^(up|down|top|bottom)$/.test(t ?? "");
 const isWheelDir = (t?: string) => /^(up|down|left|right)$/i.test((t ?? "").trim()) || /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test((t ?? "").trim());
@@ -44,7 +44,7 @@ const stepTargetDesc = (s: Step) => {
 interface LogEntry { at: number; first: number; last: number; times: number; level: string; kind: "console" | "network"; text: string; source?: string; line?: number; frame?: string; url?: string; origin?: string }
 interface LogResult { entries: LogEntry[]; total: number; cleared?: number }
 export type { Input, Seen };
-interface Seen { text?: string; page?: string; says?: string; png?: string; pngs?: string[]; names?: string[]; files?: string[] }
+interface Seen { text?: string; page?: string; says?: string; png?: string; pngs?: string[]; jpeg?: string; motion?: object; names?: string[]; files?: string[] }
 /** An agent on a page. */
 export interface Use { thread: string; by: string; taken: boolean }
 
@@ -89,7 +89,6 @@ export class Hands {
   #turns = new Map<string, Promise<unknown>>();
   #keysTurn: Promise<unknown> = Promise.resolve();
   #lastKey = 0; // timestamp of the most recent trusted human keydown outside iframes
-  #expectKeysUntil = 0; // arm keypress acks only while replayed keys may be in flight
   #wrote: HTMLElement | null = null; // what had the focus last in weft itself
   #home: HTMLElement | null = null; // where the person was writing
 
@@ -98,9 +97,8 @@ export class Hands {
     this.#weft = weft;
     addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
     addEventListener("keydown", (e) => { if (e.isTrusted && !(e.target instanceof HTMLIFrameElement)) this.#lastKey = Date.now(); }, true);
-    addEventListener("keypress", (e) => {
-      if (Date.now() < this.#expectKeysUntil || Object.keys(this.pages).length > 0) this.#shell?.hands("came", e.key);
-    }, true); // a letter that weft held back may be followed by the next
+    // The next letter may have to take another way, and waits for this one. If a page just took the focus, this one is nowhere.
+    addEventListener("keypress", (e) => { this.#shell?.hands("came", e.key, e.target instanceof HTMLIFrameElement); }, true);
   }
 
   leave(id: string) { this.#left.add(id); }
@@ -129,7 +127,7 @@ export class Hands {
       if (m.what === "errors") return { is: await this.#errors(m) };
       if (!this.#weft.canvas().origin) throw new No("The app does not run, so it has no pages. Start it with app_run.");
       // Uses of the same page wait for each other; different pages run in parallel.
-      if (!/^(open|do|picture|run)$/.test(m.what)) return { is: await this.#do(m, now) };
+      if (!/^(open|do|picture|run|motion)$/.test(m.what)) return { is: await this.#do(m, now) };
       const key = this.#lockKey(m);
       for (;;) {
         const before = this.#turns.get(key) ?? Promise.resolve();
@@ -165,7 +163,6 @@ export class Hands {
   }
   /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
   took(key: string) {
-    this.#expectKeysUntil = Date.now() + 5000;
     const el = this.#wrote;
     if (el?.isConnected) {
       el.focus({ preventScroll: true });
@@ -213,7 +210,6 @@ export class Hands {
   }
   /** The person's next key goes back to where they were writing. */
   async back(from: string) {
-    this.#expectKeysUntil = Date.now() + 5000;
     const now = document.activeElement as HTMLElement | null;
     const theirs = now && now !== document.body && (now as HTMLIFrameElement).name !== from; // the page has not taken it yet, or they went somewhere else
     const el = theirs ? now : this.#home; // it stays: the next step can start before this is through
@@ -506,6 +502,18 @@ export class Hands {
     if (m.what === "audit") {
       const res = await this.#ask<Record<string, unknown>>(name, "layoutAudit");
       return { page, text: JSON.stringify(res) };
+    }
+    if (m.what === "motion") {
+      const r = (await this.#shell!.hands("motion", name, {
+        selector: i.selector,
+        frames: i.frames,
+        durationMs: i.durationMs,
+        slowMotion: i.slowMotion,
+        reducedMotion: i.reducedMotion,
+      })) as { is?: { jpeg?: string; [k: string]: unknown }; no?: string } | null;
+      if (!r || r.no || !r.is) throw new No(r?.no ?? "Could not capture motion.");
+      const { jpeg, ...motion } = r.is;
+      return { page, ...(jpeg ? { jpeg } : {}), motion };
     }
     if (m.what === "wait") return this.#wait(m, name, now);
     if (m.what === "picture") {

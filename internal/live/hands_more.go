@@ -19,11 +19,11 @@ import (
 // terminalTools types into terminals of the agent's own.
 func (s *Server) terminalTools() {
 	type typing struct {
-		ID      string `json:"id,omitempty" about:"your terminal id; omit for new"`
-		Text    string `json:"text,omitempty" about:"input; Enter added"`
-		Stop    bool   `json:"stop,omitempty" about:"send Ctrl+C"`
-		Close   bool   `json:"close,omitempty" about:"terminate and close"`
-		Seconds int    `json:"seconds,omitempty" about:"quiet wait (10 default, 600 max)"`
+		ID      string `json:"id,omitempty" about:"id; omit for new"`
+		Text    string `json:"text,omitempty" about:"input"`
+		Stop    bool   `json:"stop,omitempty" about:"Ctrl+C"`
+		Close   bool   `json:"close,omitempty" about:"close"`
+		Seconds int    `json:"seconds,omitempty" about:"wait (10, max 600)"`
 	}
 	add(s, "terminal", "Use a terminal", danger, "Runs input in a visible terminal; returns output.",
 		func(_ context.Context, u use, in typing) (words, error) {

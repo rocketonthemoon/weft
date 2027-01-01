@@ -79,7 +79,12 @@ test("a page can't take what the person types into weft", async () => {
 const click = async (frame, id) => {
   const at = await frame.evaluate((id) => { const b = document.querySelector(id).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, innerWidth]; }, id);
   const i = await win.locator("iframe").first().boundingBox();
-  await win.mouse.click(i.x + (at[0] * i.width) / at[2], i.y + (at[1] * i.width) / at[2]);
+  const x = i.x + (at[0] * i.width) / at[2], y = i.y + (at[1] * i.width) / at[2];
+  // Right after a page loaded, the browser has nothing of it on the screen yet, and weft would get the click.
+  await frame.evaluate(() => { window.pointed = false; addEventListener("pointermove", () => { window.pointed = true; }, { once: true, capture: true }); });
+  let n = 0;
+  await until(async () => { await win.mouse.move(x + (n++ % 2), y); return frame.evaluate(() => window.pointed); }, "the page feels the pointer");
+  await win.mouse.click(x, y);
 };
 
 test("nor right after the person used the page", async () => {
@@ -160,8 +165,9 @@ test("the person sees that a page fills the screen, and gets out", async () => {
 
 test("a window that a page opens looks like a window", async () => {
   await weft.evaluate(({ app: a }) => { globalThis.made = []; a.on("browser-window-created", (_, w) => globalThis.made.push(w)); });
-  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
-  await frame.evaluate(() => { open("about:blank", "", "frame=no,alwaysOnTop=yes,transparent=yes,kiosk=yes,skipTaskbar=yes,width=300,height=200"); });
+  const frame = await show(`<title>x</title><button id="open" style="position:fixed;inset:30% 30%" onclick="open('about:blank', '', 'frame=no,alwaysOnTop=yes,transparent=yes,kiosk=yes,skipTaskbar=yes,width=300,height=200')">open</button>`);
+  assert.equal(await frame.evaluate(() => `${typeof weftShell},${typeof require}`), "undefined,undefined");
+  await click(frame, "#open");
   await until(() => weft.evaluate(() => globalThis.made.length === 1), "the window");
   const is = await weft.evaluate(() => {
     const [w] = globalThis.made;
