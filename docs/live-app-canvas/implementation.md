@@ -562,12 +562,15 @@ What was tried first, and what came of it:
 
 ## Messages while an agent works
 
-- **Enter** makes the message wait, and the agent reads it between two steps (`internal/agent/midway.go`). The agents say in
+- **All messages wait by default.** The box says "Queue a message", and its one button does that, as Enter does. Then the agent reads it between two steps (`internal/agent/midway.go`). The agents say in
   their first answer that they can (`_session/steering`, an extension of the protocol). For all others, and for `/` commands, it waits
   until the turn ends.
 - **It stands as waiting until the agent goes on.** No agent tells when it has read a message. weft sees it: a step ended, or another
   answer begins. Then the message moves into the thread, at that place.
-- **Send now**, or Ctrl+Enter, stops the agent and sends it as the next message.
+- **What can be done with one is in its menu**: Send immediately, Steer (if the agent can take it while it works), Edit, Copy, Don't send. On the
+  phone hold or tap the message; on the desktop use its three dots, click it or right click it. It is the same in Claude's own apps.
+- **Send immediately**, or Ctrl+Enter for what is in the box, stops the agent and sends it as the next message.
+- **The phone edits only what it has all of** (`TakeIf`). A message with marks, or one from which secrets were left out, is changed on the computer.
 - **Several are one pile**, with the newest on top. "Send now" there is for all of them, "Edit" for the one that shows. A click on it shows each.
 - **Each waiting message can be edited or taken out.** The others go on as they are, and what was edited is sent as a new one, at the end.
   No agent gives a message back, so weft keeps it until a step ends. By then the agent has already begun to ask for its next step (measured

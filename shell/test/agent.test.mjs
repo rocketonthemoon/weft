@@ -472,6 +472,7 @@ test("keyboard only: files, commands, queue, stop", async () => {
 
 test("a message can stop the agent and go at once", async () => {
   await idle();
+  const stopped = await win.getByText("Stopped for your next message.").count();
   const box = win.getByRole("combobox", { name: /^Message/ });
   const words = (s) => win.locator(".thread > .says", { hasText: s });
   await say("wait");
