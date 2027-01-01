@@ -401,7 +401,7 @@ test("holding a message that waits on the phone shows what can be done with it",
   await finger("pointerup");
   await menu.getByRole("menuitem", { name: "Edit" }).click();
   await until(async () => (await box.inputValue()) === "say from the phone", "the words are in the box again");
-  assert.equal(await waits.count(), 0);
+  await waits.waitFor({ state: "detached" });
   await queue("say from a phone");
   await waits.click();
   await menu.getByRole("menuitem", { name: "Don't send" }).click();
