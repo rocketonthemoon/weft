@@ -185,10 +185,11 @@ const restart = async () => {
   await win.locator("nav").getByRole("button", { name: "Run", exact: true }).click();
   await win.locator("article").getByRole("button", { name: /^(Restart|Start) / }).click();
 };
-const addAgent = async (name) => {
+const addAgent = async (name, variables) => {
   await ownAgent(win);
   await win.getByLabel("Name", { exact: true }).fill(name);
   await win.getByLabel("Command").fill(fake);
+  if (variables) await win.getByLabel("Variables, one per line").fill(variables);
   await button("Save").click();
   await win.locator(".mine", { hasText: name }).waitFor();
   await button("Close the settings").click();
@@ -230,7 +231,7 @@ test("a start that fails: without an agent the question waits, then it is asked 
 test("with two agents the question waits until one is chosen, and goes there", async () => {
   await button("More").click();
   await win.getByRole("group", { name: "More" }).getByRole("button", { name: "Agent settings" }).click(); // a notice can have one too
-  await addAgent("Bosun");
+  await addAgent("Bosun", "FAKE_DELAY=1500"); // takes its time to start
   await button("Threads").click();
   await win.locator(".menu .item.two").first().hover();
   await win.locator(".menu .item .icon").first().click(); // no thread is open, so weft can't tell which agent is meant
@@ -246,6 +247,8 @@ test("with two agents the question waits until one is chosen, and goes there", a
   await win.keyboard.press("Enter"); // goes to the choice
   assert.equal(await win.evaluate(() => document.activeElement.textContent), "Skipper");
   await win.locator(".which-agent").getByRole("button", { name: "Bosun" }).click();
+  await win.getByText("Loading models. It is sent as soon as they are there.").waitFor();
+  assert.match(await box.inputValue(), /does not start, and fix it/, "it waits until the agent has started");
   await win.getByRole("menu", { name: "Model" }).waitFor(); // it can't be sent without one, so weft asks for it at once
   await settled(win);
   assert.equal(await win.getByRole("menu", { name: "Model" }).isVisible(), true, "the models stay open");

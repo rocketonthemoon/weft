@@ -171,6 +171,27 @@
     return first.startsWith("/") && commands.some((c) => c.name === first.slice(1));
   };
 
+  // A first message waits until the agent has started. Only then weft knows whether a model must be chosen for it.
+  let held = $state<{ agent: string; project: unknown; go: () => void } | null>(null);
+  /** Whether the message waits. */
+  function hold(go: () => void) {
+    if (!agents.agent || primaryModel || agents.entries.length || (t && t.status !== "starting")) return false;
+    if (!t && !agents.coming) preload();
+    if (!t && !agents.coming) return false;
+    held = { agent: agents.agent.id, project: agents.project, go };
+    setHint("Loading models. It is sent as soon as they are there.", false, "loading-models");
+    return true;
+  }
+  $effect(() => {
+    if (!held) return;
+    const same = agents.agent?.id === held.agent && agents.project === held.project;
+    if (same && (t ? t.status === "starting" : agents.coming)) return;
+    const { go } = held;
+    held = null;
+    if (hintKind === "loading-models") clearHint();
+    if (same && t) untrack(go);
+  });
+
   /** Steers the active turn mid-flight via ACP _session/steering without stopping it. */
   export async function steer() {
     if (sending) return;
@@ -227,6 +248,7 @@
         promptModel();
         return;
       }
+      if (hold(() => send(now))) return;
       const { more, ...r } = $state.snapshot(draft) as Request;
       if (more) r.text = `${r.text}\n\n---\n${more}`;
       const project = agents.project;

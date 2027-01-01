@@ -413,20 +413,13 @@
     focus(); // at once: when the thread is there, the person can be somewhere else
   }
 
-  /** The agent for what the person wrote. It goes there as soon as the agent has started: only then weft knows whether a model must be chosen first. */
-  let sendsIn = $state(""); // the thread that it goes to
+  /** The agent for what the person wrote. It goes there at once. Of a marked area alone it would not know what to do. */
   async function choose(agent: string) {
     const id = await agents.start(agent).catch(onerror);
     if (!id || agents.open !== id) return; // the person went on to another thread
     await focus(); // before it is sent, as the choice of a model shuts when the focus leaves it
-    if (draft.text.trim()) sendsIn = id;
+    if (draft.text.trim()) composer?.send();
   }
-  $effect(() => {
-    if (!sendsIn || (agents.open === sendsIn && agents.thread?.status === "starting")) return;
-    const there = agents.open === sendsIn;
-    sendsIn = "";
-    if (there) untrack(() => composer?.send());
-  });
   function none() {
     if (!agents.list.length) return onsettings();
     tick().then(() => document.querySelector<HTMLElement>(".which-agent .choose")?.focus());

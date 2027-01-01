@@ -33,6 +33,8 @@ export class Agents {
   /** Every step of the thread shows, with its time. */
   details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
+  /** A thread is being made. */
+  get coming() { return !!this.#coming; }
   #started: Promise<Thread> | null = null;
   /** The thread that is being made, also if the person looks at another one meanwhile. */
   making = $state.raw<{ agent: string; seq: number; done: Promise<Thread> } | null>(null);
