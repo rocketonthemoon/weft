@@ -105,6 +105,17 @@ func (f *fakeHost) AnswerGate(_ context.Context, in GateAnswerInput) error {
 	return nil
 }
 
+func (f *fakeHost) StopSub(_ context.Context, id, sub string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = append(f.stopped, id+"/"+sub)
+	return nil
+}
+
+func (f *fakeHost) Printed(_ context.Context, id string, entry int, _ bool) (string, error) {
+	return fmt.Sprintf("%s %d", id, entry), nil
+}
+
 func (f *fakeHost) StopThread(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -123,8 +123,12 @@
   }
 
   h2 {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 15px;
     line-height: 22px;
     font-weight: 600;
@@ -132,6 +136,7 @@
   }
 
   .sheet-sub {
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

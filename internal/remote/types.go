@@ -223,18 +223,18 @@ type AuditEntry struct {
 
 // DesktopStatus is returned by GET /live/remote/status and desktop mutations.
 type DesktopStatus struct {
-	Enabled   bool            `json:"enabled"`
-	State     string          `json:"state"` // off, listening, locked, error
-	Running   bool            `json:"running"`
-	Listening bool            `json:"listening"`
-	Locked    bool            `json:"locked"`
-	Addr      string          `json:"addr"`
-	Port      int             `json:"port"`
-	Error     string          `json:"error,omitempty"`
-	Prefs     Prefs           `json:"prefs"`
-	Tailscale TailscaleStatus `json:"tailscale"`
-	Pairing   *PairingSession `json:"pairing"`
-	Pending   []PendingPair   `json:"pending"`
+	Enabled       bool            `json:"enabled"`
+	State         string          `json:"state"` // off, listening, locked, error
+	Running       bool            `json:"running"`
+	Listening     bool            `json:"listening"`
+	Locked        bool            `json:"locked"`
+	Addr          string          `json:"addr"`
+	Port          int             `json:"port"`
+	Error         string          `json:"error,omitempty"`
+	Prefs         Prefs           `json:"prefs"`
+	Tailscale     TailscaleStatus `json:"tailscale"`
+	Pairing       *PairingSession `json:"pairing"`
+	Pending       []PendingPair   `json:"pending"`
 	Devices       []Device        `json:"devices"`
 	Audit         []AuditEntry    `json:"audit"`
 	HasOlderAudit bool            `json:"hasOlderAudit,omitempty"`
@@ -365,6 +365,9 @@ type EntryView struct {
 	Ended      int64           `json:"ended,omitempty"`
 	Waited     int64           `json:"waited,omitempty"` // for the person, in ms
 	Midway     bool            `json:"midway,omitempty"` // read while the agent worked on the message before
+	Auto       string          `json:"auto,omitempty"`   // "woke": something ended behind the talk
+	Sub        json.RawMessage `json:"sub,omitempty"`    // it is a subagent, and Tool says how it goes
+	Of         string          `json:"of,omitempty"`     // the subagent that did this
 	Tool       json.RawMessage `json:"tool,omitempty"`
 	Plan       json.RawMessage `json:"plan,omitempty"`
 	Checks     json.RawMessage `json:"checks,omitempty"`
@@ -501,6 +504,9 @@ type Host interface {
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error
+	StopSub(ctx context.Context, id, sub string) error
+	// Printed is what a command in the background printed until now.
+	Printed(ctx context.Context, id string, entry int, redact bool) (string, error)
 	RefreshQuota(ctx context.Context, id string, redact bool) (ThreadUsageResponse, error)
 	SetThreadOption(ctx context.Context, id, option, value string, redact bool) (ThreadSummary, error)
 	SetThreadAccess(ctx context.Context, id, access string, redact bool) (ThreadSummary, error)
