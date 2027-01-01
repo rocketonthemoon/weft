@@ -49,12 +49,6 @@ export function toCssPx(distance: number, scale = 1): number {
   return Math.round(Math.abs(distance) / safe(scale));
 }
 
-/** Scales a rect by `scale` (for converting between CSS px and view px). */
-export function scaleRect(rect: Rect, scale: number): Rect {
-  const s = safe(scale);
-  return { x: rect.x * s, y: rect.y * s, width: rect.width * s, height: rect.height * s };
-}
-
 /** Whether two boxes represent the same element within `tolerance` on every edge. */
 export function sameBox(a: Rect, b: Rect, tolerance = SAME_TOLERANCE): boolean {
   return (

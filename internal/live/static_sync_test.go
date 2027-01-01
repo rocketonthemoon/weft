@@ -22,14 +22,14 @@ func TestSyncStaticAssetMavenAndGradle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Without an existing build output folder, sync should be a no-op.
-	if synced, err := syncStaticAsset(dir, "src/main/resources/static/styles.css"); err != nil || synced {
+	if synced, err := (&staticSyncer{}).syncAsset(dir, "src/main/resources/static/styles.css"); err != nil || synced {
 		t.Fatalf("expected no-op without target dir: synced=%v err=%v", synced, err)
 	}
 	// Create Maven target/classes and verify single-file sync copies the updated CSS.
 	if err := os.MkdirAll(filepath.Join(dir, "target", "classes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	synced, err := syncStaticAsset(dir, "src/main/resources/static/styles.css")
+	synced, err := (&staticSyncer{}).syncAsset(dir, "src/main/resources/static/styles.css")
 	if err != nil || !synced {
 		t.Fatalf("expected sync to target/classes: synced=%v err=%v", synced, err)
 	}
@@ -37,7 +37,7 @@ func TestSyncStaticAssetMavenAndGradle(t *testing.T) {
 	if err != nil || string(got) != "body { color: red; }" {
 		t.Fatalf("unexpected target content: %q err=%v", string(got), err)
 	}
-	// Update source with a newer mtime and verify syncStaticTree mirrors it to Gradle output too.
+	// Update source with a newer mtime and verify that syncTree mirrors it to Gradle output too.
 	if err := os.MkdirAll(filepath.Join(dir, "build", "resources", "main"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSyncStaticAssetMavenAndGradle(t *testing.T) {
 	}
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(src, future, future)
-	if n := syncStaticTree(dir, ""); n < 2 {
+	if n := (&staticSyncer{}).syncTree(dir, ""); n < 2 {
 		t.Fatalf("expected both Maven and Gradle targets synced, got %d", n)
 	}
 	gotGradle, err := os.ReadFile(filepath.Join(dir, "build", "resources", "main", "static", "styles.css"))
@@ -65,7 +65,7 @@ func TestSyncStaticAssetMavenAndGradle(t *testing.T) {
 	future = time.Now().Add(10 * time.Second)
 	_ = os.Chtimes(src, past, past)
 	_ = os.Chtimes(mavenDest, future, future)
-	if n := syncStaticTree(dir, ""); n < 1 {
+	if n := (&staticSyncer{}).syncTree(dir, ""); n < 1 {
 		t.Fatalf("expected same-size edit with older mtime to sync, got %d", n)
 	}
 	if got, err := os.ReadFile(mavenDest); err != nil || string(got) != "body { color: #000; }" {

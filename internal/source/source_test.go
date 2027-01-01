@@ -105,7 +105,7 @@ func TestFind(t *testing.T) {
 	}
 	body := Element{Tag: "body"}
 	find := func(path ...Element) string {
-		f := Find(tags, "/", append(path, body))
+		f := Sorted(tags).Find("/", append(path, body))
 		if f.Tag == nil {
 			return string(f.Sure)
 		}

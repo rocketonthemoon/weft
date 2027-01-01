@@ -1,6 +1,6 @@
 // The rules between weft's own page and the app that runs inside it. The app is other people's code: it may do
 // everything a normal browser tab may do, and nothing with weft itself.
-import { guardPopups, mayOpenPopup } from "./popups.mjs";
+import { mayOpenPopup } from "./popups.mjs";
 
 /** Strips caching headers on localhost app responses so preview panes always show fresh edits. */
 export function noCache(headers) {
@@ -214,9 +214,4 @@ export function guard({ win, core, app, ask, quiet = () => false, isFile = () =>
 export function anywhere(headers) {
   return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, k.toLowerCase() !== "set-cookie" ? v
     : [v].flat().map((c) => `${c.split(";").filter((p, i) => !i || !/^\s*(samesite|secure)\b/i.test(p)).join(";")}; SameSite=None; Secure`)]));
-}
-
-/** Pages may open windows, as in a browser. Those windows get nothing of weft. */
-export function guardWindows(contents, stops = () => false, coreOrigin = () => "", options = {}) {
-  return guardPopups(contents, { stops, coreOrigin, ...options });
 }

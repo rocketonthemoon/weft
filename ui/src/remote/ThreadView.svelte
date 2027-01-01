@@ -43,7 +43,7 @@
   import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
-  import UsageButton from "./UsageButton.svelte";
+  import UsageSheet from "./UsageSheet.svelte";
 
   const MAX_IMAGES = 4;
   const MAX_RAW_BYTES = 8 * 1024 * 1024;
@@ -2536,7 +2536,7 @@
         <span class="status-text">{statusText}{#if thread.agent}<span class="status-sep" aria-hidden="true">&nbsp;·&nbsp;</span>{activeAgentLabel}{/if}</span>
       </div>
     </div>
-    <UsageButton
+    <UsageSheet
       {thread}
       agentName={activeAgentLabel}
       openRequest={usageOpenReq}

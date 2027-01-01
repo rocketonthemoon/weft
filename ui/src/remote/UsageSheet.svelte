@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Real quota & context usage badge + Over-and-under sheet for weft remote.
+  // What is left of the plan and how full the agent's memory is. The circle at the message and /usage open it.
   import { untrack } from "svelte";
   import { left, many, resets, stands } from "../live/usage.ts";
   import {
@@ -64,39 +64,6 @@
     return Number.isFinite(t) && t <= now;
   }
 
-  // Highest real reported percentage across active quota meters and context window.
-  const headline = $derived.by(() => {
-    let pct: number | null = null;
-    let tone: "normal" | "warn" | "over" = "normal";
-
-    for (const p of pools) {
-      for (const m of p.meters ?? []) {
-        if (isResetPassed(m)) continue;
-        if (m.status === "exceeded") {
-          tone = "over";
-          pct = Math.max(pct ?? 0, m.usedPercent !== undefined ? Math.min(100, Math.round(m.usedPercent)) : 100);
-          continue;
-        }
-        if (m.usedPercent !== undefined) {
-          const val = Math.min(100, Math.max(0, Math.round(m.usedPercent)));
-          if (pct === null || val > pct) pct = val;
-          if (val >= 95) tone = "over";
-          else if ((val >= 80 || m.status === "warning") && tone === "normal") tone = "warn";
-        } else if (m.status === "warning" && tone === "normal") {
-          tone = "warn";
-        }
-      }
-    }
-
-    if (contextPct !== null) {
-      if (pct === null || contextPct > pct) pct = contextPct;
-      if (contextPct >= 95) tone = "over";
-      else if (contextPct >= 80 && tone === "normal") tone = "warn";
-    }
-
-    return { pct, tone };
-  });
-
   // Top notice banner appears ONLY when a meter is actually exceeded / >= 100%.
   const exceededMeter = $derived.by(() => {
     for (const p of pools) {
@@ -109,12 +76,6 @@
     }
     return null;
   });
-
-  // Crisp square SVG perimeter (28x28 inside 32x32 viewBox => perimeter = 112).
-  const PERIM = 112;
-  const dashOffset = $derived(
-    headline.pct !== null ? PERIM - (PERIM * headline.pct) / 100 : PERIM,
-  );
 
   function meterTone(m: Meter): "normal" | "warn" | "over" {
     if (isResetPassed(m)) return "normal";
@@ -222,36 +183,6 @@
     }
   }
 </script>
-
-<button
-  class="usage-btn {headline.tone}"
-  type="button"
-  aria-label={headline.pct !== null
-    ? `Usage: ${headline.pct}%${headline.tone === "over" ? " (exceeded)" : headline.tone === "warn" ? " (warning)" : ""}`
-    : "Usage"}
-  aria-haspopup="dialog"
-  title={headline.pct !== null ? `Usage: ${headline.pct}%` : "Usage"}
-  onclick={openSheet}
->
-  <svg class="usage-ring" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-    <rect x="2" y="2" width="28" height="28" rx="2" fill="none" stroke="var(--line-2)" stroke-width="1.5" />
-    {#if headline.pct !== null && headline.pct > 0}
-      <rect
-        x="2"
-        y="2"
-        width="28"
-        height="28"
-        rx="2"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.75"
-        stroke-dasharray={PERIM}
-        stroke-dashoffset={dashOffset}
-      />
-    {/if}
-  </svg>
-  <span class="usage-num mono">{headline.pct !== null ? headline.pct : "—"}</span>
-</button>
 
 {#if open}
   <MobileSheet label="Usage" subtitle={agentName} onclose={() => (open = false)}>
@@ -376,49 +307,6 @@
 {/if}
 
 <style>
-  .usage-btn {
-    position: relative;
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 44px;
-    height: 44px;
-    border-radius: 2px;
-    color: var(--ink-hi);
-  }
-
-  .usage-btn:active:enabled {
-    background: var(--hover-2);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .usage-btn:hover:enabled {
-      background: var(--hover-2);
-    }
-  }
-
-  .usage-btn.warn {
-    color: var(--weld);
-  }
-
-  .usage-btn.over {
-    color: var(--madder);
-  }
-
-  .usage-ring {
-    grid-area: 1 / 1;
-    display: block;
-  }
-
-  .usage-num {
-    grid-area: 1 / 1;
-    font-size: 11px;
-    line-height: 1;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.04em;
-  }
-
   .usage-sheet {
     display: flex;
     flex-direction: column;

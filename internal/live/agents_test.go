@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,14 @@ func ask(t *testing.T, s *Server, method, path string, body, into any, want int)
 			t.Fatal(err)
 		}
 	}
+}
+
+// quote writes a word for the shell of this computer.
+func quote(s string) string {
+	if q, err := quoteArg(s, runtime.GOOS == "windows"); err == nil {
+		return q
+	}
+	return ""
 }
 
 func TestThreadsOverTheRoutes(t *testing.T) {

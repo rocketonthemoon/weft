@@ -92,12 +92,8 @@ func writeFileAtomic(root *os.Root, dest string, data []byte) error {
 	return nil
 }
 
-// syncStaticAsset mirrors a single modified static resource (e.g. src/main/resources/static/styles.css) into
+// syncAsset mirrors a single modified static resource (e.g. src/main/resources/static/styles.css) into
 // an existing Maven (target/classes) or Gradle (build/resources/main) output directory. Returns true if synced.
-func syncStaticAsset(projectDir, relPath string) (bool, error) {
-	return (&staticSyncer{}).syncAsset(projectDir, relPath)
-}
-
 func (sy *staticSyncer) syncAsset(projectDir, relPath string) (bool, error) {
 	moduleDir, sub, rel, ok := parseStaticRel(relPath)
 	if !ok {
@@ -148,12 +144,8 @@ func (sy *staticSyncer) syncAsset(projectDir, relPath string) (bool, error) {
 	return synced, nil
 }
 
-// syncStaticTree scans a module's src/main/resources/{static,public,templates,resources} and copies any files
+// syncTree scans a module's src/main/resources/{static,public,templates,resources} and copies any files
 // newer than or differing from their counterpart in an existing target/classes or build/resources/main output directory.
-func syncStaticTree(projectDir, moduleDir string) int {
-	return (&staticSyncer{}).syncTree(projectDir, moduleDir)
-}
-
 func (sy *staticSyncer) syncTree(projectDir, moduleDir string) int {
 	moduleDir = strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(moduleDir)), "/")
 	if moduleDir == "." {

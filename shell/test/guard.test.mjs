@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowFraming, anywhere, guard, guardWindows, isLoopbackOrigin, mayOpen, noCache, permission, savesFile, shouldNoCache } from "../src/guard.mjs";
+import { allowFraming, anywhere, guard, isLoopbackOrigin, mayOpen, noCache, permission, savesFile, shouldNoCache } from "../src/guard.mjs";
+import { guardPopups } from "../src/popups.mjs";
 
 test("only the rules against framing are taken out", () => {
   assert.deepEqual(allowFraming({
@@ -144,14 +145,14 @@ test("localhost preview responses strip cache headers and set no-store", () => {
   assert.deepEqual(subPost.responseHeaders["Cache-Control"], ["private, max-age=30"]);
 });
 
-test("guardWindows denies core.origin, enforces gesture, and sets explicit safe webPreferences", () => {
+test("guardPopups denies core.origin, enforces gesture, and sets explicit safe webPreferences", () => {
   let openHandler;
   const listeners = new Map();
   const contents = {
     setWindowOpenHandler: (fn) => { openHandler = fn; },
     on: (ev, fn) => { listeners.set(ev, fn); },
   };
-  guardWindows(contents, () => false, () => "http://127.0.0.1:4000");
+  guardPopups(contents, { coreOrigin: () => "http://127.0.0.1:4000" });
   assert.deepEqual(openHandler({ url: "http://127.0.0.1:4000/live/state" }), { action: "deny" });
   // Without a recent user gesture, pop-ups are denied.
   assert.deepEqual(openHandler({ url: "https://example.com/" }), { action: "deny" });

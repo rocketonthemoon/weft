@@ -370,13 +370,6 @@ func (s *Server) extra(ss *session, name, dir string, env []string, known func(o
 	return nil
 }
 
-func quote(s string) string {
-	if q, err := quoteArg(s, runtime.GOOS == "windows"); err == nil {
-		return q
-	}
-	return ""
-}
-
 // quoteArg quotes a single argument for the platform shell. On Windows, cmd.exe
 // interprets %, ! (with delayed expansion), CR/LF/NUL, and embedded quotes in
 // ways that break out of double-quoted strings, so those are rejected outright.

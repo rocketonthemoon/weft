@@ -975,7 +975,7 @@ func TestScreenshotOptInAndAuditLog(t *testing.T) {
 		t.Fatalf("audit log missing screenshot entry: %s", string(data))
 	}
 	// Tailscale check is always safe and returns a serve command targeting loopback.
-	ts := CheckTailscale(t.Context(), 4747)
+	ts := tailscaleStatusWithRunner(t.Context(), osTailscaleRunner{}, 4747, nil, 0)
 	if !strings.Contains(ts.ServeCmd, "http://127.0.0.1:4747") || !strings.HasPrefix(ts.ServeCmd, "tailscale serve --bg") {
 		t.Fatalf("unexpected serveCmd: %q", ts.ServeCmd)
 	}

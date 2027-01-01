@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  buildSketchSvg,
   clampUnit,
   clearSketch,
   compositeSketchOnPng,
@@ -21,8 +20,6 @@ import {
   redoStroke,
   sameSketch,
   simplifyStroke,
-  SKETCH_HALO,
-  SKETCH_INK,
   startStroke,
   strokePath,
   strokeRoom,
@@ -61,18 +58,7 @@ test("strokePath emits smooth quadratic Bézier paths and dots for single points
   assert.equal(curve, "M 0.00 0.00 Q 100.00 100.00 150.00 50.00 L 200.00 0.00");
 });
 
-test("buildSketchSvg outputs crisp red Bézier SVG with halo at any scale", () => {
-  assert.equal(buildSketchSvg([], 400, 200), "");
-  const svg = buildSketchSvg(
-    [{ points: [{ x: 0.1, y: 0.2 }, { x: 0.5, y: 0.8 }, { x: 0.9, y: 0.2 }] }],
-    400,
-    200,
-  );
-  assert.ok(svg.includes('viewBox="0 0 400 200"'));
-  assert.ok(svg.includes(`stroke="${SKETCH_HALO}"`));
-  assert.ok(svg.includes(`stroke="${SKETCH_INK}"`));
-  assert.ok(svg.includes(" Q "));
-
+test("the line of a sketch fits small and large pictures", () => {
   assert.ok(strokeWidthFor(50, 50) >= 2.5);
   assert.ok(strokeWidthFor(2000, 2000) <= 6);
 });

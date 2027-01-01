@@ -147,62 +147,7 @@
   let hasKey = $state(false);
   let key = $state("");
   let savingKey = $state(false);
-  type ExtMcpStatus = { enabled: boolean; running: boolean; addr: string; defaultAddr: string; url: string; tailscaleHost: string; error?: string; token?: string; tools: string[]; waiting: number };
-  let extMcp = $state<ExtMcpStatus | null>(null);
-  let extPort = $state("29417");
-  let extBusy = $state(false);
-  let extErr = $state("");
-  let extCopied = $state("");
-  let extClient = $state<"claude" | "codex" | "cursor">("claude");
-  const loadExtMcp = async () => {
-    try {
-      const st = await core.call<ExtMcpStatus>("GET", "/live/external-mcp");
-      extMcp = st;
-      const p = st.addr.split(":").pop();
-      if (p) extPort = p;
-      extErr = st.error ?? "";
-    } catch (e) { onerror(e); }
-  };
-  const toggleExtMcp = async (enabled: boolean) => {
-    if (extBusy) return;
-    extBusy = true;
-    extErr = "";
-    try {
-      const parsedPort = Number(extPort.trim());
-      if (!Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
-        extErr = "Port must be between 1024 and 65535.";
-        return;
-      }
-      extMcp = await core.call<ExtMcpStatus>("POST", "/live/external-mcp/toggle", { enabled, addr: `127.0.0.1:${parsedPort}` });
-    } catch (e) {
-      extErr = e instanceof Error ? e.message : String(e);
-    } finally { extBusy = false; }
-  };
-  const rotateExtMcp = async () => {
-    if (extBusy) return;
-    extBusy = true;
-    extErr = "";
-    try {
-      extMcp = await core.call<ExtMcpStatus>("POST", "/live/external-mcp/rotate", {});
-    } catch (e) {
-      extErr = e instanceof Error ? e.message : String(e);
-    } finally { extBusy = false; }
-  };
-  const extSnippet = $derived.by(() => {
-    const url = extMcp?.url ?? `http://127.0.0.1:${extPort || "29417"}/mcp`;
-    const tok = extMcp?.token ?? "<token>";
-    if (extClient === "claude") return `claude mcp add --transport http weft ${url} --header "Authorization: Bearer ${tok}"`;
-    if (extClient === "codex") return `[mcp_servers.weft]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${tok}" }`;
-    return JSON.stringify({ mcpServers: { weft: { url, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2);
-  });
-  const copyExtSnippet = async () => {
-    try {
-      await navigator.clipboard.writeText(extSnippet);
-      extCopied = extClient;
-      setTimeout(() => { if (extCopied === extClient) extCopied = ""; }, 1800);
-    } catch (e) { onerror(e); }
-  };
-  onMount(() => { remote.load(true); loadExtMcp(); });
+  onMount(() => { remote.load(true); });
   $effect(() => { webKey().then((r) => (hasKey = r.key), onerror); });
   const saveKey = async (value: string) => {
     if (savingKey) return;
@@ -294,31 +239,6 @@
           <AgentSettings {agents} project={!!project} {onstart} {onclose} />
         {:else if at === "remote"}
           <RemoteSettings {onerror} />
-          <div class="ext-mcp">
-            <h2>External MCP server</h2>
-            <p>Let terminal or editor agents (Claude Code, Codex, Cursor) read the live app and design feedback over loopback only. Off by default; exposes no shell, git, or file-write tools.</p>
-            {#if extMcp}
-              <label class="check"><input type="checkbox" checked={extMcp.enabled} disabled={extBusy} onchange={(e) => toggleExtMcp(e.currentTarget.checked)} /><span>{extMcp.running ? `Listening on ${extMcp.addr}` : "Off"}<small>Bearer-authenticated JSON-RPC at <code>{extMcp.url}</code></small></span></label>
-              <div class="line ext-row">
-                <label class="lbl" for="ext-mcp-port">Port</label>
-                <input id="ext-mcp-port" class="number" type="number" min="1024" max="65535" bind:value={extPort} disabled={extBusy} />
-                {#if extMcp.enabled}
-                  <button class="plain" disabled={extBusy} onclick={() => toggleExtMcp(true)}>Apply</button>
-                  <button class="plain" disabled={extBusy} onclick={rotateExtMcp}>Rotate token</button>
-                {/if}
-              </div>
-              {#if extErr}<p class="no" role="alert">{extErr}</p>{/if}
-              {#if extMcp.enabled && extMcp.token}
-                <div class="line ext-tabs" role="tablist" aria-label="MCP client config">
-                  <button class="plain" class:on={extClient === "claude"} role="tab" aria-selected={extClient === "claude"} onclick={() => (extClient = "claude")}>Claude Code</button>
-                  <button class="plain" class:on={extClient === "codex"} role="tab" aria-selected={extClient === "codex"} onclick={() => (extClient = "codex")}>Codex</button>
-                  <button class="plain" class:on={extClient === "cursor"} role="tab" aria-selected={extClient === "cursor"} onclick={() => (extClient = "cursor")}>Cursor</button>
-                  <button class="plain" onclick={copyExtSnippet}>{extCopied === extClient ? "Copied" : "Copy config"}</button>
-                </div>
-                <pre class="ext-snip"><code>{extSnippet}</code></pre>
-              {/if}
-            {/if}
-          </div>
         {:else if at === "access"}
           <h1>What agents can do in {project}</h1>
           <p>Agents still have their own ways to work with files and commands. How much they may do without asking you is a choice in each thread.</p>
@@ -432,13 +352,6 @@
   form input { flex: 1; min-width: 0; }
   .link { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
-  .ext-mcp { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
-  .ext-mcp h2 { margin-top: 0; }
-  .ext-row { margin-top: 6px; }
-  .ext-tabs { margin-top: 12px; }
-  .ext-tabs button.on { background: var(--sel); border-color: var(--ink-hi); color: var(--ink-hi); }
-  .ext-snip { margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--field); overflow-x: auto; font: 12px/18px var(--mono); user-select: text; }
-  .ext-snip code { white-space: pre; overflow: visible; text-overflow: clip; }
   @container (max-width: 620px) {
     nav { width: 176px; }
     nav button { padding: 0 8px 0 12px; }

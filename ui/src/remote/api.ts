@@ -670,30 +670,6 @@ export async function probeFileTooLarge(
   }
 }
 
-export async function fetchThreadImageBlob(
-  threadId: string,
-  entryId: number,
-  idx: number,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  const headers: Record<string, string> = {};
-  if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
-  const merged = mergeSignal(signal, 20000);
-  try {
-    const res = await fetch(getThreadImageUrl(threadId, entryId, idx), {
-      method: "GET",
-      credentials: "same-origin",
-      headers,
-      signal: merged.signal,
-      cache: "no-store",
-    });
-    if (!res.ok) throw await parseError(res);
-    return await res.blob();
-  } finally {
-    merged.cleanup();
-  }
-}
-
 export async function getScreenshot(signal?: AbortSignal): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;

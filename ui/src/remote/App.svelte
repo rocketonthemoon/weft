@@ -42,7 +42,6 @@
   import PairView from "./PairView.svelte";
   import StatusDot from "./StatusDot.svelte";
   import ThreadView from "./ThreadView.svelte";
-  import UsageButton from "./UsageButton.svelte";
 
   const PENDING_KEY = "weft_remote_pending";
 
@@ -128,13 +127,6 @@
   const activeThread = $derived(
     remoteState.threads.find((t) => t.id === activeThreadId) ?? null,
   );
-  const homeUsageThread = $derived(
-    remoteState.threads.find((t) => (t.quota?.pools?.length ?? 0) > 0) ??
-      remoteState.threads.find((t) => (t.size ?? 0) > 0) ??
-      remoteState.threads[0] ??
-      null,
-  );
-
   function normalizeThreadSummary(t: RemoteThreadSummary): RemoteThreadSummary {
     return {
       ...t,
@@ -1363,19 +1355,6 @@
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
-
-      <UsageButton
-        thread={homeUsageThread}
-        agentName={agentLabel(homeUsageThread?.agent)}
-        {canPrompt}
-        onupdated={replaceThreadSummary}
-        onownUsageSent={() => {
-          if (homeUsageThread) void openThread(homeUsageThread.id);
-        }}
-        onrefresh={refreshState}
-        onlocked={() => wipeSessionState("locked")}
-        onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
-      />
 
       <button
         class="icon-btn lock-btn"
