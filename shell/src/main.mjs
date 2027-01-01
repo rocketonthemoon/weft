@@ -763,7 +763,7 @@ ipcMain.handle("hands", async (e, what, name, m) => {
   if (!fromWeft(e)) return null;
   if (what === "returned") return agentHands.returned(String(name));
   if (what === "took") return agentHands.took();
-  if (what === "came") return agentHands.came(String(name), m === true);
+  if (what === "came") return agentHands.came(String(name));
   if (what === "rest") return agentHands.rest();
   if (what === "log") return agentHands.log(String(name), m && typeof m === "object" ? m : undefined);
   if (what === "errors") return agentHands.errors(String(name), m && typeof m === "object" ? m : {});

@@ -505,18 +505,16 @@ export function hands({ win, app, tell, ask }) {
   let arrived; // weft's page has put the last one in its place
   let lining = false;
   const coming = []; // letters on their way to weft's own page, matched in FIFO order
-  const astray = []; // those that a page got in the way of: the focus went there before they were through
   /** A letter is on its way to weft's own page. Resolves when it is there, or when nothing was heard of it in time. */
-  const onItsWay = (key, ms, lost = () => {}) => {
+  const onItsWay = (key, ms) => {
     const wait = { key };
     wait.there = new Promise((ok) => {
       const timer = setTimeout(() => wait.ok(), ms);
-      wait.ok = (gone = false) => {
+      wait.ok = () => {
         const i = coming.indexOf(wait);
         if (i < 0) return;
         coming.splice(i, 1);
         clearTimeout(timer);
-        if (gone) lost();
         ok();
       };
     });
@@ -527,22 +525,18 @@ export function hands({ win, app, tell, ask }) {
   const passes = (input) => {
     const k = keyOf(input);
     if (input.type !== "keyDown" || !isLetter(k) || place()) return;
-    onItsWay(k.key, 600, () => { if (writing) { astray.push(k); if (!lining && !returning) inLine(); } });
+    onItsWay(k.key, 600);
   };
-  /** Waits for the letters before the ones in this list, and puts those that went astray at its front. */
-  const after = async (list) => {
-    while (coming.length) await coming[0].there;
-    list.unshift(...astray.splice(0));
-  };
+  const allThere = async () => { while (coming.length) await coming[0].there; };
   const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
   // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
   const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
   const isLetter = (k) => [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
   async function inLine(k) {
-    if (k) line.push(k);
+    line.push(k);
     if (lining) return;
     lining = true;
-    await after(line);
+    await allThere();
     while (line.length) {
       const next = line.shift();
       const at = place();
@@ -604,7 +598,7 @@ export function hands({ win, app, tell, ask }) {
   async function hand() {
     if (!returning || handing) return;
     handing = true;
-    await after(queue);
+    await allThere();
     while (queue.length) await strike(queue.shift());
     handing = false;
     if (!acting) borrowed = ""; // else the next step has it already
@@ -688,8 +682,8 @@ export function hands({ win, app, tell, ask }) {
     touch(name) { touched.add(name); },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
-    /** A letter has arrived in weft's own page. gone: a page had the focus by then, so it is nowhere. */
-    came(key, gone = false) { coming.find((c) => c.key === key)?.ok(gone); },
+    /** A letter has arrived in weft's own page. */
+    came(key) { coming.find((c) => c.key === key)?.ok(); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */

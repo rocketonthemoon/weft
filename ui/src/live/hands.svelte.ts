@@ -90,15 +90,26 @@ export class Hands {
   #keysTurn: Promise<unknown> = Promise.resolve();
   #lastKey = 0; // timestamp of the most recent trusted human keydown outside iframes
   #wrote: HTMLElement | null = null; // what had the focus last in weft itself
+  #writes = false; // the person can write there, and did not go to a page since
   #home: HTMLElement | null = null; // where the person was writing
 
   constructor(shell: WeftShell | undefined, weft: Weft) {
     this.#shell = shell;
     this.#weft = weft;
-    addEventListener("focusin", (e) => { if (e.target instanceof HTMLElement && !(e.target instanceof HTMLIFrameElement)) this.#wrote = e.target; }, true);
+    addEventListener("focusin", (e) => {
+      if (!(e.target instanceof HTMLElement) || e.target instanceof HTMLIFrameElement) return;
+      this.#wrote = e.target;
+      this.#writes = e.target.isContentEditable || e.target.matches("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=range])");
+    }, true);
     addEventListener("keydown", (e) => { if (e.isTrusted && !(e.target instanceof HTMLIFrameElement)) this.#lastKey = Date.now(); }, true);
-    // The next letter may have to take another way, and waits for this one. If a page just took the focus, this one is nowhere.
-    addEventListener("keypress", (e) => { this.#shell?.hands("came", e.key, e.target instanceof HTMLIFrameElement); }, true);
+    addEventListener("keypress", (e) => {
+      // A page just took the focus from under this letter. It is put in its place right here: by any detour the next one could overtake it.
+      if (this.#shell && this.#writes && e.isTrusted && e.target instanceof HTMLIFrameElement && [...e.key].length === 1 && !e.metaKey && e.ctrlKey === e.altKey) {
+        e.preventDefault();
+        this.#put(e.key);
+      }
+      this.#shell?.hands("came", e.key); // the next letter may have to take another way, and waits for this one
+    }, true);
   }
 
   leave(id: string) { this.#left.add(id); }
@@ -156,6 +167,7 @@ export class Hands {
 
   /** The person clicked or typed in a page. */
   press(frame: string) {
+    this.#writes = false;
     if (this.pages[frame]) this.pages[frame].taken = true;
   }
   goOn(frame: string) {
@@ -163,6 +175,10 @@ export class Hands {
   }
   /** A page took the focus while the person wrote in weft. The key goes where they were, in one go, as the page can try again at once. */
   took(key: string) {
+    this.#put(key);
+    this.#shell?.hands("took", ""); // the next one can come
+  }
+  #put(key: string) {
     const el = this.#wrote;
     if (el?.isConnected) {
       el.focus({ preventScroll: true });
@@ -206,7 +222,6 @@ export class Hands {
         }
       }
     } else (document.activeElement as HTMLElement | null)?.blur();
-    this.#shell?.hands("took", ""); // the next one can come
   }
   /** The person's next key goes back to where they were writing. */
   async back(from: string) {

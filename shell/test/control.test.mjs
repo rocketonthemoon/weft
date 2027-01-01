@@ -390,6 +390,29 @@ test("a key that is still on its way is not overtaken when a page takes the focu
   await box.fill("");
 });
 
+test("a letter that a page took is not overtaken by the next one, when the focus is back by then", async () => {
+  const box = win.getByRole("combobox", { name: /^Message/ });
+  await box.fill("");
+  let all = "";
+  for (let n = 0; n < 6; n++) {
+    await box.focus();
+    await win.waitForTimeout(150);
+    await weft.evaluate(async ({ BrowserWindow }) => {
+      const wc = BrowserWindow.fromId(1).webContents;
+      // A page has the focus for just the first of two letters.
+      await wc.executeJavaScript(`void addEventListener("keydown", () => {
+        document.querySelector(".view iframe").focus();
+        addEventListener("keyup", () => document.querySelector(".composer textarea").focus(), { capture: true, once: true });
+      }, { capture: true, once: true })`);
+      for (const k of ["8", "4"]) for (const type of ["keyDown", "char", "keyUp"]) wc.sendInputEvent({ type, keyCode: k });
+    });
+    all += "84";
+    await until(async () => (await box.inputValue()).length >= all.length, "both letters are there");
+    assert.equal(await box.inputValue(), all);
+  }
+  await box.fill("");
+});
+
 test("what is typed while a message is being sent stays", async () => {
   const box = win.getByRole("combobox", { name: /^Message/ });
   await win.route("**/live/threads/ask*", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
