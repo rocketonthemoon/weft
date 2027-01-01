@@ -12,6 +12,13 @@ export async function windowOf(weft, state) {
   await weft.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true); });
   // For half a second after it appears or moves, a question takes no click. A person sees that, and so does a test.
   await win.addLocatorHandler(win.locator('[data-settled="false"]').first(), () => {});
+  // The browser never confirms a move over a page that just goes away, about once in some thousand. The pointer is there all
+  // the same, and what the test looks for next says whether weft took it. Without an end, the whole file would stand still.
+  const move = win.mouse.move.bind(win.mouse);
+  win.mouse.move = (...to) => {
+    let timer;
+    return Promise.race([move(...to), new Promise((ok) => { timer = setTimeout(ok, 3000); })]).finally(() => clearTimeout(timer));
+  };
   return win;
 }
 
