@@ -92,6 +92,29 @@ func TestStopOneSubagentOrAll(t *testing.T) {
 	}
 }
 
+func TestWhatWasSaidWhileATurnBeganCounts(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, nil)
+	b.start()
+	b.must(b.m.Ask(b.thread, Request{Text: "say Hi."}))
+	b.until(Idle)
+	// Something ended and the agent said all about it, before the computer got round to listening.
+	b.m.mu.Lock()
+	x, err := b.m.find(b.thread)
+	b.must(err)
+	x.backAt = time.Now()
+	time.Sleep(5 * time.Millisecond)
+	x.heardFrom(false)
+	x.heardFrom(true)
+	b.m.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	from := time.Now()
+	b.must(b.m.follow(x, true))
+	if took := time.Since(from); took > mostWait/2 {
+		t.Errorf("it waited %s for what was said already", took)
+	}
+}
+
 func TestAMessageDoesNotWaitForSubagents(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, nil)

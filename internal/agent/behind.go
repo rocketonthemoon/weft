@@ -375,6 +375,8 @@ func (m *Manager) follow(t *thread, always bool) error {
 	from := time.Now()
 	if !always {
 		t.open = false
+	} else if !t.backAt.IsZero() { // the agent may have spoken of it while this turn began
+		from = t.backAt
 	}
 	m.mu.Unlock()
 	tick := time.NewTicker(200 * time.Millisecond)
