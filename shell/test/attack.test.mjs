@@ -32,13 +32,13 @@ const until = async (is, what, ms = 8000) => {
 const show = async (html) => {
   page = html;
   if (await win.locator("iframe").count()) {
-    const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+    const frame = await (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
     await frame.goto(app);
     return frame;
   }
   await win.locator("form input").first().fill(app);
   await win.keyboard.press("Enter");
-  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  const frame = await (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
   await frame.waitForLoadState();
   return frame;
 };
@@ -181,7 +181,7 @@ test("a window that a page opens looks like a window", async () => {
 });
 
 test("an app that sets a lot of cookies does not shut the person out", async () => {
-  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  const frame = await (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
   const n = await frame.evaluate(() => {
     for (let i = 0; i < 100; i++) document.cookie = `c${i}=${"x".repeat(3500)}; max-age=99999; path=/`;
     return document.cookie.length;
@@ -193,11 +193,11 @@ test("an app that sets a lot of cookies does not shut the person out", async () 
 // The same code runs on Windows; only the small program in between is a script of a shell.
 test("what an app left at an address never becomes weft's own page", { skip: process.platform === "win32" && "needs a shell script" }, async () => {
   await win.evaluate(async () => { await fetch("/live/state"); });
-  const frame = await (await win.locator("iframe").first().elementHandle()).contentFrame();
+  const frame = await (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
   await weft.evaluate(({ session }) => session.defaultSession.clearStorageData({ storages: ["cookies"] })); // the app's own server does not take so many
   await frame.evaluate(() => navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready));
   await frame.evaluate(() => location.reload()).catch(() => {});
-  await says(await (await win.locator("iframe").first().elementHandle()).contentFrame(), "not weft"); // it works
+  await says(await (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame(), "not weft"); // it works
   await shut(weft, state);
   server.closeAllConnections();
   const { port } = server.address();

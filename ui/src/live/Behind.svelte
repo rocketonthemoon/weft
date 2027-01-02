@@ -64,7 +64,8 @@
   .calls { color: var(--weld); }
   .bad { color: var(--madder); }
   .time { font-variant-numeric: tabular-nums; }
-  .groups { min-height: 0; max-height: 232px; padding-bottom: 6px; overflow-y: auto; scrollbar-width: thin; }
+  .groups { min-height: 0; max-height: 232px; padding-bottom: 6px; overflow-y: auto; }
+  section:has(.groups) { min-height: 98px; } /* two of them, whatever else wants room */
   h4 { margin: 0; padding: 6px 10px 2px 14px; color: var(--ink-3); font-size: 12px; font-weight: 400; line-height: 16px; }
   ul { margin: 0; padding: 0; list-style: none; }
   li { display: flex; align-items: center; height: 30px; padding-right: 6px; }

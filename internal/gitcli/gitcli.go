@@ -11,13 +11,13 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"github.com/rocketonthemoon/weft/internal/term"
 )
 
@@ -658,18 +658,10 @@ func (r *Repo) New(ctx context.Context, base string, n int) (titles []string, al
 // Doubtful tells files that rarely belong in a commit: they hold secrets, or were installed.
 func Doubtful(name string) bool {
 	parts := strings.Split(strings.ToLower(name), "/")
-	base := parts[len(parts)-1]
 	if slices.Contains(parts[:len(parts)-1], "node_modules") || slices.Contains(parts[:len(parts)-1], ".venv") {
 		return true
 	}
-	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		return !slices.Contains([]string{".example", ".sample", ".template", ".dist"}, path.Ext(base))
-	}
-	switch path.Ext(base) {
-	case ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".kdbx", ".tfstate":
-		return true
-	}
-	return slices.Contains([]string{"id_rsa", "id_ed25519", "id_ecdsa", "credentials.json", ".netrc", ".pgpass", ".npmrc", "service-account.json"}, base)
+	return safe.HoldsSecrets(name)
 }
 
 // There is the name of the branch at the remote. It is another one if the person set that up, but never the branch

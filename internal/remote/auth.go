@@ -257,7 +257,11 @@ type auditLog struct {
 	path  string
 	store *store.Store
 	now   func() time.Time
+	count int
 }
+
+// The log keeps this much, and the one before it.
+const maxAuditBytes, maxAuditRows = 2 << 20, 5000
 
 func newAuditLog(stateDir string, st *store.Store, now func() time.Time) *auditLog {
 	p := ""
@@ -280,6 +284,9 @@ func (a *auditLog) Record(ctx context.Context, actor, action, target, result, de
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.path != "" {
+		if i, err := os.Stat(a.path); err == nil && i.Size() > maxAuditBytes {
+			_ = os.Rename(a.path, a.path+".1")
+		}
 		if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err == nil {
 			f, err := os.OpenFile(a.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
@@ -303,6 +310,9 @@ func (a *auditLog) Record(ctx context.Context, actor, action, target, result, de
 			ctx = context.Background()
 		}
 		_, _ = a.store.AppendRemoteAudit(ctx, row)
+		if a.count++; a.count%500 == 1 {
+			_, _ = a.store.ClearRemoteAudit(ctx, maxAuditRows)
+		}
 	}
 }
 

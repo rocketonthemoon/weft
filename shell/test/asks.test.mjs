@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, pickModel, shut, withRightPane, windowOf } from "./panes.mjs";
+import { LIST, openThreads, ownAgent, pickModel, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-asks-"));
@@ -30,7 +30,7 @@ const say = async (text) => { await box().fill(text); await box().press("Enter")
 const asks = () => win.getByRole("group", { name: "The agent asks" });
 const idle = () => until(async () => !(await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).count()) && !(await asks().count()), "the agent is done");
 const fresh = async (agent) => { await button("New thread").click(); await win.locator(".menu .item", { hasText: agent }).click(); await box().waitFor(); await pickModel(win); };
-const thread = async (title) => { await win.getByRole("button", { name: "Threads" }).click(); await win.locator(".menu .pick", { hasText: title }).click(); };
+const thread = async (title) => { await openThreads(win); await win.locator(`${LIST} .pick`, { hasText: title }).click(); };
 // A key that comes right with a question was not meant for it.
 const asked = async () => { await asks().waitFor(); await new Promise((r) => setTimeout(r, 600)); };
 const wrote = (name) => existsSync(path.join(project, name));
@@ -191,8 +191,8 @@ test("each thread keeps its own unsent text, also over a restart", async () => {
   await box().fill("for Bosun only");
   await thread("made-a");
   assert.equal(await box().inputValue(), "for Skipper only");
-  await win.getByRole("button", { name: "Threads" }).click();
-  await win.locator(".menu .item", { hasText: "made-f" }).getByText("Not sent").waitFor();
+  await openThreads(win);
+  await win.locator(`${LIST} .item`, { hasText: "made-f" }).getByText("Not sent").waitFor();
   await win.keyboard.press("Escape");
   // A new thread takes it along.
   await fresh("Skipper");
@@ -298,8 +298,7 @@ test("a plan can be read where it is approved, and a yes to everything is no big
 
 test("a file that the agent hands over opens from the thread", async () => {
   await say("hand index.html");
-  const step = win.locator(".thread .head", { hasText: "Gave you" });
-  await step.getByRole("button", { name: "index.html", exact: true }).click();
+  await win.locator(".thread .given").getByRole("button", { name: "Open index.html", exact: true }).click();
   await win.getByRole("tab", { name: /index\.html/ }).waitFor();
   await shoot("hands-over");
 });

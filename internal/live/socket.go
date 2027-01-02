@@ -105,7 +105,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				s.mu.Unlock()
 				continue
 			}
-			if m.Type == "got" || m.Type == "done" {
+			if m.Type == "got" || m.Type == "asks" || m.Type == "done" {
 				s.mu.Lock()
 				s.answered(win, m)
 				s.mu.Unlock()

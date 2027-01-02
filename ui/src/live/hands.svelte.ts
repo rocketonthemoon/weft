@@ -4,7 +4,7 @@ import type { WeftShell } from "./api.ts";
 import type { Artboard, Canvas, Frame, PageMatch } from "./canvas.ts";
 import { MAX_QUERY_VARIANTS, pageKey, pagePath } from "./canvas.ts";
 
-export interface Errand { what: string; thread: string; by: string; in: Input }
+export interface Errand { what: string; thread: string; by: string; in: Input; asks?: (on: boolean) => void /* it waits for the person, or no longer does */ }
 type Target = string | { element?: string; selector?: string; role?: string; text?: string };
 interface Step { do: string; element?: string; selector?: string; role?: string; text?: string; to?: string; expect?: "visible" | "gone" | "url" | "count" | "noErrors"; count?: number }
 interface Input { page?: string; match?: PageMatch; began?: number; since?: number | string; level?: "log" | "warn" | "error" | "info" | "debug" | "network"; kind?: "console" | "network"; limit?: number; clear?: boolean; steps?: Step[]; within?: string; from?: number; mode?: "full" | "compact" | "interactive"; text?: string; gone?: boolean; seconds?: number; code?: string; file?: string; artboard?: string; artboards?: string[]; scale?: number; viewport?: string; fullPage?: boolean; baseline?: "save" | "compare"; compareTo?: string; line?: number; view?: string; add?: string[]; remove?: string[]; resolve?: number; element?: string; as?: "png" | "pdf" | "video"; pages?: string[]; search?: string; hardReload?: boolean; screenshot?: boolean; quiet?: boolean; selector?: string; frames?: number; durationMs?: number; slowMotion?: number; reducedMotion?: boolean }

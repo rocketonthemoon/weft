@@ -1,6 +1,8 @@
 <script lang="ts">
   import { nameOfTask } from "./behind.ts";
-  import { glideFrom, slide, strips, TIME } from "./motion";
+  import { fade } from "svelte/transition";
+  import { place as keepPlace } from "./places";
+  import { glideAll, glideFrom, slide, still, strips, TIME } from "./motion";
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
   import { pull } from "./pull.ts";
@@ -31,6 +33,7 @@
   import Designs from "./Designs.svelte";
   import Home from "./Home.svelte";
   import Sash from "./Sash.svelte";
+  import ThreadList from "./ThreadList.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
   import { Terminals } from "./terminals.ts";
   import { Git, type Shown } from "./git.svelte.ts";
@@ -40,6 +43,8 @@
   import GoToFile from "./GoToFile.svelte";
   import Commands, { type Command } from "./Commands.svelte";
   import WebPage from "./WebPage.svelte";
+  import ViewTab from "./ViewTab.svelte";
+  import type { View } from "./given.ts";
   import { nameOf, Webs } from "./webs.svelte.ts";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
@@ -594,6 +599,8 @@
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
   let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git" | "trash">("canvas"); // the view beside the canvas
+  const leftOf = new Map<number, typeof left>(); // and the one of each project, for when it is opened again
+  $effect(() => { const now = left; untrack(() => { if (project) leftOf.set(project.id, now); }); });
   type Left = typeof left;
   let trashCount = $state(0);
   let trashTurn = 0;
@@ -823,22 +830,36 @@
     if (!tasks.some((x) => x.thread === agents.open && x.id === e.id)) tasks = [...tasks, { thread: agents.open, id: e.id }];
     bring(`task ${e.id}`);
   }
+  // Pictures and films from the thread. Those that are no file share one tab.
+  let views = $state.raw<{ id: string; view: View }[]>([]);
+  let viewShown = $state("");
+  const viewing = $derived(views.find((v) => v.id === viewShown));
+  const viewNames = $derived(Object.fromEntries(views.map(({ id, view: v }) => [`view ${id}`, [v.name, v.type.startsWith("video/") ? "play" : "file-media", `Close ${v.name}`] as [string, string, string]])));
+  const inThis = $derived(project?.id);
+  $effect(() => { void inThis; views = []; viewShown = ""; });
+  function openView(v: View) {
+    const id = v.path ? inProject(v.path) || v.path : "picture";
+    views = views.some((x) => x.id === id) ? views.map((x) => (x.id === id ? { id, view: v } : x)) : [...views, { id, view: v }];
+    bring(`view ${id}`);
+    tick().then(() => document.querySelector<HTMLElement>(".over [data-first]")?.focus());
+  }
   const inWeb = $derived(!!webTab && !settings); // the page lies over a toast, so its bottom line says it
   $effect(() => { if (inWeb && toast.text) { const t = setTimeout(() => (toast = { text: "" }), 6000); return () => clearTimeout(t); } });
-  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) { webShown = ""; taskShown = 0; } });
-  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : task ? `task ${task.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
+  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) { webShown = viewShown = ""; taskShown = 0; } });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : task ? `task ${task.id}` : viewing ? `view ${viewing.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
   const appHidden = $derived(covered || !!draw.path); // behind another tab or an open design
-  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...taskTabs.map((e): Front => `task ${e.id}`), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
+  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...taskTabs.map((e): Front => `task ${e.id}`), ...views.map((v): Front => `view ${v.id}`), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
     if (to !== "canvas") collecting = false;
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
     taskShown = to.startsWith("task ") ? Number(to.slice(5)) : 0;
-    if (taskShown) return void (artifactOpen = reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
+    viewShown = to.startsWith("view ") ? to.slice(5) : "";
+    if (taskShown || viewShown) return void (artifactOpen = reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     artifactOpen = to === "artifact";
     if (artifactOpen) return void (reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     reviewing = to === "review";
@@ -859,6 +880,7 @@
     else if (what === "schedules") scheduling = scheduleTab = false;
     else if (what === "changes") shownDiff = diffTab = null;
     else if (what.startsWith("task ")) { const id = Number(what.slice(5)); tasks = tasks.filter((x) => x.thread !== agents.open || x.id !== id); if (taskShown === id) taskShown = 0; }
+    else if (what.startsWith("view ")) { const id = what.slice(5); views = views.filter((x) => x.id !== id); if (viewShown === id) viewShown = ""; }
     else if (what.startsWith("web ")) webs.close(what.slice(4));
   }
   const git = new Git({
@@ -878,8 +900,15 @@
     if (git.thrown === 0 && untrack(() => notice.startsWith("Changes to ") && notice.endsWith(" are discarded."))) clearNotice();
   });
   let notesHigh = $state(0);
+  // A message above the canvas pushes it down, and lets it up again.
+  let notesWere = 0;
+  $effect(() => {
+    const by = notesWere - notesHigh;
+    notesWere = notesHigh;
+    untrack(() => { if (by && settled && !still() && !covered) view?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: TIME, easing: "cubic-bezier(0.2, 0, 0, 1)" }); });
+  });
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
-  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false });
+  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false, threads: false });
   let laid = $state(0); // counts the times that a size was settled
   let wide = $state(innerWidth);
   let high = $state(innerHeight);
@@ -889,19 +918,42 @@
   const least = { left: 183, right: 260, bottom: 100 };
   const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
   let homeLeft = $state(false); // Home has the whole window, until the person opens a view there
-  const leftShown = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
+  // With very large text there is no room for both side panes: the one that the person wanted last stays.
+  const tight = $derived(wide < 53 + least.left + least.right + 200);
+  let wanted = $state<"left" | "right">("right");
+  // Who types in a pane keeps it.
+  $effect.pre(() => { if (tight) untrack(() => { const at = document.activeElement; if (at?.closest(".right")) wanted = "right"; else if (at?.closest(".weft > aside")) wanted = "left"; }); });
+  const leftOut = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
+  const agentOut = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
+  const leftShown = $derived(leftOut && !(tight && agentOut && wanted === "right"));
   $effect(() => { if (!home) homeLeft = false; });
   // In a narrow window the pages come first, until the person wants the agent there. Larger text makes no window narrow: it would take the pane away from who types in it.
-  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
+  const agentShown = $derived(agentOut && !(tight && leftOut && wanted === "left"));
   const terminalShown = $derived(panel && processes.length > 0);
+  // The threads stand beside the one that is open, and the right pane grows by them. Without room for that they are a menu.
+  const LIST = 236;
+  const roomToList = $derived.by(() => {
+    const across = wide - 53 - 300 - least.right;
+    return across - (leftShown ? between(sizes.left || usual.left, least.left, across) : 0) >= LIST;
+  });
+  const threadsOut = $derived(sizes.threads && agentShown && roomToList && !!project && !!(agents.list.length || agents.threads.length));
+  function showThreads(shown: boolean) {
+    if (shown && !(agentShown && roomToList)) return false;
+    sizes.threads = shown;
+    keepLayout();
+    // To what is chosen in it, or back to the button that brings it.
+    tick().then(() => cloth?.querySelector<HTMLElement>(shown ? ".column .on .pick, .column .pick" : ".agent > .top > [data-stays]")?.focus({ preventScroll: true }));
+    return true;
+  }
   const most = $derived.by(() => {
     const across = wide - 53 - 300;
     const down = high - 142 - notesHigh - 120;
-    const left = across - (agentShown ? least.right : 0);
-    return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) };
+    const left = across - (agentShown ? least.right + (threadsOut ? LIST : 0) : 0);
+    return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) - (threadsOut ? LIST : 0) };
   });
   type Pane = keyof typeof least;
   const size = (p: Pane) => between(sizes[p] || usual[p], least[p], most[p]);
+  const rightWide = $derived(size("right") + (threadsOut ? LIST : 0));
   function keepLayout() {
     laid++;
     core.setLayout($state.snapshot(sizes)).catch(fail);
@@ -915,16 +967,29 @@
   $effect(() => { if (ready) setTimeout(() => (settled = true)); });
   let paneTimer = 0;
   $effect.pre(() => {
-    void [leftShown, agentShown, terminalShown];
+    void [leftShown, agentShown, terminalShown, threadsOut];
     untrack(() => {
       const main = settled && cloth?.querySelector(":scope > main");
       if (!main) return;
-      paneMoves = true;
-      clearTimeout(paneTimer);
-      paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      if (!still()) {
+        paneMoves = true;
+        clearTimeout(paneTimer);
+        paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      }
       const was = main.getBoundingClientRect().left;
+      // What the right pane and the terminal push aside glides with them.
+      const pushed = new Map([...cloth!.querySelectorAll(":scope > .edge:not(.up), .bar:not(.behind) > .space ~ *, .with > .tools")].map((e) => [e, e.getBoundingClientRect()]));
+      const pane = cloth!.querySelector(":scope > .right");
+      const edge = pane?.getBoundingClientRect().left ?? 0;
       tick().then(() => {
+        // The thread moves over for the list. What stands at the edge of the window stays there.
+        if (pane?.isConnected && agentShown && !still()) {
+          const now = pane.getBoundingClientRect().left;
+          glideFrom(pane, edge);
+          for (const el of pane.querySelectorAll(":scope > .tabs > .icon, [data-stays]")) glideFrom(el, el.getBoundingClientRect().left - edge + now);
+        }
         const by = was - main.getBoundingClientRect().left;
+        if (!by) glideAll(pushed);
         if (!by || !cloth) return;
         glideFrom(cloth.querySelector(":scope > aside"), was - size("left"), { visibility: "visible" });
         glideFrom(cloth.querySelector(":scope > .edge.up"), was - 13);
@@ -935,7 +1000,8 @@
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
     if (p === "bottom") { useTerminal(shown); return keepLayout(); }
     if (p === "left" && home) return void (homeLeft = shown);
-    if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
+    if (shown) wanted = p;
+    if ((p === "right" ? agentShown : leftShown) === shown) return;
     sizes[`${p}Shut`] = !shown;
     if (p === "right") sizes.rightSet = true;
     keepLayout();
@@ -1113,6 +1179,15 @@
     return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
   }
   setContext("file", openFile);
+  setContext("view", openView);
+  /** Where the agent's file is on this computer. */
+  function reveal(v: View) {
+    const p = (/^(\/|[a-z]:)/i.test(v.path!) ? v.path! : `${project!.folder}/${v.path}`).replaceAll("\\", "/");
+    const cut = p.lastIndexOf("/");
+    return (core.shell as core.WeftShell & { revealPath: (root: string, rel: string) => Promise<boolean> }).revealPath(p.slice(0, cut) || "/", p.slice(cut + 1)).then((ok) => { if (!ok) say(`${v.file} is not there anymore.`); }, fail);
+  }
+  const canShow = $derived(canReveal ? { icon: "folder", label: "Show in folder", run: reveal } : undefined);
+  setContext("reveal", () => canShow);
   setContext("artifact", () => bring("artifact"));
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
@@ -1426,7 +1501,7 @@
     addEventListener("keydown", (e) => { // Sending is the end of writing.
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value, asks) => hands.run(id, { ...(value as Errand), asks }), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     agents.onvariation = (set, variant) => {
       for (const f of canvas.frames) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
       stills.all(); // no old picture in place of a page
@@ -1534,7 +1609,7 @@
   function toPart(by: number) {
     const parts: [string, string][] = [
       [".weft > nav, .weft > aside", '[aria-current], [aria-selected="true"], input, button, [tabindex="0"]'],
-      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button' : draw.path ? '.design button:not([tabindex="-1"]), .tab.on .name, [role=tab]' : '.start textarea, .empty button, .tab.on .name, .tab .name, [role=tab]'],
+      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button, .over a, .over [tabindex="0"], .tab.on .name' : draw.path ? '.design button:not([tabindex="-1"]), .tab.on .name, [role=tab]' : '.start textarea, .empty button, .tab.on .name, .tab .name, [role=tab]'],
       ['section[aria-label="Terminal"]', ".term textarea, button"],
       [".right", ".part:not(.away) textarea, .part:not(.away) :is(input, button)"],
     ];
@@ -1621,7 +1696,7 @@
       mark = null;
       design.forget();
       side = "agent";
-      left = "canvas";
+      left = (project && leftOf.get(project.id)) || "canvas";
       follow = false;
       git.clear();
       picking = asking = editing = going = calling = false;
@@ -1658,9 +1733,10 @@
     const place = processes.findIndex((p) => p.id === chosen);
     if (place > 0 && !s.processes.some((p) => p.id === chosen)) chosen = s.processes[Math.min(place, s.processes.length) - 1]?.id ?? "";
     processes = s.processes;
-    if (s.app === canvas.origin) {
+    // With a project its pages go at once, also if the app is still on its way to a stop.
+    if (s.app === canvas.origin && !(other && !project)) {
       // The app started again at the same address: its pages are of before.
-      if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+      if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) loadAgain(a);
       // Another branch can have other pages.
       if (s.app && s.project && !isOther(s) && JSON.stringify(s.routes) !== JSON.stringify(canvas.routes)) {
         canvas.routes = s.routes;
@@ -1678,6 +1754,8 @@
       active = 0;
       return;
     }
+    papers = { ...kept?.papers };
+    onShow = new Set();
     canvas = model.canvasOf(s.app, s.routes, kept);
     active = (canvas.artboards.find((a) => a.path === kept?.active) ?? canvas.artboards[0])?.id ?? 0;
     const was = kept?.cam;
@@ -1699,6 +1777,7 @@
   // A page that weft put in the middle stays there, whole, until the person moves the canvas or aims at something on it.
   let middle: { id: number; z: number; cam: model.Camera } | null = null;
   function roomChanged() {
+    if (covered) return; // without its bar the canvas has more room, and nobody sees it. It gets its bar back when it comes
     const a = middle && canvas.artboards.find((x) => x.id === middle!.id);
     if (!a || commenting || choosing || altHeld || middle!.cam.x !== cam.x || middle!.cam.y !== cam.y || middle!.cam.z !== cam.z) return overview();
     if (view.clientWidth && view.clientHeight) inMiddle(a, middle!.z);
@@ -1710,8 +1789,10 @@
   async function overview() {
     await tick();
     if (byHand) return;
+    const next = model.start(canvas.artboards, view.clientWidth, view.clientHeight - toolRoom);
+    if (next.x === cam.x && next.y === cam.y && next.z === cam.z) return;
     glide();
-    cam = model.start(canvas.artboards, view.clientWidth, view.clientHeight - toolRoom);
+    cam = next;
   }
 
   /** Does something in the core, and shows the result or what went wrong. */
@@ -1804,7 +1885,7 @@
   let kept: Partial<model.Kept> | null = null;
   let keptText = "";
   // While weft takes a picture, the canvas stands somewhere else for a moment.
-  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? model.keep(canvas, active, byHand && !gliding ? $state.snapshot(taking && seenAs ? seenAs.cam : cam) : null) : null);
+  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? { ...model.keep(canvas, active, byHand && !gliding ? $state.snapshot(taking && seenAs ? seenAs.cam : cam) : null), papers: $state.snapshot(papers) } : null);
   function keepCanvas() {
     clearTimeout(keepTimer);
     const now = untrack(canvasNow);
@@ -1916,11 +1997,11 @@
     return list;
   });
   async function pagesAgain() {
-    canvas.frames = []; // first, so that nothing is loaded into a process that ends
+    canvas.frames = canvas.before = []; // first, so that nothing is loaded into a process that ends
     await tick();
     await core.shell?.endPages();
     health = "fine";
-    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+    for (const a of [...canvas.artboards]) loadAgain(a);
   }
 
   function fromPage(m: core.PageMessage) {
@@ -1940,6 +2021,8 @@
       loads[m.name] = (loads[m.name] ?? 0) + 1;
       since[m.name] = Date.now();
       delete fell[m.name];
+      paperOf(frame, m.paper);
+      shows(frame);
       built++;
       stills.changed(m.name, true);
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
@@ -1949,6 +2032,7 @@
       }
       if (m.name === front) survey(m.name);
     } else if (m.kind === "changed") {
+      paperOf(frame, m.paper);
       changesReady = false;
       tookUp = Date.now();
       if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
@@ -1990,6 +2074,27 @@
   const lastLoad: Record<string, number> = {};
   // The page in front loads first, then the others, two at a time: a server that builds each page when it is asked for would else build all of them at once, and none would show.
   let begun = $state.raw(new Set<string>());
+  // The colour behind each page. It stands where a page is not drawn yet, so that none flashes white.
+  let papers = $state<Record<string, string>>({});
+  let onShow = $state.raw<ReadonlySet<string>>(new Set()); // the frames that show their page
+  function paperOf(f: model.Frame, colour?: string) {
+    const path = canvas.artboards.find((a) => a.id === f.artboard)?.path;
+    if (path && colour && papers[path] !== colour) papers[path] = colour;
+  }
+  /** Loads a page afresh. What it showed stays until then, unless that was nothing. If the person asks for it the page may be stuck, and then it holds up
+   *  the new one, which shares its process: so it goes first. */
+  function loadAgain(a: model.Artboard, asked = false) {
+    model.reload(canvas, a);
+    canvas.before = canvas.before.filter((f) => (asked ? f.artboard !== a.id : fell[f.name] !== "failed"));
+  }
+  /** The page has arrived: once it is drawn, what stood in its place goes. */
+  function shows(f: model.Frame) {
+    if (onShow.has(f.name)) return;
+    setTimeout(() => {
+      onShow = new Set([...onShow, f.name].filter((n) => canvas.frames.some((x) => x.name === n)));
+      if (canvas.before.some((b) => b.artboard === f.artboard)) canvas.before = canvas.before.filter((b) => b.artboard !== f.artboard);
+    }, 120);
+  }
   let late = $state.raw(new Set<string>()); // nobody waits for these any longer
   $effect(() => {
     void built;
@@ -2021,20 +2126,22 @@
   function frameLoaded(name: string) {
     const before = lastLoad[name] ?? 0;
     lastLoad[name] = Date.now();
-    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) fell[name] = "failed"; }, 2500);
+    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) { fell[name] = "failed"; const at = canvas.frames.find((f) => f.name === name)!.artboard; canvas.before = canvas.before.filter((b) => b.artboard !== at); } }, 2500);
   }
   const fate = (a: model.Artboard) => fell[canvas.frames.find((f) => f.artboard === a.id)?.name ?? ""];
   const says = { slow: "still loading", failed: "did not load" };
 
   const surveying: Record<string, { timer: number; again: boolean }> = {};
   /** Reads the layers of a page soon: several reasons at once are one. */
+  let surveyed = 0;
   function survey(name: string, again = true) {
     const s = surveying[name];
     if (s) return void (s.again ||= again);
     const mine = (surveying[name] = { again, timer: window.setTimeout(() => {
       delete surveying[name];
+      surveyed = Date.now();
       if (name === front) design.survey(name, mine.again).catch(fail);
-    }, 250) });
+    }, Date.now() - surveyed > 1000 ? 0 : 250) }); // at once, unless there are many
   }
   const front = $derived((canvas.frames.find((f) => f.artboard === active) ?? canvas.frames[0])?.name ?? "");
   $effect(() => {
@@ -2698,7 +2805,7 @@
   async function hardReloadCanvas() {
     changesReady = false;
     await core.shell?.clearCache?.();
-    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+    for (const a of [...canvas.artboards]) loadAgain(a, true);
   }
   async function refreshCss(files: string[]) {
     const active = canvas.frames;
@@ -2723,7 +2830,7 @@
           changesReady = true;
           return;
         }
-        for (const a of boards) if (canvas.artboards.includes(a)) model.reload(canvas, a);
+        for (const a of boards) if (canvas.artboards.includes(a)) loadAgain(a);
       });
     };
     const cssOnly = !anyway && !!files?.length && files.every((f) => /\.css$/i.test(f));
@@ -2835,6 +2942,7 @@
     can(true, "Left pane", "layout-sidebar-left", () => showPane("left", !leftShown));
     can(project, "Bottom pane", "layout-panel", toggleTerminal);
     can(!home, "Right pane", "layout-sidebar-right", () => showPane("right", !agentShown));
+    can(project && !home && roomToList && (agents.list.length || agents.threads.length), "Threads beside the agent", "list-unordered", () => { const shown = !threadsOut; showPane("right", true); showThreads(shown); });
     for (const [to, icon] of [["canvas", "browser"], ["files", "files"], ["images", "file-media"], ["run", "run-all"], ["git", "source-control"]] as [Left, string][]) can(inFiles, `Show ${names[to]}`, icon, () => openLeft(to), true);
     can(inFiles, "Open Trash", "trash", () => openLeft("trash"));
     for (const a of pages ? canvas.artboards : []) can(true, `Show the page ${a.path}`, "browser", () => { byHand = true; toCanvas(); show(a); }, true);
@@ -3089,7 +3197,7 @@
   function reloadArtboard(a: model.Artboard) {
     const projId = project?.id;
     void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
-      if (project?.id === projId && canvas.artboards.includes(a)) model.reload(canvas, a);
+      if (project?.id === projId && canvas.artboards.includes(a)) loadAgain(a, true);
     });
   }
   const both = (a: model.Artboard) => `${a.title ? `${a.path}\n${a.title}` : a.path}\nLeft/Right arrows for page actions`;
@@ -3131,7 +3239,7 @@
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? rightWide : 0}px">
   <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}{#if core.shell?.platform === "win32"}<div class="menu-of" class:beside={ready && !home}><TitleMenu /></div>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -3149,7 +3257,7 @@
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge"></span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list}>
+  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list} use:keepPlace={project ? `${project.id} ${left}` : ""}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} ongone={(n) => (trashCount = n)} />{/key}
     {:else if left === "search" && project}
@@ -3196,9 +3304,11 @@
     {#if draw.path}
       <h2 class="next">Layers of {draw.path.slice(draw.path.lastIndexOf("/") + 1).replace(/\.weft$/i, "")}</h2>
       <DrawLayers {draw} />
-    {:else if design.layers.length && design.frame === front}
-      <h2 class="next cut" title={canvas.artboards.find((a) => a.id === active)?.path}>Layers of <span class="m">{canvas.artboards.find((a) => a.id === active)?.path ?? "/"}</span></h2>
-      <Layers {design} onchoose={(id) => { toCanvas(); pick(design.frame, id).catch(fail); }} />
+    {:else if design.layers.length}
+      <!-- The list of the page before stays until the new one is read. -->
+      {@const on = artboardsById.get(canvas.frames.find((f) => f.name === design.frame)?.artboard ?? 0)?.path ?? "/"}
+      <h2 class="next cut" title={on}>Layers of <span class="m">{on}</span></h2>
+      <div inert={design.frame !== front}><Layers {design} onchoose={(id) => { toCanvas(); pick(design.frame, id).catch(fail); }} /></div>
     {/if}
     {/if}
     {/if}
@@ -3206,7 +3316,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} tasks={taskNames} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} folder={project?.folder ?? ""} onreveal={canReveal ? revealPath : undefined} onnote={say} onerror={fail} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} tasks={{ ...taskNames, ...viewNames }} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} folder={project?.folder ?? ""} onreveal={canReveal ? revealPath : undefined} onnote={say} onerror={fail} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -3289,11 +3399,13 @@
             </div>
           </div>
         {/each}
-        {#each canvas.frames as f (f.name)}
+        {#each model.standing(canvas) as f (f.name)}
           {@const a = artboardsById.get(f.artboard)}
+          {@const old = canvas.before.includes(f)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:old inert={old} style:background={papers[a.path]} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            {#if !old && !onShow.has(f.name) && !fell[f.name]?.startsWith("f") && !taking && !canvas.before.some((b) => b.artboard === a.id)}<div class="paper" out:fade={{ duration: still() ? 0 : 140 }} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" style:background={papers[a.path]}></div>{/if}
             {#if stills.pics.has(f.name) && !taking}
               <!-- svelte-ignore a11y_no_static_element_interactions (the page itself is there for the keys and for screen readers) -->
               <img class="still" class:gone={!stills.resting.has(f.name)} src={stills.pics.get(f.name)!.url} alt="" draggable="false" onpointermove={(e) => { if (e.movementX || e.movementY) pointed = f.name; }} onpointerdown={() => (pointed = f.name)} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" />
@@ -3396,8 +3508,9 @@
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 && !e.shiftKey ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} wrote={wroteLast} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || (task || viewing) && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
+        {:else if viewing && facing === `view ${viewing.id}`}{#key viewing.id}<ViewTab view={viewing.view} act={canShow} />{/key}
         {:else if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
         {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} thread={agents.open} busy={agents.busy || sendingArtifact} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} design={largeIdeas} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
@@ -3422,7 +3535,7 @@
     {/if}
   </main>
   {#if agentShown}
-    <div class="right" style:width="{size("right")}px" transition:slide={{ from: "right", now: !settled }}>
+    <div class="right" style:width="{rightWide}px" transition:slide={{ from: "right", now: !settled }}>
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Close the right pane" title="Close the right pane (Ctrl+Alt+B)" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
@@ -3430,7 +3543,7 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          {#key project.id}<AgentPanel {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {git} ongit={() => openLeft("git")} onrequest={() => (asking = true)} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+          {#key project.id}<AgentPanel listed={threadsOut} onlist={() => showThreads(true)} {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {git} ongit={() => openLeft("git")} onrequest={() => (asking = true)} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
@@ -3443,12 +3556,13 @@
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => buildFromDesign().catch(fail)} /></div>
       {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.look, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
+      {#if threadsOut && project}{#key project.id}<ThreadList {agents} {unsent} onerror={fail} onpick={(id) => { if (id) showThread(id); else { openSide("agent"); agents.toNew(); } }} onshut={() => showThreads(false)} onleave={() => { openSide("agent"); tick().then(() => agentPanel?.focus()); }} />{/key}{/if}
     </div>
   {/if}
 
   {@render lines(false)}
   <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? rightWide - 13 : 0}px"><Sash side="right" name="the right pane" size={rightWide} min={least.right + rightWide - size("right")} max={most.right + rightWide - size("right")} usual={usual.right + rightWide - size("right")} shut={!agentShown} onsize={(n) => (sizes.right = n - (threadsOut ? LIST : 0))} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
@@ -3494,8 +3608,8 @@
   .edge > :global(*) { pointer-events: auto; }
   aside.shut { visibility: hidden; }
   .go.wide { display: block; width: calc(100% - 24px); margin: 10px 12px 14px; }
-  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
-  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
+  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 236px; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
+  .tabs { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
   .toggle.calls { gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3503,7 +3617,8 @@
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
   .tabs [aria-selected="true"] { height: 43px; padding-bottom: 12px; color: var(--ink-hi); }
   .tabs [aria-selected="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
-  .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .right:not(:has(> :global(.column))) { grid-template-columns: minmax(0, 1fr) 0; }
+  .part { grid-area: 2 / 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }
@@ -3702,6 +3817,8 @@
   iframe.failed { visibility: hidden; }
   .still { position: absolute; background: #fff; }
   .still.gone { pointer-events: none; }
+  .paper { position: absolute; background: var(--panel); outline: calc(1px * var(--u)) solid var(--line-2); pointer-events: none; }
+  iframe.old { z-index: 1; pointer-events: none; }
   /* Instead of a page that is not there, at the size of the interface. */
   .fell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; background: var(--panel); outline: 1px solid var(--line-2); text-align: center; transform: scale(var(--u)); transform-origin: 0 0; }
   .fell i { font-size: 16px; color: var(--weld); }
@@ -3731,5 +3848,5 @@
   footer .toggle.first b { min-width: 0; }
   footer .trunc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   footer i { font-size: 14px !important; }
-  @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path, .threads { transition: none; } }
 </style>

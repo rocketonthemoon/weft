@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { isNear, isPublic, web, WEB_PARTITION, wipeSession } from "../src/web.mjs";
 
 test("special-use IPv4 and IPv6 transition subnets are blocked", () => {
-  for (const ip of ["192.0.0.1", "198.18.0.1", "198.19.255.254", "::127.0.0.1", "::10.0.0.1", "64:ff9b::127.0.0.1", "64:ff9b:1::1", "2001::1", "2002:7f00:1::1"]) {
+  for (const ip of ["192.0.0.1", "198.18.0.1", "198.19.255.254", "::127.0.0.1", "::10.0.0.1", "64:ff9b::127.0.0.1", "64:ff9b:1::1", "2001::1", "2002:7f00:1::1", "fec0::1"]) {
     assert.equal(isNear(ip), true, ip);
   }
   for (const a of ["http://[::127.0.0.1]/", "http://[64:ff9b::127.0.0.1]/", "http://[2001::1]/", "http://[2002:7f00:1::1]/", "http://192.0.0.1/", "http://198.18.0.1/"]) {
@@ -14,10 +14,11 @@ test("special-use IPv4 and IPv6 transition subnets are blocked", () => {
   assert.equal(isPublic("https://1.1.1.1/"), true);
 });
 
-test("leadsNear fails closed without caching lookup errors and normalizes trailing dots", async () => {
+test("a name is looked up each time, fails closed, and is normalized", async () => {
   let before;
   let calls = 0;
   let fail = true;
+  let address = "93.184.216.34";
   const seenHosts = [];
   const session = {
     webRequest: {
@@ -34,7 +35,7 @@ test("leadsNear fails closed without caching lookup errors and normalizes traili
       calls++;
       seenHosts.push(host);
       if (fail) throw new Error("ERR_NAME_NOT_RESOLVED");
-      return { endpoints: [{ address: "93.184.216.34" }] };
+      return { endpoints: [{ address }] };
     },
   };
   web({ win: { isDestroyed: () => false, contentView: { addChildView() {}, removeChildView() {} }, webContents: { focus() {} } }, session, View: class {}, tell() {}, call() {}, leave() {} });
@@ -44,8 +45,10 @@ test("leadsNear fails closed without caching lookup errors and normalizes traili
   fail = false;
   assert.deepEqual(await check("https://example.com./b"), { cancel: false });
   assert.deepEqual(await check("https://example.com/c"), { cancel: false });
-  assert.equal(calls, 2);
-  assert.deepEqual(seenHosts, ["example.com", "example.com"]);
+  address = "127.0.0.1"; // the site moves its name to this computer
+  assert.deepEqual(await check("https://example.com/d"), { cancel: true });
+  assert.equal(calls, 4);
+  assert.deepEqual([...new Set(seenHosts)], ["example.com"]);
 });
 
 test("external web uses in-memory partition, wipes cleanly, and blocks risky device APIs/WebRTC/downloads", async () => {

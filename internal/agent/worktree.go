@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/rocketonthemoon/weft/internal/safe"
 	"path"
 	"path/filepath"
 	"slices"
@@ -376,16 +377,11 @@ func patchPaths(patch []byte, tree Tree) []string {
 func riskyWorktreePaths(paths []string) []string {
 	var out []string
 	for _, p := range paths {
-		base := strings.ToLower(path.Base(p))
-		isEnv := (base == ".env" || strings.HasPrefix(base, ".env.")) &&
-			base != ".env.example" && base != ".env.sample" && base != ".env.template"
-		isKey := strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
-			base == "id_rsa" || base == "id_ed25519"
 		parts := strings.Split(strings.ToLower(p), "/")
 		isArtifact := slices.ContainsFunc(parts[:len(parts)-1], func(seg string) bool {
 			return seg == "node_modules" || seg == "dist" || seg == "target" || seg == ".next"
 		})
-		if isEnv || isKey || isArtifact {
+		if safe.HoldsSecrets(p) || isArtifact {
 			out = append(out, p)
 		}
 	}

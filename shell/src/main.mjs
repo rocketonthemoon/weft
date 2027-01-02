@@ -388,14 +388,16 @@ function followFrames() {
   wc.on("did-navigate", pruneKnown);
   wc.on("render-process-gone", () => { clearAllTitleTimers(); known.clear(); });
   wc.once("destroyed", clearAllTitleTimers);
+  // The colour behind a page. Only a plain colour, as the page says it.
+  const paperOf = (c) => (typeof c === "string" && /^rgba?\([\d., ]{5,40}\)$/.test(c) ? c : undefined);
   const tell = (m) => { if (!wc.isDestroyed() && !wc.mainFrame.detached) wc.mainFrame.send("page", m); };
-  const arrived = (frame, address, title) => {
+  const arrived = (frame, address, title, paper) => {
     const k = entry(frame);
     const u = URL.parse(address);
     if (!k || !u || originOf(address) !== appOrigin) return;
     clearTitleTimer(frame.frameTreeNodeId);
     const path = u.pathname + u.search;
-    tell({ kind: "moved", name: k.name, address, title, used: k.used });
+    tell({ kind: "moved", name: k.name, address, title, used: k.used, paper: paperOf(paper) });
     if (path !== k.path) k.used = false;
     k.path = path;
     k.title = title;
@@ -413,7 +415,7 @@ function followFrames() {
     const f = e.senderFrame;
     const k = entry(f);
     if (!k) return;
-    if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300)); // the address comes from the browser
+    if (m?.kind === "ready") arrived(f, f.url, String(m.title ?? "").slice(0, 300), m.paper); // the address comes from the browser
     else if (m?.kind === "press") {
       k.used = true;
       popupGuards.get(wc)?.limiter.recordGesture();
@@ -435,7 +437,7 @@ function followFrames() {
       tell({ kind: "boxes", name: k.name, boxes: m.boxes.slice(0, 500).map((b) => ({ id: Number(b?.id) || 0, ...where(b), round: String(b?.round ?? "").slice(0, 100) })).filter((b) => b.width !== undefined) });
     } else if (m?.kind === "pins" && Array.isArray(m.pins)) {
       tell({ kind: "pins", name: k.name, pins: m.pins.slice(0, 200).map((p) => ({ id: Number(p?.id), x: Number(p?.x), y: Number(p?.y) })).filter((p) => [p.id, p.x, p.y].every(Number.isFinite)) });
-    } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name });
+    } else if (m?.kind === "changed") tell({ kind: "changed", name: k.name, paper: paperOf(m.paper) });
     else if (m?.kind === "answer") {
       const a = asked.get(m.n);
       if (a?.frameId === f.frameTreeNodeId) a.done(plain(m.value));
@@ -1049,7 +1051,7 @@ ipcMain.handle("web", async (e, what, id, m) => {
 ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
 ipcMain.handle("open-web", (e, address) => {
-  if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+  if (fromWeft(e) && typeof address === "string" && /^https?:$/.test(URL.parse(address)?.protocol)) return shell.openExternal(address);
 });
 
 // For a sharp picture weft shows a part of a page larger for a moment. The person is not to see that: until it is over, a

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +110,7 @@ type Manager struct {
 	pending     map[string]*pendingRequest
 	clients     map[*wsClient]struct{}
 	revokeGen   map[string]uint64
+	prunedAt    time.Time // when old nonces were last deleted
 	idempotency map[string]*idempotencyEntry
 	pairIPRate  map[string]ipRateWindow
 	lastTouch   map[string]int64
@@ -285,7 +287,7 @@ func (m *Manager) Handler() http.Handler {
 			case r.URL.Path == "/remote/api/screenshot":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
-			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw":
+			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw" || r.URL.Path == "/remote/api/thread/file":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(120 * time.Second))
 			default:
@@ -346,6 +348,8 @@ func (m *Manager) mountPWA(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
+			// Their names change with what is in them, so the browser never needs to ask for one again.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			assetServer.ServeHTTP(w, r)
 		})
 	}
@@ -1030,6 +1034,8 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
+	mux.HandleFunc("GET /remote/api/thread/file", m.handleThreadFile)
+	mux.HandleFunc("GET /remote/api/thread/site-icon", m.handleSiteIcon)
 	mux.HandleFunc("GET /remote/api/thread/printed", m.handlePrinted)
 	mux.HandleFunc("POST /remote/api/thread/stop-sub", m.handleStopSub)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
@@ -1288,7 +1294,9 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.pairing == nil {
 		m.mu.Unlock()
-		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
+		if m.allowPairIPAttempt(r.RemoteAddr) { // else anybody in the tailnet could fill the disk with this
+			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
+		}
 		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on your computer.")
 		return
 	}
@@ -1452,9 +1460,19 @@ func (m *Manager) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (m *Manager) mintGateNonces(ctx context.Context, deviceID string, gates []GateView) ([]GateView, error) {
+func (m *Manager) mintGateNonces(ctx context.Context, dev store.RemoteDevice, gates []GateView) ([]GateView, error) {
+	deviceID, answers := dev.ID, ScopeAllows(dev.Scope, ScopeApprove) // one that only reads needs no nonce
 	out := make([]GateView, 0, len(gates))
 	now := m.now()
+	m.mu.Lock()
+	old := now.Sub(m.prunedAt) >= time.Hour
+	if old {
+		m.prunedAt = now
+	}
+	m.mu.Unlock()
+	if old && m.cfg.Store != nil {
+		_ = m.cfg.Store.PruneRemoteNonces(ctx, now.Add(-time.Hour).UnixMilli())
+	}
 	exp := now.Add(NonceTTL).UnixMilli()
 	for _, g := range gates {
 		if g.Forbidden {
@@ -1466,6 +1484,10 @@ func (m *Manager) mintGateNonces(ctx context.Context, deviceID string, gates []G
 		choices := make([]GateChoice, 0, len(g.Choices))
 		for _, c := range g.Choices {
 			if IsChoiceForbidden(c.Kind) || IsChoiceForbidden(c.ID) {
+				continue
+			}
+			if !answers {
+				choices = append(choices, c)
 				continue
 			}
 			nonce, _, err := GenerateToken()
@@ -1522,7 +1544,7 @@ func (m *Manager) handleState(w http.ResponseWriter, r *http.Request) {
 		st.PendingGates[i].Command, _ = RedactText(st.PendingGates[i].Command, redact)
 		st.PendingGates[i].Action, _ = RedactText(st.PendingGates[i].Action, redact)
 	}
-	st.PendingGates, err = m.mintGateNonces(r.Context(), dev.ID, st.PendingGates)
+	st.PendingGates, err = m.mintGateNonces(r.Context(), dev, st.PendingGates)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
 		return
@@ -1583,7 +1605,7 @@ func (m *Manager) handleThread(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	detail.Gates, err = m.mintGateNonces(r.Context(), dev.ID, detail.Gates)
+	detail.Gates, err = m.mintGateNonces(r.Context(), dev, detail.Gates)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
 		return
@@ -1657,6 +1679,33 @@ func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+func (m *Manager) handleSiteIcon(w http.ResponseWriter, r *http.Request) {
+	if _, ok := m.authDevice(w, r, ScopeRead, false, false); !ok {
+		return
+	}
+	data, kind, err := m.cfg.Host.SiteIcon(r.Context(), r.URL.Query().Get("threadId"), r.URL.Query().Get("site"))
+	ServeIcon(w, data, kind, err)
+}
+
+// ServeIcon sends the logo of a site. That a site has none is no fault.
+func ServeIcon(w http.ResponseWriter, data []byte, kind string, err error) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Cache-Control", "private, no-store")
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "There is no such source.")
+		return
+	}
+	if len(data) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Content-Type", kind)
+	_, _ = w.Write(data)
+}
+
 func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	dev, ok := m.authDevice(w, r, ScopeApprove, false, true)
 	if !ok {
@@ -1719,6 +1768,12 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	if gate.WordsSHA256 != rec.WordsSHA256 {
 		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "prompt hash mismatch (TOCTOU)")
 		writeErr(w, http.StatusConflict, "The pending request changed before your answer arrived.")
+		return
+	}
+
+	if !slices.ContainsFunc(gate.Choices, func(c GateChoice) bool { return c.ID == rec.ChoiceID }) {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "not offered here")
+		writeErr(w, http.StatusConflict, "This can only be answered on your computer.")
 		return
 	}
 
@@ -2189,10 +2244,11 @@ func sniffPrefix(r io.Reader, n int) ([]byte, error) {
 }
 
 func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
-	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
 		return
 	}
+	w = m.guard(w, dev)
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 	rawPath := r.URL.Query().Get("path")
 	download := r.URL.Query().Get("download") == "1"
@@ -2235,38 +2291,21 @@ func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 		writeTooLarge(w, "Image is larger than 100 MB.", of.Size, "")
 		return
 	}
-	dlURL := buildDownloadURL("/remote/api/file/raw", threadID, cleanPath)
-	if !download && of.Size > InlineFileMaxBytes {
-		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, dlURL)
-		return
-	}
-
-	head, err := sniffPrefix(of.Reader, 16)
+	head, err := sniffPrefix(of.Reader, 512)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "Could not read image.")
+		writeErr(w, http.StatusBadRequest, "Could not read the file.")
 		return
 	}
-	mime := sniffAllowedImageMIME(head)
-	if mime == "" {
+	// A film comes in parts, as it is watched. A picture is there only once all of it is.
+	if !download && of.Size > InlineFileMaxBytes && !strings.HasPrefix(MediaType(head), "video/") {
+		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, buildDownloadURL("/remote/api/file/raw", threadID, cleanPath))
+		return
+	}
+	if MediaType(head) == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
 		return
 	}
-	w.Header().Set("Content-Type", mime)
-	if of.Size > 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
-	}
-	if download {
-		dispName := safeContentDispositionName(of.Name, strings.TrimPrefix(path.Ext(cleanPath), "."))
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
-	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(head)
-	if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
-		_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
-	}
+	ServeFile(w, r, of, head, download)
 }
 
 func allowedDocKind(filePath string) string {
@@ -2338,6 +2377,7 @@ func (m *Manager) sendFile(w http.ResponseWriter, of OpenedFile, head []byte, te
 	m.mu.Lock()
 	redact := m.prefs.RedactSecrets
 	m.mu.Unlock()
+	w = patient{w}
 	all := io.LimitReader(io.MultiReader(bytes.NewReader(head), of.Reader), DownloadFileMaxBytes)
 	if redact && text && bytes.IndexByte(head, 0) < 0 {
 		w.WriteHeader(http.StatusOK) // how long it is shows only at the end
@@ -2352,10 +2392,11 @@ func (m *Manager) sendFile(w http.ResponseWriter, of OpenedFile, head []byte, te
 }
 
 func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
-	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
 		return
 	}
+	w = m.guard(w, dev)
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 	rawPath := r.URL.Query().Get("path")
 	download := r.URL.Query().Get("download") == "1"

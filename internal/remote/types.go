@@ -347,7 +347,11 @@ type GateView struct {
 	Action      string             `json:"action"`
 	Command     string             `json:"command,omitempty"`
 	Dir         string             `json:"dir,omitempty"`
+	More        string             `json:"more,omitempty"` // what else belongs to the command, such as an environment
 	Path        string             `json:"path,omitempty"`
+	Paths       []string           `json:"paths,omitempty"`  // all files, if there are several
+	Diffs       []agent.Diff       `json:"diffs,omitempty"`  // what would change, to the last line
+	Hidden      bool               `json:"hidden,omitempty"` // a part can't be shown here, so only the computer can allow it
 	Why         string             `json:"why,omitempty"`
 	Text        string             `json:"text,omitempty"` // what the agent shows with its question, such as a plan
 	Outside     bool               `json:"outside,omitempty"`
@@ -491,6 +495,7 @@ type OpenedFile struct {
 	Name   string
 	Size   int64
 	Reader io.ReadCloser
+	Temp   bool // it lies in the computer's folder for temporary files
 }
 
 // TooLargeError reports that a file exceeded an inline or download limit, including its byte size.
@@ -508,8 +513,12 @@ type Host interface {
 	State(ctx context.Context) (RemoteState, error)
 	OpenProject(ctx context.Context, folder string) (RemoteState, error)
 	Thread(ctx context.Context, id string, redact bool) (ThreadDetail, error)
+	// HandedFile opens a file that the agent handed over in a step.
+	HandedFile(ctx context.Context, threadID string, entryID, idx int) (OpenedFile, error)
 	// ThreadImage gives a picture of a message, or with step one that a step of the agent gave.
 	ThreadImage(ctx context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error)
+	// SiteIcon gives the logo of a site among the sources of a thread. It is empty if the site has none.
+	SiteIcon(ctx context.Context, threadID, site string) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error

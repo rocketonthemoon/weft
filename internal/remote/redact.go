@@ -34,9 +34,9 @@ var (
 		regexp.MustCompile(`\b(?:npm|hf)_[A-Za-z0-9]{30,}\b`),                                  // npm, Hugging Face
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+`),     // a signed token (JWT)
 	}
-	reBearer   = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}`)
-	reBasic    = regexp.MustCompile(`(?i)(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=_-]{6,}`)
-	reURLAuth  = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/@\s:"']*:[^/@\s"']+@`)
+	reBearer   = regexp.MustCompile(`(?i)((?:\bAuthorization["']?\s*[:=]\s*["']?)?\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})`)
+	reBasic    = regexp.MustCompile(`(?i)(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)([A-Za-z0-9+/=_-]{6,})`)
+	reURLAuth  = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)([^/@\s:"']*:[^/@\s"']+)@`)
 	reURLQuery = regexp.MustCompile(`(?i)([?&](?:token|access_token|api_key|apikey|key|secret|sig|signature|password|passwd|auth)=)([^&\s"'#]+)`)
 	// What is a secret by its name. A longer name such as maxToken counts if words are set apart in it, or if a text in quotes follows.
 	reNamed = []*regexp.Regexp{
@@ -47,33 +47,9 @@ var (
 	reSecretName = regexp.MustCompile(`(?i)` + secretNames + `$`)
 )
 
-var (
-	secretDirs  = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure"}
-	secretFiles = []string{"id_rsa", "id_ed25519", "id_dsa", "id_ecdsa", "credentials", "credentials.json", ".git-credentials",
-		".npmrc", ".pypirc", ".netrc", "_netrc", ".pgpass", ".my.cnf", ".htpasswd", ".envrc", ".dev.vars", "kubeconfig",
-		"secrets.yml", "secrets.yaml", "secrets.json", "secrets.toml"}
-	secretEnds = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfstate", ".tfstate.backup", ".tfvars"}
-)
-
 // IsRiskyPath reports whether a file usually holds secrets: keys, sign-ins, settings with passwords, and all that is git's own.
 func IsRiskyPath(p string) bool {
-	clean := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
-	if safe.InGit(clean) {
-		return true
-	}
-	parts := strings.Split(clean, "/")
-	for i, part := range parts { // Windows reads "id_rsa." and "id_rsa:x" as the same file
-		part, _, _ = strings.Cut(part, ":")
-		parts[i] = strings.TrimRight(part, ". ")
-	}
-	base := parts[len(parts)-1]
-	if (base == ".env" || strings.HasPrefix(base, ".env.")) &&
-		base != ".env.example" && base != ".env.sample" && base != ".env.template" {
-		return true
-	}
-	return slices.Contains(secretFiles, base) ||
-		slices.ContainsFunc(secretEnds, func(end string) bool { return strings.HasSuffix(base, end) }) ||
-		slices.ContainsFunc(parts[:len(parts)-1], func(dir string) bool { return slices.Contains(secretDirs, dir) })
+	return safe.InGit(strings.ToLower(strings.ReplaceAll(p, "\\", "/"))) || safe.HoldsSecrets(p)
 }
 
 // IsSecretName reports whether a setting of that name holds a secret.
@@ -89,13 +65,65 @@ func RedactText(s string, enabled bool) (string, bool) {
 	return hideSecrets(out)
 }
 
+// RedactAsked is RedactText for what a person is asked to allow. whole says that nothing but a secret was hidden. If it is
+// false, something else may be behind the sign, such as another command, and nobody can allow what they don't see.
+// In a command of a shell more counts than in a file: there the word behind "TOKEN= " is a program.
+func RedactAsked(s string, enabled, command bool) (out string, whole bool) {
+	out = agent.Plain(s)
+	if !enabled || out == "" {
+		return out, true
+	}
+	h := hider{command: command}
+	out, _ = h.hide(out)
+	return out, !h.more
+}
+
+// hider takes secrets out of a text. more is set if it took out something that can be more than a secret.
+type hider struct{ command, more bool }
+
+var (
+	// A value that only points to a secret, and holds code: $(gh auth token), ${TOKEN}, $TOKEN. It is no secret itself.
+	reCode = regexp.MustCompile("^(?:`|\\$\\(|\\$\\{|\\$[A-Z_][A-Z0-9_]*(?:[^A-Za-z0-9_]|$))")
+	// What can't be anything but a value, in a shell and elsewhere.
+	rePlainWord  = regexp.MustCompile(`^[A-Za-z0-9_+=:@%-][A-Za-z0-9._~+/=:@%-]*$`)
+	rePlainValue = regexp.MustCompile("^[^$`'\"\\\\;|&<>(){}\\[\\]\r\n]+$")
+)
+
+// sign is what stands for the value behind a prefix such as "token=".
+func (h *hider) sign(prefix, value string) string {
+	gap := prefix[strings.LastIndexAny(prefix, ":=>")+1:]
+	switch {
+	case strings.Contains(prefix, "\n"):
+		h.more = true
+	case h.command && reBearerWord.MatchString(prefix) && !reSignIn.MatchString(prefix): // it can be the name of a file here
+		h.more = true
+	case h.command && (!rePlainWord.MatchString(value) || strings.Contains(value, "..")):
+		h.more = true
+	case h.command && !strings.HasSuffix(strings.TrimRight(prefix, " \t"), ":") && strings.TrimLeft(gap, " \t") != gap && !reSignIn.MatchString(prefix):
+		h.more = true
+	case !h.command && !rePlainValue.MatchString(value):
+		h.more = true
+	}
+	return redactedToken
+}
+
+var (
+	reBearerWord = regexp.MustCompile(`(?i)\bBearer\s+$`)
+	reSignIn     = regexp.MustCompile(`(?i)Authorization["']?\s*[:=]\s*["']?(?:Bearer|Basic)\s+$`)
+)
+
 // secretHints are in every line that any of the patterns finds something in. Most lines have none, and looking for these is fast.
 var secretHints = []string{"key", "secret", "token", "passw", "passphrase", "auth", "bearer", "://", "sig", "akia", "asia", "gh", "sk-",
 	"_live_", "_test_", "xox", "aiza", "glpat-", "npm_", "hf_", "eyj"}
 
-func hideSecrets(s string) (string, bool) {
+func hideSecrets(s string) (string, bool) { return new(hider).hide(s) }
+
+func (h *hider) hide(s string) (string, bool) {
 	s0 := s
-	s = rePEMBlock.ReplaceAllString(s, "[REDACTED PRIVATE KEY]")
+	s = rePEMBlock.ReplaceAllStringFunc(s, func(string) string {
+		h.more = true // between its first and its last line can be anything
+		return "[REDACTED PRIVATE KEY]"
+	})
 	var b strings.Builder
 	cold, hot := 0, -1 // where the lines start that hold nothing, and where those start that may
 	for at := 0; at < len(s); {
@@ -109,34 +137,30 @@ func hideSecrets(s string) (string, bool) {
 			b.WriteString(s[cold:at])
 			hot = at
 		case !hint && hot >= 0 && strings.TrimSpace(line) != "": // the value can stand below its name
-			b.WriteString(hideInLines(s[hot:end]))
+			b.WriteString(h.hideInLines(s[hot:end]))
 			cold, hot = end, -1
 		}
 		at = end
 	}
 	if hot >= 0 {
-		b.WriteString(hideInLines(s[hot:]))
+		b.WriteString(h.hideInLines(s[hot:]))
 	} else {
 		b.WriteString(s[cold:])
 	}
 	return b.String(), b.String() != s0
 }
 
-func hideInLines(out string) string {
+func (h *hider) hideInLines(out string) string {
 	for _, re := range reTokens {
 		out = re.ReplaceAllString(out, redactedToken)
 	}
-	for _, re := range []*regexp.Regexp{reBearer, reBasic, reURLQuery} {
-		out = re.ReplaceAllString(out, "${1}"+redactedToken)
-	}
-	out = reURLAuth.ReplaceAllString(out, "${1}"+redactedToken+"@")
-	for _, re := range reNamed {
+	for _, re := range append([]*regexp.Regexp{reBearer, reBasic, reURLQuery, reURLAuth}, reNamed...) {
 		out = re.ReplaceAllStringFunc(out, func(all string) string {
 			m := re.FindStringSubmatch(all)
-			if m == nil || strings.HasPrefix(m[2], "[REDACTED") {
+			if m == nil || strings.HasPrefix(m[2], "[REDACTED") || reCode.MatchString(m[2]) {
 				return all
 			}
-			return m[1] + redactedToken
+			return m[1] + h.sign(m[1], m[2]) + all[len(m[1])+len(m[2]):]
 		})
 	}
 	return out

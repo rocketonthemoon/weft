@@ -202,7 +202,7 @@ test("a film can be stopped, and leaves no file", async () => {
 test("only the chosen element", async () => {
   await use("/");
   await win.getByRole("tab", { name: "Design" }).click();
-  const f = await (await win.locator("iframe.on").elementHandle()).contentFrame();
+  const f = await (await win.locator("iframe.on:not(.old)").elementHandle()).contentFrame();
   const spot = await f.evaluate(() => { const b = document.querySelector(".trip").getBoundingClientRect(); return [b.x + b.width - 8, b.y + 8]; });
   const [x, y, z] = await win.evaluate(() => { const e = document.querySelector("iframe.on"); const b = e.getBoundingClientRect(); return [b.x, b.y, b.width / e.offsetWidth]; });
   await win.mouse.move(x + spot[0] * z - 5, y + spot[1] * z);
@@ -218,7 +218,7 @@ test("only the chosen element", async () => {
 });
 
 test("the canvas as it is now, with what was typed", async () => {
-  const f = await (await win.locator("iframe.on").elementHandle()).contentFrame();
+  const f = await (await win.locator("iframe.on:not(.old)").elementHandle()).contentFrame();
   await f.evaluate(() => { document.body.style.background = "#00ff00"; });
   await openExport();
   await choose("This page, /", "Picture", "As it is on the canvas now, with open menus and typed text");

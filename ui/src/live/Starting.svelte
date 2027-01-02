@@ -60,6 +60,8 @@
 </div>
 
 <style>
+  /* What starts at once needs no word about it. */
+  h2, p, .stage, .steps, .two { animation: arrive 0.16s 0.25s ease-out both; }
   h2 { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font-size: 18px; line-height: 24px; font-weight: 400; color: var(--ink-hi); overflow-wrap: anywhere; }
   i { flex: none; color: var(--ink-3); }
   p { max-width: 380px; margin: 8px auto 0; color: var(--ink-3); overflow-wrap: anywhere; }

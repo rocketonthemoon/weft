@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { LIST, openThreads, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-marks-"));
@@ -25,7 +25,7 @@ const until = async (fn, what) => {
   assert.fail(`${what} (last: ${JSON.stringify(last) ?? last}; weft says: ${await win.locator(".problem").allTextContents()})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
-const page = async () => (await win.locator('iframe[aria-label="Harbor"]').elementHandle()).contentFrame();
+const page = async () => (await win.locator('iframe[aria-label="Harbor"]:not(.old)').elementHandle()).contentFrame();
 const box = () => win.getByRole("combobox", { name: /^Message/ });
 const rows = () => win.locator(".composer .marks li");
 const tool = () => win.locator(".tools").getByRole("button", { name: "Comment" });
@@ -77,6 +77,19 @@ before(async () => {
   await win.locator("iframe").first().waitFor();
   await until(async () => (await page()).evaluate(() => !!document.querySelector(".far")), "the page is there");
   await win.locator("iframe").nth(1).waitFor(); // the page that it links to
+});
+// A test that fails says what weft showed then: the next ones start from there.
+afterEach(async (t) => {
+  if (t.passed) return;
+  const shown = await win.evaluate(() => ({
+    size: [innerWidth, innerHeight],
+    top: document.querySelector("header")?.innerText,
+    right: document.querySelector(".weft > .right")?.innerText.slice(-600) ?? "no right pane",
+    chosen: [...document.querySelectorAll('[aria-selected="true"], [aria-pressed="true"]')].map((e) => e.getAttribute("aria-label") || e.textContent),
+    dialogs: [...document.querySelectorAll("dialog[open], [role=dialog]")].map((e) => e.innerText.slice(0, 200)),
+    keyboard: document.activeElement?.outerHTML.slice(0, 200),
+  })).catch((e) => e.message);
+  console.log(`weft showed ${JSON.stringify(shown)}`);
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));
@@ -222,7 +235,7 @@ test("letting go of Shift at once, or while dragging, ends it, and Shift does no
 
 test("a picture arrives where it belongs, also if the person goes to another thread meanwhile", async () => {
   const had = await rows().count();
-  const other = async () => { await button("Threads").first().click(); await win.locator(".menu .item:not(.on) .pick").first().click(); };
+  const other = async () => { await openThreads(win); await win.locator(`${LIST} .item:not(.on) .pick`).first().click(); };
   await button("New thread").first().click(); // what is in the message comes along
   await win.locator(".right").getByText("New thread", { exact: true }).first().waitFor();
   await pickModel(win);
@@ -314,9 +327,9 @@ test("a picture that the system never gives holds nothing up", async () => {
 });
 
 test("a new thread stands in the list while it is being made, and nothing in the list moves when it is there", async () => {
-  const names = () => win.locator(".menu .item .pick > span").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
-  const list = async () => { await button("Threads").first().click(); await win.locator(".menu .item").first().waitFor(); };
-  const old = () => win.locator(".menu .item:not(.on) .pick").first().click();
+  const names = () => win.locator(`${LIST} .item .pick > span`).evaluateAll((l) => l.map((e) => e.firstChild.textContent));
+  const list = async () => { await openThreads(win); await win.locator(`${LIST} .item`).first().waitFor(); };
+  const old = () => win.locator(`${LIST} .item:not(.on) .pick`).first().click();
   while (await rows().count()) await rows().first().getByRole("button", { name: /^Remove/ }).click();
   await box().fill("tell");
   await box().press("Enter");
@@ -335,15 +348,15 @@ test("a new thread stands in the list while it is being made, and nothing in the
   await until(async () => (await box().inputValue()) === "", "the old thread has none of it");
   await list();
   assert.deepEqual(await names(), before);
-  await win.locator(".menu .item .pick").first().click();
+  await win.locator(`${LIST} .item .pick`).first().click();
   await until(async () => (await box().inputValue()) === "for the new one", "back at the new one");
   await list();
   await old();
   await list();
   go();
-  await win.locator(".menu .item", { hasText: "Not sent" }).getByRole("button", { name: /^Delete/ }).waitFor(); // it is there now
+  await win.locator(`${LIST} .item`, { hasText: "Not sent" }).getByRole("button", { name: /^Delete/ }).waitFor(); // it is there now
   assert.deepEqual(await names(), before);
-  await win.locator(".menu .item .pick").first().click();
+  await win.locator(`${LIST} .item .pick`).first().click();
   await until(async () => (await box().inputValue()) === "for the new one", "what was written is in it");
   await win.unroute(made);
   await box().fill("");
@@ -351,15 +364,15 @@ test("a new thread stands in the list while it is being made, and nothing in the
 
 test("New thread makes one, also while the old one still loads", async () => {
   await pickModel(win);
-  await button("Threads").first().click();
-  await win.locator(".menu .item:not(.on) .pick").first().click();
+  await openThreads(win);
+  await win.locator(`${LIST} .item:not(.on) .pick`).first().click();
   await win.locator(".thread .says").last().waitFor();
   await button("New thread").first().click();
   await pickModel(win);
   const one = /\/live\/thread\?/;
   await win.route(one, async (r) => { await new Promise((ok) => setTimeout(ok, 800)); await r.continue().catch(() => {}); });
-  await button("Threads").first().click();
-  await win.locator(".menu .item:not(.on) .pick").first().click();
+  await openThreads(win);
+  await win.locator(`${LIST} .item:not(.on) .pick`).first().click();
   await button("New thread").first().click();
   await win.waitForTimeout(1500);
   assert.equal(await win.locator(".thread .says").count(), 0, "the old thread is still open");

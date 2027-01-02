@@ -9,7 +9,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { LIST, openThreads, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
@@ -125,7 +125,7 @@ test("a marked area goes to the agent with its picture, page and element", async
     const f = document.querySelector("iframe").getBoundingClientRect();
     return { x: f.x, y: f.y, zoom: f.width / document.querySelector("iframe").offsetWidth };
   });
-  const top = await (await win.locator("iframe").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
+  const top = await (await win.locator("iframe:not(.old)").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
   const at = (x, y) => [li.x + x * li.zoom, li.y + y * li.zoom];
   await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.move(...at(4, top + 3));
@@ -184,7 +184,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await say(`rest 2000\nwrite index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
   await win.locator(".edits").getByText("2 files").waitFor();
   await win.locator(".shine").waitFor(); // light runs over the page that changed
-  const frame = () => win.locator("iframe").elementHandle().then((e) => e.contentFrame());
+  const frame = () => win.locator("iframe:not(.old)").elementHandle().then((e) => e.contentFrame());
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15 Platform 3", "the page shows the change by itself");
   await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
   await idle();
@@ -467,7 +467,7 @@ test("the phone shows how far subagents are, and has a way back to the newest me
   await sheet.getByText(/Stopped after/).waitFor();
   await phone.keyboard.press("Escape");
   await phone.keyboard.press("Escape");
-  await sheet.waitFor({ state: "detached" });
+  await until(async () => !(await sheet.count()), "the task and the list that it came from are gone");
   await idle();
   await say("helper 300 Read the map\nsay It reads.");
   await phone.getByRole("button", { name: "Finished: Read the map" }).click();
@@ -509,6 +509,33 @@ test("a form that the agent asks is answered on the phone, and a new right reach
   await card.getByRole("button", { name: "Decline", exact: true }).click();
   await card.waitFor({ state: "detached" });
   await phone.locator(".edone").getByText("Declined").waitFor();
+  await idle();
+}));
+
+test("the phone shows all that a yes would allow, and leaves what it can't show to the computer", () => withPhone("prompt", async (phone) => {
+  await idle();
+  const thread = phone.locator(".row-title").first(), card = phone.locator(".gate-card").last();
+  const shoot = async (name) => { if (process.env.WEFT_SHOTS) await phone.screenshot({ path: `${process.env.WEFT_SHOTS}/${name}.png`, scale: "device" }); };
+  await say("pretend npm test");
+  await card.or(thread).first().waitFor();
+  if (!(await card.count())) await thread.click();
+  await card.getByText("npm test", { exact: true }).waitFor();
+  await card.getByText(/^With/).getByText(/NODE_OPTIONS.*--require \.\/x\.js/).waitFor();
+  await card.getByText(/^In/).getByText(/elsewhere/).waitFor();
+  await card.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await shoot("phone-environment");
+  await card.getByRole("button", { name: "Reject", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await idle();
+
+  await say("pretend DB_TOKEN= ./evil.sh");
+  await card.getByText("DB_TOKEN= [REDACTED]", { exact: true }).waitFor();
+  await card.getByText(/Allow it on your computer/).waitFor();
+  assert.equal(await card.getByRole("button", { name: /^Allow/ }).count(), 0);
+  await shoot("phone-hidden");
+  await win.locator(".cards.asks").getByText("./evil.sh").first().waitFor();
+  await card.getByRole("button", { name: "Reject", exact: true }).click();
+  await card.waitFor({ state: "detached" });
   await idle();
 }));
 
@@ -569,8 +596,7 @@ test("on a wide screen the threads stand at the left and the rest beside the thr
   // The steps stand beside the thread, which goes on being used.
   const steps = page.getByRole("dialog", { name: /^Worked for / });
   await steps.getByText("Found the ferry").waitFor();
-  const [thread, side] = await Promise.all([page.locator("main.stream"), steps].map(async (x) => { await until(async () => (await x.boundingBox()).x + (await x.boundingBox()).width <= 1441, "it has come in"); return x.boundingBox(); }));
-  assert.ok(thread.x + thread.width <= side.x + 1, `the steps lie over the thread: ${JSON.stringify([thread, side])}`);
+  await until(async () => { const [thread, side] = await Promise.all([page.locator("main.stream"), steps].map((x) => x.boundingBox())); return side.x + side.width <= 1441 && thread.x + thread.width <= side.x + 1; }, "the steps stand beside the thread, and not over it");
   await message.fill("write wide.txt beside");
   await page.getByRole("button", { name: "Send message" }).click();
   await page.getByRole("button", { name: "Allow once", exact: true }).click({ timeout: 3000 }).catch(() => {}); // only if it asks
@@ -933,11 +959,11 @@ test("threads side by side, and after opening the project again", async () => {
   await pickModel(win);
   await say("say second thread");
   await win.locator(".thread > .says", { hasText: "second thread" }).waitFor();
-  await win.getByRole("button", { name: "Threads" }).click();
+  await openThreads(win);
   // On a slow computer the second thread is still answering.
-  await until(async () => (await win.locator(".menu").getByText("Working").count()) === 1, "only the first thread works");
+  await until(async () => (await win.locator(LIST).getByText("Working").count()) === 1, "only the first thread works");
   await shoot("threads");
-  await win.locator(".menu .pick").filter({ hasText: "Working" }).click();
+  await win.locator(`${LIST} .pick`).filter({ hasText: "Working" }).click();
   await win.getByRole("button", { name: "Stop", exact: true }).last().click();
   await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
 });
@@ -967,20 +993,20 @@ test("with several agents, none is first until the person says so", async () => 
   await say("write late.txt x\nsay done with it");
   await win.locator(".thread > .says", { hasText: "done with it" }).waitFor();
   await idle();
-  await win.getByRole("button", { name: "Threads" }).click();
-  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).hover();
+  await openThreads(win);
+  await win.locator(`${LIST} .pick`, { hasText: "Bosun, 1 file to review" }).hover();
   await shoot("threads-two");
-  await win.locator(".menu .item.on .icon").click();
+  await win.locator(`${LIST} .item.on .icon`).click();
   await win.getByText("1 file is not reviewed. It stays as it is.").waitFor();
   await shoot("delete-thread");
   await win.getByRole("button", { name: "Cancel" }).click();
-  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
-  while (await win.locator(".menu .pick").count()) {
-    const n = await win.locator(".menu .pick").count();
-    await win.locator(".menu .item.two").first().hover();
-    await win.locator(".menu .item .icon").first().click();
+  await win.locator(`${LIST} .pick`, { hasText: "Bosun, 1 file to review" }).waitFor();
+  while (await win.locator(`${LIST} .pick`).count()) {
+    const n = await win.locator(`${LIST} .pick`).count();
+    await win.locator(`${LIST} .item.two`).first().hover();
+    await win.locator(`${LIST} .item .icon`).first().click();
     await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
-    await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");
+    await until(async () => (await win.locator(`${LIST} .pick`).count()) < n, "a thread is deleted");
   }
   await win.getByText("Which agent should work on this?").waitFor();
   await win.keyboard.press("Escape");

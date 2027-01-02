@@ -3,6 +3,8 @@
   import { getContext, onDestroy } from "svelte";
   import { checkBlock, fileLink, growing, highlightCode, parseMermaid, runBlock, type AlertKind, type Block, type Inline, type MermaidDiagram, type MermaidNode } from "./markdown.ts";
   import { parseExplicitBlock } from "./artifacts.ts";
+  import Linked from "./Linked.svelte";
+  import { reaches } from "./away.ts";
   import { fileIcon } from "./icons.ts";
   import type { Process } from "./api.ts";
 
@@ -90,10 +92,10 @@
 
 {#snippet inl(parts: Inline[])}
   {#each parts as p, i (i)}
-    {#if p.kind === "code"}<code>{p.text}</code>
+    {#if p.kind === "code"}<code>{#if /^https?:\/\/\S+$/i.test(p.text)}<Linked text={p.text} />{:else}{p.text}{/if}</code>
     {:else if p.kind === "bold"}<strong>{@render inl(p.parts)}</strong>
-    {:else if p.kind === "italic"}<em>{p.text}</em>
-    {:else if p.kind === "strike"}<del>{p.text}</del>
+    {:else if p.kind === "italic"}<em><Linked text={p.text} /></em>
+    {:else if p.kind === "strike"}<del><Linked text={p.text} /></del>
     {:else if p.kind === "blockedImage"}
       {@const label = p.text ? `Image blocked: ${p.text} (${p.host})` : `Image blocked (${p.host})`}
       {#if p.to}
@@ -111,7 +113,7 @@
         <button class="file-chip" title="Open {fl.path}{fl.line ? ` at line ${fl.line}` : ''}" onclick={() => openFile(fl.path, fl.line)}>
           <i aria-hidden="true" class="codicon codicon-{fileIcon(fl.path)}"></i><span>{fl.label}</span>
         </button>
-      {:else if /^https?:/.test(p.to)}
+      {:else if /^https?:/i.test(p.to) && reaches(p.to)}
         <a href={p.to} title={p.to} target="_blank" rel="noreferrer">{p.text}</a>
       {:else}{p.text}{/if}
     {:else}{p.text}{/if}
@@ -396,6 +398,8 @@
   th { background: var(--raised); color: var(--ink-hi); font-weight: 600; border-bottom-color: var(--line-2); }
   tr:last-child td { border-bottom: 0; }
   tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--ink-hi) 3%, transparent); }
+  td a { overflow-wrap: anywhere; }
+  td:has(a) { min-width: 9em; }
   .plan { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 2px; }
   .plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   small { font-size: 12px; color: var(--ink-3); }

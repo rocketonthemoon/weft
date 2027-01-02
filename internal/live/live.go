@@ -60,6 +60,7 @@ type Server struct {
 	rev     int
 	windows map[*window]struct{}
 	errands map[string]*errand
+	icons   *siteIcons
 	silent  time.Duration // after that a terminal says nothing more, if nobody can tell whether its command is over
 
 	agents   *agent.Agents
@@ -87,7 +88,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AppChanged == nil {
 		cfg.AppChanged = func(string) {}
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}, now: time.Now, silent: 800 * time.Millisecond}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), launch: rand.Text(), windows: map[*window]struct{}{}, errands: map[string]*errand{}, now: time.Now, silent: 800 * time.Millisecond, icons: newSiteIcons()}
 	s.mux.Handle("GET /", http.FileServerFS(cfg.UI))
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, cfg.UI, "live.html")
@@ -122,6 +123,8 @@ func New(cfg Config) (*Server, error) {
 	s.exportRoutes()
 	s.searchRoutes()
 	s.imageRoutes()
+	s.handedRoute()
+	s.iconRoute()
 	s.historyRoutes()
 	s.checkRoutes()
 	s.scheduleRoutes()

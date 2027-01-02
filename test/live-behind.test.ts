@@ -24,4 +24,5 @@ test("a subagent that asks says so, and the sum counts what runs", () => {
   assert.deepEqual(shown(every), [["sub 2", "asks", true], ["sub 4", "stopped", false]]);
   assert.equal(summary(list(every)), "1 running");
   assert.equal(summary(list([user(1), command(2, "done")])), "1 done");
+  assert.equal(summary(list([user(1), command(2, "done"), sub(4, "stopped", { ended: 3 })])), "1 done, 1 stopped");
 });

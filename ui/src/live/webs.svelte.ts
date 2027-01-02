@@ -118,13 +118,13 @@ export class Webs {
           if (r?.no || !r?.check || t.taken) break;
           // Some sites only look at the browser for a moment, and then go on by themselves.
           asked ||= Date.now();
-          if (Date.now() - asked > 2000) t.check = true;
+          if (Date.now() - asked > 2000 && !t.check) { t.check = true; m.asks?.(true); }
           await sleep(400);
           const said = this.#said.get(id);
           if (said === "exa") return "exa";
           if (said) return { ...nothing, no: `The site wants to know that a person is there, and the person did not go on with it.${search ? " They stopped the search." : ""}` };
         }
-        tab().check = false;
+        if (tab().check) { tab().check = false; m.asks?.(false); }
         if (await free()) continue;
         return r ?? { ...nothing, no: "The page does not answer." };
       }

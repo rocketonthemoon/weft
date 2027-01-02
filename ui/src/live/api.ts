@@ -15,14 +15,14 @@ export interface State {
 }
 
 export type PageMessage =
-  | { kind: "moved"; name: string; address: string; title: string; used: boolean }
+  | { kind: "moved"; name: string; address: string; title: string; used: boolean; paper?: string }
   | { kind: "press"; name: string; agent?: boolean }
   | { kind: "back"; name: string }
   | { kind: "took"; name: string; key: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "chord"; name: string; key: "v" | "s" | "h" | "c" }
-  | { kind: "changed"; name: string }
+  | { kind: "changed"; name: string; paper?: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "fullscreen"; name: ""; on: boolean }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect; parentBox?: Rect; place?: number[] }
@@ -92,7 +92,7 @@ export interface WeftShell {
   version: string;
 }
 
-export const shell = (window as unknown as { weftShell?: WeftShell }).weftShell;
+export const shell = (globalThis as unknown as { weftShell?: WeftShell }).weftShell;
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
@@ -110,7 +110,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 }
 
 /** Sizes of the panes in pixels; 0 is weft's own size. */
-export interface Layout { left: number; right: number; bottom: number; leftShut: boolean; rightShut: boolean; rightSet: boolean; bottomShut: boolean }
+export interface Layout { left: number; right: number; bottom: number; leftShut: boolean; rightShut: boolean; rightSet: boolean; bottomShut: boolean; threads: boolean }
 export const getLayout = () => call<Layout>("GET", "/live/layout");
 export const keepCanvas = (project: number, c: Kept) => call("POST", `/live/canvas?project=${project}`, c);
 let laid: Promise<unknown> = Promise.resolve();
@@ -148,7 +148,7 @@ type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } 
   | { type: "threads" | "thread" | "entries" | "variations"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries" | "variations", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries" | "variations", value: unknown): void; errand(id: string, value: unknown, asks: (on: boolean) => void): Promise<object>; leave(id: string): void; again(): void }) {
   let socket: WebSocket;
   let before = false;
   const open = () => {
@@ -174,9 +174,9 @@ export function listen(on: { state(s: State): void; clear(id: string): void; out
       else if (m.type === "do") {
         // The answer goes where the question came from: a new connection knows nothing of it.
         const from = socket;
-        const say = (type: string, value?: object) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
+        const say = (type: string, value?: object | boolean) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
         say("got");
-        on.errand(m.id, m.value).then((value) => say("done", value));
+        on.errand(m.id, m.value, (on) => say("asks", on)).then((value) => say("done", value));
       } else if (m.type === "threads" || m.type === "thread" || m.type === "entries" || m.type === "variations") on.told(m.type, m.value);
     };
     socket.onclose = () => setTimeout(open, 1000);

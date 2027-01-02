@@ -1,18 +1,13 @@
-/**
- * The keys of a menu (a Svelte action), the same everywhere: it opens with the keyboard in it, arrows go through it, and
- * Escape gives the keyboard back to the button that opened it. It closes when the keyboard goes somewhere else.
- */
-export function menuKeys(node: HTMLElement, close: () => void) {
-  const opener = document.activeElement as HTMLElement | null;
+const rows = "button.item, .pick, .choose";
+
+/** The keys of a list that stays (a Svelte action): arrows go through it, and Escape leaves it. */
+export function listKeys(node: HTMLElement, leave: () => void) {
   const all = (what: string) => [...node.querySelectorAll<HTMLElement>(what)].filter((e) => !e.matches(":disabled"));
-  const rows = "button.item, .pick, .choose";
-  (node.querySelector<HTMLElement>(".on .pick") ?? all(rows)[0])?.focus({ preventScroll: true });
-  const key = (e: KeyboardEvent) => {
+  node.addEventListener("keydown", (e: KeyboardEvent) => {
     const here = document.activeElement as HTMLElement;
     const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (e.key === "Escape") {
-      close();
-      opener?.focus();
+      leave();
     } else if (step) {
       // Up and down from row to row, left and right also to what is beside a row.
       const row = here.closest(".item")?.querySelector<HTMLElement>(rows) ?? here;
@@ -23,8 +18,18 @@ export function menuKeys(node: HTMLElement, close: () => void) {
     else return;
     e.preventDefault();
     e.stopPropagation();
-  };
+  });
+}
+
+/**
+ * The keys of a menu (a Svelte action), the same everywhere: it opens with the keyboard in it, arrows go through it, and
+ * Escape gives the keyboard back to the button that opened it. It closes when the keyboard goes somewhere else.
+ */
+export function menuKeys(node: HTMLElement, close: () => void) {
+  const opener = document.activeElement as HTMLElement | null;
+  const first = [...node.querySelectorAll<HTMLElement>(rows)].find((e) => !e.matches(":disabled"));
+  (node.querySelector<HTMLElement>(".on .pick") ?? first)?.focus({ preventScroll: true });
+  listKeys(node, () => { close(); opener?.focus(); });
   const out = (e: FocusEvent) => { const to = e.relatedTarget as Node | null; if (to && to !== opener && !node.contains(to)) close(); };
-  node.addEventListener("keydown", key);
   node.addEventListener("focusout", out);
 }

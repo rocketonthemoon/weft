@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  let lastList: Offer[] | null = null; // shown at once the next time, while it is read again
+</script>
+
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { offers, tryAgent, type Agent, type Agents, type Offer } from "./agents.svelte.ts";
@@ -5,7 +9,7 @@
 
   let { agents, project, onstart, onclose }: { agents: Agents; project: boolean; onstart: (agent: string) => void; onclose: () => void } = $props();
 
-  let list = $state.raw<Offer[] | null>(null);
+  let list = $state.raw<Offer[] | null>(lastList);
   let listProblem = $state("");
   let search = $state("");
   let chosen = $state("");
@@ -28,7 +32,7 @@
     const u = s ? URL.parse(s) : null;
     return u && (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
   };
-  const readList = () => { list = null; listProblem = ""; offers().then((l) => (list = l), (e) => { listProblem = errMsg(e); list = []; }); };
+  const readList = () => { listProblem = ""; offers().then((l) => (list = lastList = l), (e) => { if (list?.length) return; listProblem = errMsg(e); list = []; }); };
   onMount(() => {
     readList();
   });

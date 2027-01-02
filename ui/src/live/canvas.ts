@@ -23,16 +23,16 @@ export const MAX_QUERY_VARIANTS = 8;
 export type PageMatch = "path" | "exact";
 
 /** kept is the address of a page that the person or an agent put here: it is there again the next time. */
-export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; width?: number; height?: number; kept?: string }
+export interface Artboard { id: number; path: string; address: string; title: string; x: number; y: number; width?: number; height?: number; kept?: string; again?: boolean /* only known from the last time, until the project or a link names it */ }
 export interface Frame { name: string; artboard: number; address: string; path: string; src: string }
 /** path names a page: /trips/[id] is one page, whichever trip it shows. address is an example of it. */
 export interface Page { path: string; address: string }
-export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; more: Page[]; files: string[]; next: number; removed: string[]; spots: Record<string, [number, number]> }
+export interface Canvas { origin: string; routes: string[]; artboards: Artboard[]; frames: Frame[]; before: Frame[] /* what a page showed, until it has loaded afresh */; more: Page[]; files: string[]; next: number; removed: string[]; spots: Record<string, [number, number]> }
 /** What is kept of a canvas. Addresses have no port, which can be another one the next time. */
-export interface Kept { added: string[]; removed: string[]; spots: Record<string, [number, number]>; active: string; cam: Camera | null }
+export interface Kept { added: string[]; removed: string[]; found?: string[]; papers?: Record<string, string> /* the colour behind each page */; spots: Record<string, [number, number]>; active: string; cam: Camera | null }
 export interface Camera { x: number; y: number; z: number }
 
-export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], more: [], files: [], next: 1, removed: [], spots: {} });
+export const emptyCanvas = (origin = "", routes: string[] = []): Canvas => ({ origin, routes, artboards: [], frames: [], before: [], more: [], files: [], next: 1, removed: [], spots: {} });
 
 const hasPart = (route: string) => route.includes("[");
 const partly = /^(\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
@@ -124,7 +124,9 @@ function offer(c: Canvas, addresses: string[]): boolean {
   let added = false;
   for (const address of addresses) {
     const path = pagePath(address, c.routes);
-    if (c.files.includes(path) || c.artboards.some((a) => a.path === path) || c.more.some((p) => p.path === path)) continue;
+    const there = c.artboards.find((a) => a.path === path);
+    if (there?.again) there.again = undefined;
+    if (c.files.includes(path) || there || c.more.some((p) => p.path === path)) continue;
     if (c.artboards.length < LIMIT && !c.removed.includes(path)) {
       addPage(c, address, false);
       added = true;
@@ -195,11 +197,15 @@ export function moved(c: Canvas, name: string, address: string, title: string, b
   return to;
 }
 
-/** Loads the page of an artboard afresh. */
+/** Loads the page of an artboard afresh. What it showed stays until the new one is there. */
 export function reload(c: Canvas, a: Artboard) {
+  c.before = [...c.before.filter((f) => f.artboard !== a.id), ...c.frames.filter((f) => f.artboard === a.id)];
   c.frames = c.frames.filter((f) => f.artboard !== a.id);
   addFrame(c, a);
 }
+
+/** All frames in the order in which they came: one that moved in the document would load again. */
+export const standing = (c: Canvas) => (c.before.length ? [...c.before, ...c.frames].sort((a, b) => Number(a.name.slice(5)) - Number(b.name.slice(5))) : c.frames);
 
 /** The address turned out to be a file to save, not a page. It goes, and links to it do not bring it back. */
 export function forget(c: Canvas, name: string) {
@@ -208,6 +214,7 @@ export function forget(c: Canvas, name: string) {
   if (path && !c.files.includes(path)) c.files.push(path);
   c.artboards = c.artboards.filter((a) => a.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
+  c.before = c.before.filter((f) => f.artboard !== id);
 }
 
 /** Takes a page off the canvas. It stays in the list. */
@@ -216,6 +223,7 @@ export function removeArtboard(c: Canvas, id: number) {
   if (!a) return;
   c.artboards = c.artboards.filter((x) => x.id !== id);
   c.frames = c.frames.filter((f) => f.artboard !== id);
+  c.before = c.before.filter((f) => f.artboard !== id);
   c.more = c.more.filter((p) => p.path !== a.path);
   c.more.unshift({ path: a.path, address: a.address });
   if (!c.removed.includes(a.path)) c.removed.push(a.path);
@@ -224,7 +232,7 @@ export function removeArtboard(c: Canvas, id: number) {
 /** What is kept of the canvas, so that it looks the same the next time. */
 export function keep(c: Canvas, active: number, cam: Camera | null): Kept {
   return {
-    added: c.artboards.flatMap((a) => (a.kept ? [a.kept] : [])), removed: [...c.removed],
+    added: c.artboards.flatMap((a) => (a.kept ? [a.kept] : [])), found: c.artboards.flatMap((a) => (a.kept || a.again ? [] : [short(a.address)])), removed: [...c.removed],
     spots: Object.fromEntries(c.artboards.map((a) => [a.path, [a.x, a.y]])), active: c.artboards.find((a) => a.id === active)?.path ?? "", cam,
   };
 }
@@ -242,6 +250,10 @@ export function canvasOf(origin: string, routes: string[], kept: Partial<Kept> |
       addPage(c, origin + p, true, URL.parse(origin + p)?.search ? "exact" : "path");
     }
   }
+  // The pages that were found the last time are there at once. One that is not found again is gone the next time.
+  const had = new Set(c.artboards);
+  offer(c, (kept?.found ?? []).filter((p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//")).map((p) => origin + p));
+  for (const a of c.artboards) if (!had.has(a)) a.again = true;
   return c;
 }
 

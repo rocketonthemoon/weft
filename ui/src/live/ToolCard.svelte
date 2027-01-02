@@ -1,6 +1,6 @@
 <script lang="ts">
   // Something the agent did or wants to do: a line that says it, and what is behind it once it is opened.
-  import { getContext } from "svelte";
+  import { getContext, tick } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import { memory } from "./memory.ts";
@@ -8,15 +8,21 @@
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
   import Coded from "./Coded.svelte";
+  import Linked from "./Linked.svelte";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
   import Says from "./Says.svelte";
   import { AimGuard } from "./aim.ts";
   import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
+  import Given from "./Given.svelte";
+  import type { View } from "./given.ts";
 
-  let { tool, by, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onopen, onanswer, onallowturn }: { tool: Tool; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; onopen?: () => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
+  let { tool, by, handed, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onopen, onanswer, onallowturn }: { tool: Tool; /** Where weft gives a file that the agent handed over. */ handed?: (i: number) => string; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; onopen?: () => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
+  const view = getContext<((v: View) => void) | undefined>("view");
+  const reveal = getContext<(() => { icon: string; label: string; run: (v: View) => unknown } | undefined) | undefined>("reveal");
+  const given = $derived(!!handed && !!view && hands(tool) && tool.status === "completed");
   let picked = $state<string[]>([]);
   let otherText = $state("");
 
@@ -39,7 +45,11 @@
 
   // Open is what the person opened, or everything while they look at each step.
   const isOpen = (k: string) => open[`${at}${tool.id} ${k}`] ?? full;
-  const turn = (k: string) => (open[`${at}${tool.id} ${k}`] = !isOpen(k));
+  const turn = (k: string, e: MouseEvent) => {
+    const card = (e.currentTarget as HTMLElement).closest(".card");
+    if (!(open[`${at}${tool.id} ${k}`] = !isOpen(k))) return;
+    void tick().then(() => card?.scrollIntoView({ block: "nearest" })); // the last step of a thread opens below the edge
+  };
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
@@ -145,16 +155,18 @@
       still();
     };
   });
+  /** A name with the characters in it that can't be seen, or that turn the others around. */
+  const seen = (name: string) => name.replace(/[\p{Cc}\p{Cf}\u2028\u2029\u115f\u1160\u3164\uffa0]/gu, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 </script>
 
 {#snippet box(what: string, text: string)}
   <div class="part"><div class="of"><span>{what}</span><button class="icon" aria-label="Copy the {what.toLowerCase()}" title="Copy" onclick={() => oncopy?.(text)}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
-    <pre class="more">{#if what === "Command"}<Coded {text} />{:else}{text}{/if}</pre></div>
+    <pre class="more">{#if what === "Command"}<Coded {text} />{:else}<Linked {text} />{/if}</pre></div>
 {/snippet}
 
 {#snippet behind()}
   {#if got}{@render box(tool.kind === "execute" || tool.command ? "Command" : "Input", got)}{/if}
-  {#each tool.images ?? [] as p, i (i)}<img src="data:{p.mime};base64,{p.data}" alt="What the agent saw" />{/each}
+  {#each tool.images ?? [] as p, i (i)}{@const url = `data:${p.mime};base64,${p.data}`}<button class="saw" aria-label="Open the picture" title="Open the picture" onclick={() => view?.({ url, name: "What the agent saw", type: p.mime })}><img src={url} alt="What the agent saw" /></button>{/each}
   {#if output}{@render box("Output", output)}{:else if !busy && !tool.output && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
 {/snippet}
 
@@ -170,7 +182,7 @@
   {@const opts = tool.choices.filter((c) => c.kind === "question_option")}
   <div class="cards asks qcard" role="group" aria-label="Question from {by}">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3>{#if q.multi}<span class="qhint">Choose one or more</span>{/if}</div>
-    <p class="qtext">{q.text}</p>
+    <p class="qtext"><Linked text={q.text} /></p>
     <div class="qopts">
       {#each opts as c, i (c.id)}
         {#if q.multi}
@@ -198,7 +210,7 @@
   </div>
 {:else if tool.question}
   <div class="qdone">
-    <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span>{tool.question.text}</span></div>
+    <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span><Linked text={tool.question.text} /></span></div>
     {#if tool.question.answer}<div class="qdone-ans"><State is="done" /><span>{tool.question.answer}</span></div>{/if}
   </div>
 {:else if tool.choices?.length}
@@ -207,7 +219,7 @@
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
     {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?", ...(plan ? { switch_mode: "May it begin with this plan?" } : {}) }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
-      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{d.path}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
+      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{seen(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
         <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
     {:else}
@@ -229,11 +241,13 @@
     {#if canAllowTurn}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
+{:else if given}
+  <Given {tool} at={handed!} act={reveal?.()} onview={view!} onopen={(path, url, a) => (a.temp || /^(\/|[a-z]:)/i.test(path) ? reveal?.()?.run({ url, name: a.name, type: "", file: a.name, path }) : openFile(path))} />
 {:else}
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card plain">
-        <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={() => turn(`d${i}`)}>
+        <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={(e) => turn(`d${i}`, e)}>
           <span class="did" class:now={busy}>{recalls && (busy || tool.status === "completed") ? it.did : busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
           {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}{#if busy}<State is="working" />{/if}
@@ -249,7 +263,7 @@
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:goes={!!onopen} class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
           {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.about || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}
           {#if onopen}<button class="all" aria-label="Open {it.what}, {says}" title="Open {it.what}" onclick={onopen}></button>{/if}
-          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={() => turn("out")}></button>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={(e) => turn("out", e)}></button>{/if}
         </div>
         {#if opens && isOpen("out")}<div class="behind">{@render behind()}</div>{/if}
       </div>
@@ -260,6 +274,7 @@
 <style>
   .file { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.file { color: var(--ink-hi); font: 12px/19px var(--mono); }
+  .saw { display: block; align-self: flex-start; max-width: 100%; padding: 0; cursor: zoom-in; }
   button.file:hover { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .cards { display: flex; flex-direction: column; gap: 7px; }
   .head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 23px; margin: -2px 0; text-align: left; }
@@ -299,11 +314,11 @@
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }
   /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
-  .asks { overflow-y: auto; scrollbar-width: thin; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  .asks { overflow-y: auto; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
   :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
   :global(.low) .asks .may { margin: 0 0 6px; }
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(10px); }
+  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(3px); }
   :global(.low) .asks .may:not(:empty) { margin-left: 35px; }
   .why { margin: 0 0 8px; color: var(--ink-3); overflow-wrap: anywhere; }
   .why strong { color: var(--ink-hi); font-weight: 600; }

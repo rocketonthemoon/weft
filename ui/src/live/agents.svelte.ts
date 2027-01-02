@@ -42,6 +42,16 @@ export class Agents {
   making = $state.raw<{ agent: string; seq: number; done: Promise<Thread> } | null>(null);
   /** The thread whose entries are all here. Before that, no entries does not mean that it is empty. */
   #read = $state("");
+  /** The thread is there, but what was said in it is still to come. */
+  get reading() { return !!this.open && this.#read !== this.open && !this.every.length; }
+  // The threads that the person looked at last, so that each shows at once when they come back to it.
+  #seen = new Map<string, Entry[]>();
+  #leave() {
+    if (!this.open || !this.every.length) return;
+    this.#seen.delete(this.open);
+    this.#seen.set(this.open, this.every);
+    if (this.#seen.size > 8) this.#seen.delete(this.#seen.keys().next().value!);
+  }
   get empty() { return !!this.open && this.#read === this.open && !this.entries.length; }
 
   readonly thread = $derived(this.threads.find((t) => t.id === this.open));
@@ -114,7 +124,8 @@ export class Agents {
       this.#startSeq++;
     }
     if (id !== this.open) {
-      this.every = [];
+      this.#leave();
+      this.every = this.#seen.get(id) ?? [];
       this.question = undefined;
       this.opens(this.open, id, carry);
     }
@@ -123,6 +134,10 @@ export class Agents {
     const r = await this.ask<{ thread: Thread; entries: Entry[] }>("GET", `/live/thread?id=${id}`);
     if (project !== this.#project || this.open !== id) return;
     this.#head(r.thread);
+    // What was known from before can be gone by now.
+    const there = new Set(r.entries.map((e) => e.id));
+    const last = r.entries.at(-1)?.id ?? 0;
+    if (this.every.some((e) => e.id <= last && !there.has(e.id))) this.every = this.every.filter((e) => e.id > last || there.has(e.id));
     this.#merge(r.entries);
     this.#read = id;
   }
@@ -134,6 +149,7 @@ export class Agents {
   toNew() {
     if (!this.making || !this.open) return;
     this.opens(this.open, "", false);
+    this.#leave();
     this.open = "";
     this.every = [];
     this.question = undefined;
@@ -200,6 +216,7 @@ export class Agents {
     const seq = ++this.#startSeq;
     const carry = !alone || !before;
     if (before) this.opens(before, "", carry);
+    this.#leave();
     this.open = "";
     this.every = [];
     this.question = undefined;

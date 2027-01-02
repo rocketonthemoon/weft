@@ -43,7 +43,7 @@ func TestLayout(t *testing.T) {
 	if ask(t, s, "GET", "/live/layout", nil, &l, http.StatusOK); l != (layout{}) {
 		t.Fatalf("at the start: %+v", l)
 	}
-	mine := layout{Left: 300, Bottom: 120, RightShut: true}
+	mine := layout{Left: 300, Bottom: 120, RightShut: true, Threads: true}
 	ask(t, s, "POST", "/live/layout", mine, nil, http.StatusOK)
 	ask(t, s, "POST", "/live/layout", layout{Left: -1}, nil, http.StatusBadRequest)
 	if ask(t, s, "GET", "/live/layout", nil, &l, http.StatusOK); l != mine {

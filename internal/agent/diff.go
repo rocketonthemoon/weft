@@ -89,7 +89,7 @@ func Compare(path, old, now string) Diff {
 		h.NewLine = h.at - (h.from - first) + 1
 		show := func(op string, l []string) {
 			for _, s := range l {
-				h.Lines = append(h.Lines, Line{op, strings.TrimRight(s, "\r\n")})
+				h.Lines = append(h.Lines, Line{op, marked(strings.TrimRight(s, "\r\n"))})
 			}
 		}
 		show(" ", a[first:h.from])

@@ -68,25 +68,36 @@ export function parseRemoteImageUrl(raw: string): { href: string; host: string }
   }
 }
 
+type Linked = { kind: "text"; text: string } | { kind: "link"; text: string; to: string };
+// An address in an agent's text, where one in quotes belongs to code, and one in any other text, such as what a command printed.
+const inText = /(?<![\w/="'.@-])(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`⟨。、，！？；：（）「」『』《》【】\x00-\x1f\x7f]+/gi;
+const inAny = /(?<=^|[^\w/.@-]|\x1b\[[\d;]*m)(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\\⟨。、，！？；：（）「」『』《》【】\x00-\x1f\x7f]+/gi;
+
 /** Text, in which a web address can be opened. What ends the sentence, or closes the bracket around it, is not part of it. */
-function words(s: string): Inline[] {
-  const out: Inline[] = [];
+function words(s: string, re = inText): Linked[] {
+  const out: Linked[] = [];
   let at = 0;
-  for (const m of s.matchAll(/(?<![\w/="'])https?:\/\/[^\s<>"'`]+/g)) {
-    let to = m[0].replace(/[.,;:!?]+$/, "");
-    while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?]+$/, "");
-    if (!URL.canParse(to)) continue;
+  for (const m of s.matchAll(re)) {
+    if (m[0].length > 4000) continue; // data, not an address
+    let to = m[0].replace(/[.,;:!?*]+$/, "");
+    while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?*]+$/, "");
+    const address = /^www\./i.test(to) ? `https://${to}` : to;
+    if (!URL.canParse(address)) continue;
     if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
-    out.push({ kind: "link", text: to, to });
+    out.push({ kind: "link", text: to, to: address });
     at = m.index + to.length;
   }
   if (at < s.length) out.push({ kind: "text", text: s.slice(at) });
   return out;
 }
 
+/** Text that is no Markdown, in parts: what can be opened, and the rest as it is. */
+export const linked = (s: string) => words(s, inAny);
+
 export function inline(s: string): Inline[] {
+  if (s.length > 10_000) return words(s); // nobody writes that, and to look for signs in it takes very long
   const out: Inline[] = [];
-  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(\s*(?:<([^>\s]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
   let at = 0;
   for (const m of s.matchAll(re)) {
     if (m.index > at) out.push(...words(s.slice(at, m.index)));
@@ -106,7 +117,7 @@ export function inline(s: string): Inline[] {
       } else {
         out.push({ kind: "text", text: m[0] });
       }
-    } else out.push({ kind: "link", text: m[8], to: m[9] });
+    } else out.push({ kind: "link", text: m[8], to: m[9] ?? m[10] });
     at = m.index + m[0].length;
   }
   if (at < s.length) out.push(...words(s.slice(at)));
@@ -344,7 +355,7 @@ function measureLabel(label: string, shape: MermaidNodeShape): { w: number; h: n
 /** Pure, zero-dependency parser for safe inline SVG rendering of common Mermaid diagrams. Never returns HTML. */
 export function parseMermaid(source: string): MermaidDiagram | null {
   const lines = source.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("%%"));
-  if (!lines.length) return null;
+  if (!lines.length || lines.some((l) => l.length > 1000)) return null;
   const head = lines[0];
 
   if (/^sequenceDiagram\b/i.test(head)) {

@@ -190,7 +190,7 @@
             <span>{error}</span>
             <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
           </div>
-        {:else if !timeLeft}
+        {:else if !timeLeft && expiresAt}
           <div class="note-box" role="status">
             <i aria-hidden="true" class="codicon codicon-info"></i>
             <span>Checking status… if this stalls, tap Retry or Cancel.</span>
@@ -287,7 +287,7 @@
   .pair-shell {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);

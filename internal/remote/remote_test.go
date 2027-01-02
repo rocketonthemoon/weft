@@ -76,6 +76,37 @@ func (f *fakeHost) Thread(_ context.Context, id string, redact bool) (ThreadDeta
 	return cp, nil
 }
 
+// A film of 200 bytes and a text with a key in it.
+func (f *fakeHost) HandedFile(_ context.Context, threadID string, entryID, idx int) (OpenedFile, error) {
+	film := append([]byte{0, 0, 0, 0x20}, []byte("ftypisom")...)
+	film = append(film, bytes.Repeat([]byte{7}, 188)...)
+	text := []byte("API_KEY=abcdef1234567890abcdef\nhello\n")
+	switch {
+	case threadID != "t1" || entryID != 4:
+		return OpenedFile{}, os.ErrNotExist
+	case idx == 0:
+		return OpenedFile{Name: "a film.mp4", Size: 200, Reader: seekable{bytes.NewReader(film)}}, nil
+	case idx == 1:
+		return OpenedFile{Name: "notes.txt", Size: int64(len(text)), Reader: seekable{bytes.NewReader(text)}, Temp: true}, nil
+	}
+	return OpenedFile{}, ErrForbiddenPath
+}
+
+type seekable struct{ *bytes.Reader }
+
+func (seekable) Close() error { return nil }
+
+func (f *fakeHost) SiteIcon(_ context.Context, threadID, site string) ([]byte, string, error) {
+	switch {
+	case threadID != "t1":
+	case site == "logo.example.com":
+		return []byte("logo"), "image/png", nil
+	case site == "plain.example.com":
+		return nil, "", nil
+	}
+	return nil, "", os.ErrNotExist
+}
+
 func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error) {
 	if step != (entryID == 3) {
 		return nil, "", os.ErrNotExist
@@ -1765,6 +1796,58 @@ func TestThreadImageRoute(t *testing.T) {
 	}
 }
 
+// A phone sees what an agent handed over: what it is, a part of a film, and a text only to keep, without its secrets.
+func TestFileThatWasHandedOver(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	get := func(q, rng string) *httptest.ResponseRecorder {
+		hdr := map[string]string{}
+		if rng != "" {
+			hdr["Range"] = rng
+		}
+		return doReq(h, http.MethodGet, "/remote/api/thread/file?threadId=t1&"+q, tok, nil, hdr)
+	}
+	if rr := doReq(h, http.MethodGet, "/remote/api/thread/file?threadId=t1&entryId=4&idx=0", "", nil, nil); rr.Code != http.StatusUnauthorized {
+		t.Errorf("without signing in: %d", rr.Code)
+	}
+	for q, want := range map[string]int{"entryId=4&idx=0": 200, "entryId=4&idx=-1": 400, "entryId=x&idx=0": 400, "entryId=5&idx=0": 404, "entryId=4&idx=2": 403, "entryId=4&idx=1": 415} {
+		if rr := get(q, ""); rr.Code != want {
+			t.Errorf("%s: %d, want %d", q, rr.Code, want)
+		}
+	}
+	var a FileAbout
+	rr := get("entryId=4&idx=0&about=1", "")
+	if err := json.Unmarshal(rr.Body.Bytes(), &a); err != nil || a != (FileAbout{Name: "a film.mp4", Size: 200, Type: "video/mp4"}) {
+		t.Errorf("about: %+v %v", a, err)
+	}
+	rr = get("entryId=4&idx=0", "bytes=100-109")
+	if rr.Code != http.StatusPartialContent || rr.Body.Len() != 10 || rr.Header().Get("Content-Range") != "bytes 100-109/200" || rr.Header().Get("Content-Type") != "video/mp4" ||
+		rr.Header().Get("X-Content-Type-Options") != "nosniff" || rr.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Errorf("a part: %d %d %v", rr.Code, rr.Body.Len(), rr.Header())
+	}
+	rr = get("entryId=4&idx=0&download=1", "")
+	if rr.Body.Len() != 200 || rr.Header().Get("Content-Disposition") != `attachment; filename="a film.mp4"` {
+		t.Errorf("to keep: %d %v", rr.Body.Len(), rr.Header())
+	}
+	rr = get("entryId=4&idx=1&download=1", "")
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "hello") || strings.Contains(rr.Body.String(), "abcdef1234567890") {
+		t.Errorf("a text: %d %q", rr.Code, rr.Body.String())
+	}
+}
+
+func TestMediaType(t *testing.T) {
+	for head, want := range map[string]string{
+		"\x00\x00\x00\x20ftypisom": "video/mp4", "\x00\x00\x00\x20ftypmp42": "video/mp4", "\x00\x00\x00\x14ftypqt  ": "video/quicktime", "\x00\x00\x00\x20ftypavif": "image/avif",
+		"\x00\x00\x00\x20ftypheic": "", "\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm": "video/webm", "\x1a\x45\xdf\xa3\x9f\x42\x86\x81matroska": "",
+		"GIF89a\x01\x00\x01\x00\x00\x00": "image/gif", "<svg xmlns='http://": "", "<!doctype html><script>": "", "short": "",
+	} {
+		if got := MediaType([]byte(head)); got != want {
+			t.Errorf("%q = %q, want %q", head, got, want)
+		}
+	}
+}
+
 // What a step gave is a picture of the screen: it needs the yes to screenshots.
 func TestPictureOfAStepNeedsTheYesToScreenshots(t *testing.T) {
 	mgr, _, _, _, _ := newTestEnv(t)
@@ -2230,4 +2313,19 @@ func TestIdempotencyFingerprintAndSingleflight(t *testing.T) {
 		t.Fatalf("expected singleflight 1 NewThread call, got %d", host.newCalls)
 	}
 	host.mu.Unlock()
+}
+
+func TestSiteIconForAPhone(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	for _, c := range []struct {
+		q, tok, kind string
+		want         int
+	}{{"threadId=t1&site=logo.example.com", "", "", 401}, {"threadId=t1&site=logo.example.com", tok, "image/png", 200}, {"threadId=t1&site=plain.example.com", tok, "", 204}, {"threadId=t2&site=logo.example.com", tok, "", 404}, {"threadId=t1&site=evil.example.com", tok, "", 404}} {
+		rr := doReq(h, http.MethodGet, "/remote/api/thread/site-icon?"+c.q, c.tok, nil, nil)
+		if rr.Code != c.want || c.kind != "" && rr.Header().Get("Content-Type") != c.kind || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %d %v", c.q, rr.Code, rr.Header())
+		}
+	}
 }

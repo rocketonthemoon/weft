@@ -34,7 +34,8 @@ aside:not(.agent) > :is(.top, .title, h2):first-child, aside .trash-view > .top:
 @keyframes unfold { from { opacity: 0; translate: 0 var(--from, -4px); } }
 @media (prefers-reduced-motion: no-preference) {
   aside:not(.agent) > *, .right > .part { animation: arrive 0.16s ease-out; }
-  .menu, .drop, .picker { animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); }
+  .menu, .drop, .picker, dialog[open] { animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); }
+  dialog[open]::backdrop { animation: arrive 0.14s ease-out; }
   .ways, .found { --from: 4px; animation: unfold 0.14s cubic-bezier(0.2, 0, 0, 1); } /* these open upwards */
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease; }

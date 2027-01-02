@@ -18,8 +18,9 @@
   const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const line = (h: Change["hunks"][number]) => h.newLine + Math.max(0, h.lines.findIndex((l) => l.op !== " "));
 
+  const commit = $derived(shown.commit?.id);
   $effect(() => {
-    const id = shown.commit?.id;
+    const id = commit;
     const n = ++filesTurn;
     untrack(() => (ofCommit = []));
     if (id) git.ask<File[]>("/files", { commit: id }).then((l) => { if (n === filesTurn && shown.commit?.id === id) ofCommit = l; }, (e) => { if (n === filesTurn && shown.commit?.id === id) onerror(e); });

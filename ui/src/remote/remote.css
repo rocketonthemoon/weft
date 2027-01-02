@@ -405,3 +405,7 @@ button:disabled {
 .bell-n.asks { background: var(--weld); }
 
 .only-heard { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* What says that something loads comes only if it takes a while. */
+@keyframes later { from { opacity: 0; } }
+.later { animation: later 0.16s 0.25s ease-out both; }

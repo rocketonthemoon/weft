@@ -4,6 +4,7 @@
   import type { Entry } from "../live/agentTypes.ts";
   import { how } from "../live/behind.ts";
   import Coded from "../live/Coded.svelte";
+  import Linked from "../live/Linked.svelte";
   import Says from "../live/Says.svelte";
   import { took } from "../live/usage.ts";
   import { getPrinted, type RemoteEntry } from "./api.ts";
@@ -136,7 +137,7 @@
       <pre class="mono"><Coded text={command} /></pre>
       {#if text}
         {@render box("Output", text)}
-        <pre class="mono out">{text}</pre>
+        <pre class="mono out"><Linked {text} /></pre>
       {:else}<p class="none">{going ? "It has printed nothing yet." : "It printed nothing."}</p>{/if}
     {:else}
       {#if e.sub.task}

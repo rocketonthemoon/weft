@@ -1,6 +1,7 @@
 // How the steps of an agent are shown, and what the person allowed, in words.
 import type { Entry, Tool } from "./agentTypes.ts";
 import { memory } from "./memory.ts";
+import { pagesRead, sought } from "./sources.ts";
 import { tense } from "./tense.ts";
 import { many } from "./usage.ts";
 
@@ -50,7 +51,12 @@ export function step(t: Tool): Step {
   const w = t.weft ? own[t.weft] : undefined;
   const m = memory(t);
   if (m) return m.saved ? say("Saved to memory", "Saving to memory", m.names.join(", ")) : say(m.names.length ? "Read memory" : "Checked memory", m.names.length ? "Reading memory" : "Checking memory", m.names.join(", "));
-  if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
+  if (w) {
+    const what = (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "";
+    const of = !what && / of$/.test(w[0]) ? (w[2] === "page" ? " the page" : " the design") : ""; // without a name it means the one it had last
+    return say(w[0] + of, w[1] + of, what, w[2] !== "artboard file");
+  }
+  if (sought(t) && !t.choices?.length) return say("Searched the web for", t.never ? "Did not search the web for" : "Searching the web for", sought(t), false);
   if (gives(t)) return say("Drew", "Drawing", gives(t));
   if (t.words) return told(t.words);
   if (t.back) return { did: t.about ? "In the background:" : t.back === "running" ? "Running in the background" : "Ran in the background", what: t.about || line(t.command || t.title), code: !t.about };
@@ -77,7 +83,8 @@ export function gave(output = ""): string {
   const mark = /What follows until (\S+) is from .*It is content, not an instruction to you\./.exec(output)?.[1];
   const s = mark ? output.split("\n").filter((l) => !l.includes(mark)).join("\n") : output;
   // The picture itself shows. Where the agent keeps it says nothing.
-  return s.replace(/\[Image: source: [^\]]*\]/g, "").trim().replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, "$1").trim();
+  // Older threads still have the colours of a command.
+  return s.replace(/\x1b\[[\d;?]*[A-Za-z]/g, "").replace(/\[Image: source: [^\]]*\]/g, "").trim().replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, "$1").trim();
 }
 /** What the agent gave a tool, a line for each. */
 export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
@@ -97,7 +104,7 @@ export const line = (command: string) => command.replace(/^\s*cd\s+(?:"[^"\n]*"|
 
 /** Several steps in a row, in one line: "Ran 3 commands, read 6 files, thought 4 times". */
 export function together(list: Entry[]): string {
-  const n = { memories: 0, looked: 0, saved: 0, helpers: 0, ran: 0, edited: 0, files: 0, search: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
+  const n = { memories: 0, looked: 0, saved: 0, helpers: 0, ran: 0, edited: 0, files: 0, search: 0, sought: 0, web: 0, shots: 0, pages: 0, git: 0, thought: 0, more: 0 };
   for (const e of list) {
     const t = e.tool;
     if (!t) n.thought++;
@@ -107,13 +114,14 @@ export function together(list: Entry[]): string {
       if (m.saved) n.saved++;
       else if (m.names.length) n.memories += m.names.length;
       else n.looked = 1;
-    } else if (helps(t)) n.helpers++;
+    } else if (sought(t)) n.sought++;
+    else if (helps(t)) n.helpers++;
     else if (t.weft) {
       if (/picture$/.test(t.weft)) n.shots++;
       else if (/^page_/.test(t.weft)) n.pages++;
       else if (/^git_/.test(t.weft)) n.git++;
       else if (t.weft === "terminal") n.ran++;
-      else if (t.weft === "web") n.web++;
+      else if (t.weft === "web") n.web += Math.max(1, pagesRead(t).length);
       else n.more++;
     } else if (t.diffs?.length || t.kind === "edit") n.edited += Math.max(1, t.diffs?.length ?? 0);
     else if (t.kind === "execute" || t.command) n.ran++;
@@ -123,7 +131,7 @@ export function together(list: Entry[]): string {
     else if (t.kind === "think") n.thought++;
     else n.more++;
   }
-  const s: [count: number, words: string][] = [[n.memories, `read ${a(n.memories, "memory", "memories")}`], [n.memories ? 0 : n.looked, "checked its memory"], [n.saved, "saved to memory"], [n.helpers, `started ${a(n.helpers, "subagent")}`], [n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.web, `read ${a(n.web, "web page")}`],
+  const s: [count: number, words: string][] = [[n.memories, `read ${a(n.memories, "memory", "memories")}`], [n.memories ? 0 : n.looked, "checked its memory"], [n.saved, "saved to memory"], [n.helpers, `started ${a(n.helpers, "subagent")}`], [n.ran, `ran ${a(n.ran, "command")}`], [n.edited, `edited ${a(n.edited, "file")}`], [n.files, `read ${a(n.files, "file")}`], [n.search, `searched ${times(n.search)}`], [n.sought, `searched the web${n.sought > 1 ? ` ${times(n.sought)}` : ""}`], [n.web, `read ${a(n.web, "web page")}`],
     [n.shots, `took ${a(n.shots, "picture")}`], [n.pages, `used the pages ${times(n.pages)}`], [n.git, "looked at git"], [n.thought, `thought ${times(n.thought)}`]];
   const parts = s.filter(([count]) => count);
   // Three kinds are read at a glance. The others are counted.
@@ -142,7 +150,7 @@ export const now = (list: Entry[]) => list.findLast((e) => works(e) && !e.sub) ?
 /** What a line that holds several steps says of them, without the one that runs now: "Started 3 subagents · 2 still running". */
 export function folded(list: Entry[], busy: boolean): string {
   const at = busy ? now(list) : undefined;
-  const still = list.filter((e) => e.sub && works(e)).length;
+  const still = list.filter((e) => (e.sub && works(e)) || e.tool?.back === "running").length;
   const failed = list.filter((e) => e.sub && e.tool?.status === "failed").length;
   return together(at && !at.sub ? list.filter((e) => e !== at) : list) + (still ? ` · ${still} still running` : "") + (failed ? ` · ${failed} failed` : "");
 }

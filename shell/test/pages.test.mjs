@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { LIST, openThreads, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-pages-"));
@@ -232,11 +232,11 @@ test("with two agents the question waits until one is chosen, and goes there", a
   await button("More").click();
   await win.getByRole("group", { name: "More" }).getByRole("button", { name: "Agent settings" }).click(); // a notice can have one too
   await addAgent("Bosun", "FAKE_DELAY=1500"); // takes its time to start
-  await button("Threads").click();
-  await win.locator(".menu .item.two").first().hover();
-  await win.locator(".menu .item .icon").first().click(); // no thread is open, so weft can't tell which agent is meant
+  await openThreads(win);
+  await win.locator(`${LIST} .item.two`).first().hover();
+  await win.locator(`${LIST} .item .icon`).first().click(); // no thread is open, so weft can't tell which agent is meant
   await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
-  await until(async () => (await win.locator(".menu .pick").count()) === 0, "the thread is deleted");
+  await until(async () => (await win.locator(`${LIST} .pick`).count()) === 0, "the thread is deleted");
   await win.keyboard.press("Escape");
   writeFileSync(broken, "");
   await restart();
@@ -284,14 +284,14 @@ test("weft offers to load the pages again only if none of them took up what the 
 test("closing the project asks while an agent works", async () => {
   await win.locator(".composer textarea").fill("wait");
   await win.keyboard.press("Enter");
-  await win.getByText("Working", { exact: true }).waitFor();
+  await win.getByText("Working", { exact: true }).first().waitFor();
   await goHome();
   const ask = win.getByRole("dialog", { name: "Close harbor?" });
   await ask.waitFor();
   await shoot("close");
   await settled(win);
   await ask.getByRole("button", { name: "Stay" }).click();
-  await win.getByText("Working", { exact: true }).waitFor();
+  await win.getByText("Working", { exact: true }).first().waitFor();
   await goHome();
   await ask.waitFor();
   await settled(win);

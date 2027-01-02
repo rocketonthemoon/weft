@@ -662,19 +662,31 @@ All of weft is one surface with lines through the whole window, and what changes
 - **The layout is final at once, only the picture glides there.** So nothing waits for a movement, and each one can turn round halfway.
 - Panes and the terminal come from behind their edge, and the canvas glides along. The strip over what is chosen slides to what is chosen next.
 - A pane that is on its way out is `inert`: it can't be clicked, and a screen reader passes over it.
+- **What is there stays until the new is there.** A page that weft loads again keeps its picture (`before` in `canvas.ts`; not if the
+  person asks for it, as the page may be stuck), the layers of the last page stay until
+  those of the next are read, and a thread that was open before shows at once while weft reads it again. Before a page has painted, its place has the page's own
+  colour (`paper` in `preview-preload.cjs`), which weft keeps with the canvas. Pages found through links are on the canvas at once the next time.
+- **What says that something loads comes only if it takes a while** (a quarter of a second, or one for an agent that starts).
+- **Lists keep their place** (`places.ts`): the left pane by view, each thread, the settings, and the folders that were open in Files.
 - With "reduce motion" on the computer, and while an edge is dragged, nothing glides.
 - **Pictures of pages come one after the other** (`picture` in `Live.svelte`). Each moves the canvas for a moment, and an agent can ask for several at once: taken
   together, one showed another page, or weft's own window.
-- **The phone app on a computer** has the same parts, laid out for it (from 900 pixels). The threads stand at the left and can be folded away, the thread is a
+- **The phone app on a computer** has the same parts, laid out for it (from 800 pixels). The threads stand at the left and can be folded away, the thread is a
   column in the middle, and steps, background tasks, artifacts and changes stand beside it at the right, one at a time. From 1180 pixels the thread can be used
   meanwhile; below that they lie over it. Home is the box for a new thread. Narrower, it is the phone app, and a window that changes its width loses nothing.
 - **The bell** lists which threads wait for an answer and which have finished since the person last looked at them. Only the times of looking are kept, on that device.
 - **On the phone** (`ui/src/remote/move.ts`) a screen pulls the next one in, by a view transition. A sheet and the menu slide, and give the focus
-  back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time.
+  back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time. In a sheet, a step
+  is no lower than the list that it came from.
+- **On a wide screen only what changes moves** (`glides` in `move.ts`): the talk keeps to the middle, the title to the left and the buttons to the right. What goes
+  out lies over the thread, which has its room already. While the window changes its size, as when a tablet is turned, nothing glides and what was open stays open.
+- **What was sent stands in the thread at once**, also while the agent still starts, and goes back into the box if it can't be sent.
+- **The line about a lost connection waits for 0.8 seconds** and lies over the thread. The app itself (`/assets/`) comes from the device the next time.
+- **The keyboard of an iPhone or iPad lies over the page.** weft takes its height from `visualViewport`, so that the message box stands above it (`aboveKeyboard`).
 - **Back closes the last thing that opened** (`ui/src/remote/back.ts`): a menu, a sheet, a step in it, Changes, then the thread, or the thread before it. Each
   is a layer, and the browser's history has as many entries as there are layers, so what was closed with its button leaves no dead step. Forward goes
   nowhere, as what was closed is not kept. Escape does the same for what stands beside a thread.
-- **Between 900 and 1180 pixels** Changes takes the room of the list of threads, which is then behind the menu. The menu button says how many notifications wait.
+- **Between 800 and 1180 pixels** Changes takes the room of the list of threads, which is then behind the menu. The menu button says how many notifications wait.
 - **A thread is as it was left**: where it was scrolled to, and what was written in it, also after the page was loaded again, was locked or lost its session.
   That is kept in this tab alone. Signing out and "revoked" clear it. Photos can't be kept. A round button leads to the newest message.
 - **A question with choices is a form** (`ElicitationForm.svelte`), the same on the desktop and on the phone: each question above its choices, a short list as rows

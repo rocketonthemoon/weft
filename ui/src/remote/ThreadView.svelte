@@ -1,6 +1,14 @@
 <script module lang="ts">
-  /** Where the person was in a thread that Changes took the place of. */
-  const places = new Map<string, number>();
+  /** Where the person was in each thread, kept in this tab. */
+  const PLACES = "weft.places";
+  const places = new Map<string, number>((() => { try { return JSON.parse(sessionStorage.getItem(PLACES) ?? "[]"); } catch { return []; } })());
+  export function keepPlaces() { try { sessionStorage.setItem(PLACES, JSON.stringify([...places].slice(-50))); } catch { /* no room or no storage */ } }
+  export function forgetPlaces() { places.clear(); try { sessionStorage.removeItem(PLACES); } catch { /* there is none */ } }
+
+  /** What was just sent stands in the thread at once, until the computer says it itself. */
+  let sent = $state.raw<Record<string, { text: string; after: number; pictures: number }>>({});
+  export function justSent(thread: string, text: string, after = 0, pictures = 0) { sent = { ...sent, [thread]: { text, after, pictures } }; }
+  export function notSent(thread: string) { const { [thread]: _, ...rest } = sent; sent = rest; }
 </script>
 
 <script lang="ts">
@@ -12,7 +20,7 @@
   import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
-  import { gave, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
+  import { gave, hands, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -20,6 +28,7 @@
     fetchDocMarkdown,
     getDocUrl,
     getProjectImageUrl,
+    getThreadFileUrl,
     getThreadImageUrl,
     getThreadReferencedImageUrl,
     listFiles,
@@ -50,10 +59,19 @@
   import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import { fade } from "svelte/transition";
-  import { closes } from "./back.ts";
-  import { wide } from "./move.ts";
+  import { closes, layer } from "./back.ts";
+  import { keep, shareFile, sharesFiles } from "./share.ts";
+  import Given from "../live/Given.svelte";
+  import { bytes, named, seems, type About, type View } from "../live/given.ts";
+  import Look from "../live/Look.svelte";
+  import { touches, wide } from "./move.ts";
+  import { MediaQuery } from "svelte/reactivity";
   import WorkSheet from "./WorkSheet.svelte";
   import ElicitationForm from "../live/ElicitationForm.svelte";
+  import Sources from "./Sources.svelte";
+  import { sources } from "../live/sources.ts";
+  import Linked from "../live/Linked.svelte";
+  import SiteLogos from "../live/SiteLogos.svelte";
   import StepSheet from "./StepSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageSheet from "./UsageSheet.svelte";
@@ -63,7 +81,7 @@
   const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
   const MAX_EDGE_PX = 1600;
   const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
-  const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+  const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|avif|mp4|m4v|webm|mov)$/i;
   const DOC_MD_RE = /\.(md|markdown)$/i;
   const DOC_PDF_RE = /\.pdf$/i;
   const DOC_DOCX_RE = /\.docx$/i;
@@ -210,12 +228,10 @@
   let copyNotice = $state("");
   let copyNoticeTimer = 0;
   let failedImages = $state<Record<string, boolean>>({});
-  let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
-  let lightboxZoom = $state(false);
-  let lightboxError = $state("");
-  let lightboxDownloadUrl = $state("");
+  /** A picture or a film that is in front of everything. */
+  let viewing = $state.raw<View | null>(null);
   interface DocSheetState {
-    kind: "md" | "pdf" | "docx" | "image" | "file";
+    kind: "md" | "pdf" | "docx" | "file";
     name: string;
     path: string;
     apiPath: string;
@@ -417,12 +433,12 @@
 
   function isPreviewableDocPath(p: string): boolean {
     const c = cleanFilePath(p);
-    return IMAGE_EXT_RE.test(c) || DOC_MD_RE.test(c) || DOC_PDF_RE.test(c) || DOC_DOCX_RE.test(c);
+    return MEDIA_EXT_RE.test(c) || DOC_MD_RE.test(c) || DOC_PDF_RE.test(c) || DOC_DOCX_RE.test(c);
   }
 
   function docPathIcon(p: string): string {
     const c = cleanFilePath(p);
-    if (IMAGE_EXT_RE.test(c)) return "file-media";
+    if (MEDIA_EXT_RE.test(c)) return "file-media";
     if (DOC_PDF_RE.test(c)) return "file-pdf";
     if (DOC_MD_RE.test(c)) return "book";
     return "file";
@@ -430,7 +446,7 @@
 
   function docPathActionTitle(p: string): string {
     const c = cleanFilePath(p);
-    if (IMAGE_EXT_RE.test(c)) return `Preview ${p}`;
+    if (MEDIA_EXT_RE.test(c)) return `Preview ${p}`;
     if (DOC_MD_RE.test(c)) return `Read ${p}`;
     if (DOC_PDF_RE.test(c)) return `Open ${p}`;
     if (DOC_DOCX_RE.test(c)) return `Download ${p}`;
@@ -439,13 +455,13 @@
 
   async function handleFileChipClick(path: string) {
     const cleaned = cleanFilePath(path);
-    if (IMAGE_EXT_RE.test(cleaned)) {
+    if (MEDIA_EXT_RE.test(cleaned)) {
       const target = resolveDocTarget(cleaned);
       if (target) {
         if (target.threadId) {
-          openLightbox(getThreadReferencedImageUrl(target.threadId, target.apiPath), baseName(cleaned), cleaned);
+          view(getThreadReferencedImageUrl(target.threadId, target.apiPath), named(cleaned), seems(cleaned), cleaned);
         } else {
-          openLightbox(getProjectImageUrl(target.apiPath), target.apiPath, cleaned);
+          view(getProjectImageUrl(target.apiPath), named(cleaned), seems(cleaned), cleaned);
         }
         return;
       }
@@ -523,9 +539,19 @@
     await copyPathWithNotice(path);
   }
 
+  const gives = (e: RemoteEntry) => !!e.tool && hands(e.tool as unknown as Tool) && e.tool.status === "completed";
+  /** What the agent gave opens as it would from its path. What that can't lead to is there to download. */
+  function openGiven(path: string, url: string, a: About) {
+    const cleaned = cleanFilePath(path);
+    if (!a.temp && (DOC_MD_RE.test(cleaned) || DOC_PDF_RE.test(cleaned)) && resolveDocTarget(cleaned)) return void handleFileChipClick(path);
+    docSheet = { kind: "file", name: a.name, path: cleaned, apiPath: "", size: a.size, downloadUrl: `${url}&download=1` };
+  }
+
   setContext("file", (path: string) => {
     void handleFileChipClick(path);
   });
+
+  setContext("site", (site: string) => `/remote/api/thread/site-icon?threadId=${encodeURIComponent(thread.id)}&site=${encodeURIComponent(site)}`);
 
   async function copyAssistantText(entryId: number, text: string) {
     try {
@@ -541,61 +567,32 @@
   }
 
 
-  function openLightbox(url: string, name: string, fallbackPath?: string) {
-    lightboxZoom = false;
-    lightboxError = "";
-    lightboxDownloadUrl = "";
-    lightbox = { url, name, fallbackPath };
+  /** From the thread it takes the place of what stood beside that. What opened from there stays the way back. */
+  function look(v: View, pressed?: HTMLElement) {
+    const beside = steps || behindId !== null || docSheet || endSheet || workOpen;
+    if (pressed ? !pressed.closest("dialog") : !beside) instead();
+    viewing = v;
   }
+  const view = (url: string, name: string, type: string, path = name, pressed?: HTMLElement) => look({ url, name, type, save: `${url}${url.includes("?") ? "&" : "?"}download=1`, file: baseName(path), path }, pressed);
 
-  function closeLightbox() {
-    lightbox = null;
-    lightboxZoom = false;
-    lightboxError = "";
-    lightboxDownloadUrl = "";
+  /** Why a picture or a film does not show. */
+  async function whyNot(v: View): Promise<string> {
+    const r = await fetch(v.url, { headers: { Range: "bytes=0-0" } }).catch(() => null);
+    if (!r) return "Your computer can't be reached now.";
+    if (r.ok) return "";
+    const a = await r.json().catch(() => null);
+    return typeof a?.error === "string" ? a.error : "";
   }
-
-  async function handleLightboxError() {
-    const url = lightbox?.url;
-    const fb = lightbox?.fallbackPath;
-    if (!url) return;
-    const tooLarge = await probeFileTooLarge(url);
-    if (lightbox?.url !== url) return;
-    if (tooLarge) {
-      const dlUrl =
-        tooLarge.downloadUrl || `${url}${url.includes("?") ? "&" : "?"}download=1`;
-      if (fb) {
-        closeLightbox();
-        docSheet = {
-          kind: "image",
-          name: baseName(fb),
-          path: fb,
-          apiPath: fb,
-          size: tooLarge.size,
-          tooLarge: true,
-          downloadUrl: dlUrl,
-        };
-        return;
-      }
-      lightboxError = "This image is larger than 10 MB — download it to view on your device.";
-      lightboxDownloadUrl = dlUrl;
-      return;
+  const canShare = sharesFiles();
+  const share = async (v: View) => {
+    try {
+      if ((await shareFile(v)) === "again") showCopyNotice("It is ready. Press Share once more.");
+    } catch (e) {
+      showCopyNotice(e instanceof Error ? e.message : "It could not be shared.");
     }
-    lightboxError = "Could not load this image.";
-    lightboxDownloadUrl = `${url}${url.includes("?") ? "&" : "?"}download=1`;
-  }
+  };
+  const acts = [...(canShare ? [{ icon: "share", label: "Share", run: share }] : []), { icon: "cloud-download", label: "Download", run: keep }];
 
-  function setupLightbox(node: HTMLDialogElement) {
-    const before = document.activeElement as HTMLElement | null;
-    node.showModal();
-    node.querySelector<HTMLElement>('[aria-label="Close"]')?.focus();
-    return {
-      destroy() {
-        node.close();
-        if (before?.isConnected) before.focus();
-      },
-    };
-  }
   /** What is open of the agent's steps: all those of a line in the thread, one of them (at), or one that is a line by itself. */
   let steps = $state<{ line?: string; at?: number } | null>(null);
   // The same lines as in weft's window: several steps are one, and a turn ends with how long it took.
@@ -635,6 +632,7 @@
   let workOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
+  const narrow = new MediaQuery("max-width: 560px");
   let lastGateCount = 0;
   let streamNearBottom = $state(true);
   let askInView = $state(false); // who reads the question need not be led to it
@@ -646,22 +644,19 @@
   /** The thread stays at its end as it grows, until the person scrolls up. What came in since is no sign of that. */
   let follows = true;
   let wasTop = 0;
-  // Back from Changes, which took its place, it is where the person was.
-  const place = untrack(() => (every.length ? places.get(thread.id) : undefined));
-  if (place === undefined) places.delete(untrack(() => thread.id));
-  else {
-    follows = false;
-    lastCount = untrack(() => every.length + gates.length);
-    lastGateCount = untrack(() => gates.length);
-  }
-  $effect(() => {
-    if (!streamEl || place === undefined) return;
-    streamEl.scrollTop = wasTop = place;
-    untrack(updateStreamNearBottom);
+  // Back in a thread, it is where the person was, as soon as there is something to see. Unless it asks: then the question shows.
+  let placeOf = "";
+  let place: number | undefined;
+  $effect.pre(() => {
+    const id = thread.id;
+    if (id === placeOf) return;
+    placeOf = id;
+    untrack(() => { place = gates.length || thread.status === "asking" ? undefined : places.get(id); });
+    follows = place === undefined;
   });
 
   function updateStreamNearBottom() {
-    if (!streamEl) return;
+    if (!streamEl || place !== undefined) return;
     const below = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight;
     if (below < 24) follows = true;
     else if (streamEl.scrollTop < wasTop - 1) follows = false;
@@ -692,6 +687,11 @@
     streamNearBottom = true;
   }
 
+  /** Sent, and not in the thread yet. */
+  const onWay = $derived.by(() => { const s = sent[thread.id]; return s && !every.some((e) => e.type === "user" && e.id > s.after) && !(thread.queue ?? []).some((q) => !goesFirst(q)) ? s : undefined; });
+  /** While the agent starts, the message that started it waits in the queue. To the person it is sent. */
+  function goesFirst(q: { text?: string; kept?: boolean }) { return !q.kept && thread.status === "starting" && sent[thread.id]?.text === (q.text ?? "").trim(); }
+  $effect(() => { if (onWay) void tick().then(() => scrollStreamToBottom()); });
   const isStarting = $derived(thread.status === "starting");
   const isWorking = $derived(
     thread.status === "working" || thread.status === "checking",
@@ -706,7 +706,7 @@
   const isComposerEmpty = $derived(
     !draft.trim() && !attachments.length && !files.length,
   );
-  const queuedMessages = $derived(thread.queue ?? []);
+  const queuedMessages = $derived((thread.queue ?? []).filter((q) => !goesFirst(q)));
   let queueBusy = $state<Record<number, boolean>>({});
   const anyQueueBusy = $derived(Object.values(queueBusy).some(Boolean));
   let queueExpanded = $state(false);
@@ -767,6 +767,8 @@
     const going = now(entries as unknown as Entry[]);
     return entries.at(-1)?.compact?.is === "running" || (!!going && (!!going.sub || shown.some((r) => r === going)));
   });
+  /** A page of the web that only a person can go on with, and only at the computer. */
+  const site = $derived(entries.some((e) => e.tool?.waits && e.tool.status === "in_progress"));
   const liveStep = $derived(activeTool || thread.focus || thread.step || "Working…");
 
   const statusText = $derived(
@@ -822,6 +824,7 @@
     shut();
   }
   function shut() {
+    viewing = null;
     steps = null;
     behindId = null;
     workOpen = false;
@@ -1372,9 +1375,7 @@
         atResults = [];
         clearAtFetch();
         failedImages = {};
-        lightbox = null;
-        lightboxError = "";
-        lightboxDownloadUrl = "";
+        viewing = null;
         closeDocSheet();
         copyNotice = "";
         queueExpanded = false;
@@ -1385,7 +1386,7 @@
         lastCount = 0;
         lastGateCount = 0;
         streamNearBottom = true;
-        follows = true;
+        follows = place === undefined;
         wasTop = 0;
       });
     }
@@ -1409,7 +1410,15 @@
     const gateCount = gates.length;
     const count = every.length + gateCount;
     void entries, liveStep, isWorking, work.length; // text that grows, and the lines at the end
-    if (streamEl) {
+    void thread.id;
+    if (place !== undefined) {
+      if (!streamEl || !count) return;
+      const to = place;
+      place = undefined;
+      streamEl.scrollTop = wasTop = to;
+      follows = false;
+      untrack(updateStreamNearBottom);
+    } else if (streamEl) {
       if (gateCount > lastGateCount) {
         queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
       } else if (follows || (lastCount === 0 && count)) {
@@ -1424,7 +1433,15 @@
   // The message box or the phone's keyboard takes room from it.
   $effect(() => {
     if (!streamEl || typeof ResizeObserver === "undefined") return;
-    const o = new ResizeObserver(() => follows && scrollStreamToBottom(false));
+    const o = new ResizeObserver(() => {
+      // The field that the person types in stays in sight when the keyboard comes.
+      const field = document.activeElement as HTMLElement | null;
+      if (field?.matches("input, select, textarea") && streamEl!.contains(field)) {
+        const at = field.getBoundingClientRect(), all = streamEl!.getBoundingClientRect();
+        if (at.bottom > all.bottom - 16) streamEl!.scrollTop += at.bottom - all.bottom + 16;
+        else if (at.top < all.top + 40) streamEl!.scrollTop -= all.top + 40 - at.top;
+      } else if (follows) scrollStreamToBottom(false);
+    });
     o.observe(streamEl);
     return () => o.disconnect();
   });
@@ -1435,14 +1452,8 @@
     if (!composerEl) return;
     if (typeof CSS !== "undefined" && CSS.supports("field-sizing", "content")) return;
     composerEl.style.height = "auto";
-    composerEl.style.height = `${Math.min(120, Math.max(44, composerEl.scrollHeight))}px`;
+    composerEl.style.height = `${Math.min(144, Math.max(62, composerEl.scrollHeight))}px`;
   });
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   function resolveImageMime(file: File): string {
     if (file.type) return file.type.toLowerCase();
@@ -1919,27 +1930,20 @@
     if (gate.verb === "delete") return "May it delete this?";
     if (gate.verb === "move") return "May it move this?";
     if (gate.path) return "May it change this file?";
+    if (safeChoices(gate).allowChoices.length > 1) return `${activeAgentLabel} asks you`;
     return "May it do this?";
   }
 
+  /** What can be answered here. Only the kind of a choice says what it does, never its name. */
   function safeChoices(gate: RemoteGate) {
-    const raw = (gate.choices ?? []).filter(
-      (c) =>
-        c.kind !== "allow_always" &&
-        c.kind !== "allow_all" &&
-        c.kind !== "reject_always" &&
-        !String(c.id).includes("always") &&
-        !/allow\s+always/i.test(c.name),
-    );
-    const reject = raw.find((c) => c.kind.startsWith("reject") || /reject|deny/i.test(c.name));
-    const allow = raw.find((c) => c.kind === "allow_once" || /allow\s*once|allow|proceed/i.test(c.name));
-    return { rejectChoice: reject, allowChoice: allow }; // only what the computer offers can be answered
+    const all = gate.choices ?? [];
+    return { rejectChoice: all.find((c) => c.kind === "reject_once"), allowChoices: all.filter((c) => c.kind === "allow_once") };
   }
 
   function questionOptions(gate: RemoteGate): { id: string; label: string; nonce?: string }[] {
     if (gate.choices?.length) {
       const opts = gate.choices.filter(
-        (c) => c.kind === "question_option" || c.kind === "option" || !c.kind.startsWith("reject"),
+        (c) => !c.kind.startsWith("reject") && c.kind !== "question_custom", // one's own words go into the field below
       );
       if (opts.length) return opts.map((c) => ({ id: c.id, label: c.name, nonce: c.nonce }));
     }
@@ -1982,7 +1986,7 @@
         const { [key]: _txt, ...restTxt } = gateText;
         gateSelected = restSel;
         gateText = restTxt;
-        gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+        gateNotice = { ...gateNotice, [key]: { text: "", isError: false } };
       }
       onrefresh();
     } catch (err) {
@@ -2098,6 +2102,7 @@
     sending = true;
     sendError = "";
     sendFailed = false;
+    if (!isBusy && !isStarting && !text.startsWith("/")) justSent(targetId, text, every.at(-1)?.id ?? 0, sentAttachments.length);
     const images: RemoteImageInput[] = sentAttachments.map((a) => ({
       data: a.data,
       mime: a.mime,
@@ -2113,6 +2118,7 @@
         sentFiles.length ? sentFiles : undefined,
       );
       for (const a of sentAttachments) URL.revokeObjectURL(a.previewUrl);
+      if (sent[targetId]) window.setTimeout(() => notSent(targetId), 5000); // it went somewhere else
       onDraftChange?.(targetId, "");
       onAttachmentsChange?.(targetId, []);
       onFilesChange?.(targetId, []);
@@ -2137,6 +2143,9 @@
       if (thread.id === targetId) {
         sendFailed = true;
         sendError = err instanceof Error ? err.message : "Could not send message.";
+      }
+      notSent(targetId);
+      {
       }
     } finally {
       if (thread.id === targetId) sending = false;
@@ -2193,6 +2202,14 @@
     closeComposerPopovers();
     queueMenu = id;
     void tick().then(() => enabledMenuItems(queueMenuEl)[0]?.focus());
+  }
+  /** It opens upward from the message box, and is never higher than what can be seen above that. */
+  function roomAbove(node: HTMLElement) {
+    const fit = () => (node.style.maxHeight = `${Math.max(96, node.getBoundingClientRect().bottom - (streamEl?.getBoundingClientRect().top ?? 0) + 40)}px`);
+    fit();
+    const o = new ResizeObserver(fit);
+    if (streamEl) o.observe(streamEl);
+    return { destroy: () => o.disconnect() };
   }
   function closeQueueMenu(restoreFocus = false) {
     const id = queueMenu;
@@ -2374,7 +2391,7 @@
       slashDismissed = true;
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches) { // a phone's keyboard has no Shift+Enter: there the arrow sends
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches.current) { // a phone's keyboard has no Shift+Enter: there the arrow sends
       e.preventDefault();
       if (canSend) {
         const form = (e.currentTarget as HTMLTextAreaElement).form;
@@ -2383,7 +2400,6 @@
     }
   }
 
-  const touches = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   interface InlineDiffLine {
     kind: "add" | "del" | "ctx" | "hunk";
@@ -2393,6 +2409,7 @@
 
   function inlineDiffPreview(
     hunks?: { oldLine?: number; newLine?: number; lines?: { op: string; text: string }[] }[],
+    maxPreview = 10,
   ): { lines: InlineDiffLine[]; total: number; hidden: number } {
     const all: InlineDiffLine[] = [];
     const list = hunks ?? [];
@@ -2411,7 +2428,6 @@
         all.push({ kind, op, text: ln.text || " " });
       }
     }
-    const maxPreview = 10;
     const lines = all.slice(0, maxPreview);
     const hidden = all.slice(maxPreview).filter((l) => l.kind !== "hunk").length;
     return { lines, total: all.filter((l) => l.kind !== "hunk").length, hidden };
@@ -2620,8 +2636,9 @@
   const opened = $derived(requests(entries as unknown as Entry[]));
   /** Plans and reports that the agent wrote. A design can't be drawn here. */
   const made = $derived(isWorking ? [] : extractArtifacts(entries as unknown as Entry[]).filter((a) => a.kind !== "design" && a.body));
-  let endSheet = $state(""); // "requests", "artifacts", or the id of the one that is read
-  $effect(() => { void thread.id; endSheet = ""; });
+  let endSheet = $state(""); // "requests", "artifacts", "sources" with the turn, or the id of the one that is read
+  const here = $derived(thread.id); // news of the same thread shut nothing
+  $effect(() => { void here; endSheet = ""; });
 
   function toolIcon(t: Tool): string {
     if (memory(t)) return "book";
@@ -2687,7 +2704,7 @@
   </header>
 
   {#if conn !== "live"}
-    <div class="conn-banner" role="status">
+    <div class="conn-banner" class:soon={conn === "reconnecting"} role="status">
       <i aria-hidden="true" class="codicon codicon-warning"></i>
       <span>{conn === "offline" ? "Offline — showing last known state" : "Reconnecting…"}</span>
       {#if onreconnect}
@@ -2720,9 +2737,9 @@
           <button class="btn" type="button" onclick={onback}>Back to threads</button>
         </div>
       </div>
-    {:else if !entries.length && !gates.length}
-      <div class="empty">
-        <p>{loading ? "Loading…" : isStarting ? "" : "No messages yet in this thread."}</p>
+    {:else if !entries.length && !gates.length && !onWay && !isStarting && !isBusy}
+      <div class="empty" class:later={loading}>
+        <p>{loading ? "Loading…" : "No messages yet in this thread."}</p>
       </div>
     {/if}
 
@@ -2741,6 +2758,7 @@
       {:else if "end" in row}
         {@const time = endWords(row.end)}
         {@const answer = answerOf(row.id)}
+        {@const from = sources(row.did)}
         <div class="on-thread turn-end">
           <div class="turn-line">
           {#if row.did.length}
@@ -2751,6 +2769,7 @@
           {:else}
             <p class="fold-head">{time}</p>
           {/if}
+          {#if from.length}<button class="from" type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = `sources ${row.end.id}`)}><SiteLogos list={from} />{from.length === 1 ? "1 source" : `${from.length} sources`}</button>{/if}
           {#if answer}{@render copyAnswer(answer)}{/if}
           </div>
         </div>
@@ -2762,7 +2781,7 @@
         <article class="request">
           <span class="sr">You</span>
           {#if entry.text}
-            <div class="msg-body">{entry.text}</div>
+            <div class="msg-body"><Linked text={entry.text} /></div>
           {/if}
           {#if (entry.imageCount ?? 0) > 0}
             {@render entryImages(entry)}
@@ -2859,7 +2878,7 @@
       {:else if entry.type === "note" || entry.type === "goal"}
         <div class="on-thread note-entry">
           <span class="msg-label">{entry.type === "goal" ? "Goal" : "Note"}</span>
-          <span>{entry.text ?? ""}</span>
+          <span><Linked text={entry.text ?? ""} /></span>
         </div>
       {/if}
       {/if}
@@ -2901,7 +2920,7 @@
               <span class="pill">Choose one or more</span>
             {/if}
           </div>
-          <p class="gate-question">{q?.text || gate.words || gate.title || "Choose an answer:"}</p>
+          <p class="gate-question"><Linked text={q?.text || gate.words || gate.title || "Choose an answer:"} /></p>
 
           {#if opts.length}
             <div class="q-opts">
@@ -2993,7 +3012,7 @@
           {/if}
         </section>
       {:else}
-        {@const { rejectChoice, allowChoice } = safeChoices(gate)}
+        {@const { rejectChoice, allowChoices } = safeChoices(gate)}
         <section
           class="gate-card"
           class:outside={!!gate.outside}
@@ -3011,12 +3030,20 @@
           {#if gate.text}
             <div class="gate-shows"><Says text={gate.text} /></div>
           {/if}
-          {#if gate.command || gate.path || (!gate.text && (gate.words || gate.title))}
+          {#each gate.diffs ?? [] as d, i (i)}
+            <div class="gate-diff mono">
+              <p><span>{d.path}</span>{#if d.plus}<span class="idiff-add">+{d.plus}</span>{/if}{#if d.minus}<span class="idiff-del">−{d.minus}</span>{/if}</p>
+              {#each inlineDiffPreview(d.hunks, Infinity).lines as ln, li (li)}
+                <span class="idiff-line {ln.kind}"><span class="idiff-op">{ln.op}</span><span class="idiff-txt">{ln.text}</span></span>
+              {/each}
+            </div>
+          {/each}
+          {#if gate.command || (!gate.diffs?.length && (gate.path || (!gate.text && (gate.words || gate.title))))}
             <div class="gate-target mono">
               {#if gate.command}
                 <pre>{gate.command}</pre>
               {:else if gate.path}
-                <pre>{gate.path}</pre>
+                <pre>{(gate.paths ?? [gate.path]).join("\n")}</pre>
               {:else}
                 <pre>{gate.words || gate.title}</pre>
               {/if}
@@ -3029,8 +3056,11 @@
           {#if gate.dir}
             <p class="gate-meta">In <code class="mono">{gate.dir}</code></p>
           {/if}
+          {#if gate.more}
+            <p class="gate-meta">With <code class="mono">{gate.more}</code></p>
+          {/if}
           {#if gate.why}
-            <p class="gate-meta">{gate.why}</p>
+            <p class="gate-meta"><Linked text={gate.why} /></p>
           {/if}
 
           <div class="gate-actions">
@@ -3041,21 +3071,23 @@
                 disabled={!canApprove || busy}
                 onclick={() => handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
               >
-                {gate.text ? rejectChoice.name : "Reject"}
+                {rejectChoice.name}
               </button>
             {/if}
-            {#if allowChoice}
+            {#each allowChoices as allowChoice (allowChoice.id)}
               <button
                 class="btn btn-primary btn-allow"
                 type="button"
                 disabled={!canApprove || busy}
                 onclick={() => handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
               >
-                {gate.text ? allowChoice.name : "Allow once"}
+                {allowChoice.name === "Allow" ? "Allow once" : allowChoice.name}
               </button>
-            {/if}
+            {/each}
           </div>
-          {#if !rejectChoice && !allowChoice}<p class="gate-ro">Answer this on your computer.</p>{/if}
+          {#if gate.hidden}
+            <p class="gate-ro">A part of this can't be shown here: it may hold a secret, or is too long. Allow it on your computer.</p>
+          {:else if !rejectChoice && !allowChoices.length}<p class="gate-ro">Answer this on your computer.</p>{/if}
 
           {#if !canApprove}
             <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
@@ -3068,8 +3100,20 @@
         </section>
       {/if}
     {/each}
+    {#if onWay}
+      <article class="request">
+        <span class="sr">You</span>
+        {#if onWay.text}<div class="msg-body"><Linked text={onWay.text} /></div>{/if}
+        {#if onWay.pictures}<small>{onWay.pictures === 1 ? "1 picture" : `${onWay.pictures} pictures`}</small>{/if}
+      </article>
+    {/if}
 
-    {#if isStarting}
+    {#if isWorking && site}
+      <div class="live-status site" role="status">
+        <StatusDot status="asking" label="Asks you" />
+        <span>A site wants to know that you are a person. Answer it in weft on the computer{canPrompt ? `, or stop ${activeAgentLabel} here` : ""}.</span>
+      </div>
+    {:else if isStarting}
       <div class="live-status" aria-live="polite">
         <StatusDot status="starting" label="Starting" />
         <span class="live-text">Starting {activeAgentLabel}…</span>
@@ -3130,7 +3174,7 @@
     {#if thread.status === "broken" && thread.problem}
       <div class="err-strip" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
-        <span>{thread.problem}</span>
+        <span><Linked text={thread.problem} /></span>
       </div>
     {/if}
   </main>
@@ -3168,7 +3212,7 @@
 
   {#if !canPrompt && queuedMessages.length}
     <ul class="waits-too" aria-label="Messages that wait">
-      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small>{q.text || "(attachment)"}</li>{/each}
+      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small><Linked text={q.text || "(attachment)"} /></li>{/each}
     </ul>
   {/if}
 
@@ -3192,7 +3236,7 @@
         {/if}
         <ul class="attach-list" aria-label="Attached photos">
           {#each attachments as item (item.id)}
-            <li class="attach-item" title="{item.name} ({formatBytes(item.bytes)})">
+            <li class="attach-item" title="{item.name} ({bytes(item.bytes)})">
               <img src={item.previewUrl} width="56" height="56" alt={item.name} />
               <button
                 class="attach-rm"
@@ -3342,7 +3386,7 @@
         {#if menuOf}
           {@const q = menuOf /* gone once the menu is closed: take what you need first */}
           <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
-          <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
+          <div bind:this={queueMenuEl} use:roomAbove use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
             {#if queueReady && isBusy && !q.kept}
               <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, true); }}>
                 <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
@@ -3607,7 +3651,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
+          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : narrow.current ? "Ask for a change" : "Ask for a change. @ adds context, / shows commands"}
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -3651,8 +3695,140 @@
                 </svg>
               </button>
             {/if}
+            {#if showModelMenu || showGuardMenu}
+              <button
+                class="plus-backdrop"
+                type="button"
+                tabindex="-1"
+                aria-label="Close menu"
+                onclick={() => {
+                  if (showModelMenu) closeModelMenu(true);
+                  if (showGuardMenu) closeGuardMenu(true);
+                }}
+              ></button>
+            {/if}
+
+            <div class="set-models">
+              <button
+                bind:this={modelBtnEl}
+                class="set-opt"
+                class:warn={modelUnpicked}
+                type="button"
+                aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={showModelMenu}
+                disabled={optionBusy}
+                onclick={toggleModelMenu}
+              >
+                <span class="set-opt-label">{modelChipLabel}</span>
+                {#if effortChipLabel}
+                  <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
+                {/if}
+                <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+              </button>
+
+              {#if showModelMenu}
+                <div
+                  bind:this={modelMenuEl}
+                  use:closes={() => closeModelMenu(true)}
+                  class="pop-menu model-pop"
+                  role="menu"
+                  tabindex="-1"
+                  aria-label={modelOption?.name || "Model"}
+                  onkeydown={(e) => handlePopMenuKey(e, modelMenuEl, closeModelMenu)}
+                >
+                  {#if modelOption}
+                    <p class="pop-hdr">{modelOption.name}</p>
+                    {#each modelOption.values as v (v.value)}
+                      {@const active = !modelUnpicked && v.value === modelOption.value}
+                      <button
+                        class="pop-item"
+                        class:checked={active}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        disabled={optionBusy}
+                        onclick={() => {
+                          closeModelMenu(true);
+                          void pickOptionValue(modelOption.id, v.value);
+                        }}
+                      >
+                        <span class="pop-text">
+                          <span class="pop-name">{cleanOptName(v.name)}</span>
+                          {#if v.about}<span class="pop-about">{v.about}</span>{/if}
+                        </span>
+                        <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                      </button>
+                    {/each}
+                  {/if}
+
+                  {#if effortOption && effortOption.values.length > 0}
+                    <p class="pop-hdr pop-hdr-sep">{effortOption.name}</p>
+                    {#each effortOption.values as ev (ev.value)}
+                      {@const active = ev.value === effortOption.value}
+                      <button
+                        class="pop-item"
+                        class:checked={active}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        disabled={optionBusy}
+                        onclick={() => {
+                          closeModelMenu(true);
+                          void pickOptionValue(effortOption.id, ev.value);
+                        }}
+                      >
+                        <span class="pop-text">
+                          <span class="pop-name">{cleanOptName(ev.name)}</span>
+                          {#if ev.about}<span class="pop-about">{ev.about}</span>{/if}
+                        </span>
+                        <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                      </button>
+                    {/each}
+                  {/if}
+
+                  {#if !modelOption && !effortOption}
+                    {#if thread.status === "starting"}
+                      <p class="pop-empty">Loading models…</p>
+                    {:else if thread.met}
+                      <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
+                    {:else}
+                      <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
+                      <button
+                        class="pop-item"
+                        type="button"
+                        role="menuitem"
+                        disabled={loadModelsBusy || optionBusy}
+                        onclick={() => void loadModelsForThread()}
+                      >
+                        <i aria-hidden="true" class="codicon codicon-{loadModelsBusy ? 'loading codicon-modifier-spin' : 'sync'} pop-lead"></i>
+                        <span class="pop-text">
+                          <span class="pop-name">{loadModelsBusy ? "Loading models…" : "Load models"}</span>
+                        </span>
+                      </button>
+                    {/if}
+                  {/if}
+
+                  <button
+                    class="pop-item pop-last"
+                    type="button"
+                    role="menuitem"
+                    onclick={() => {
+                      showModelMenu = false;
+                      showAgentSheet = true;
+                    }}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-hubot pop-lead"></i>
+                    <span class="pop-text">
+                      <span class="pop-name">Switch agent (new thread)…</span>
+                    </span>
+                  </button>
+                </div>
+              {/if}
+            </div>
           </div>
           <div class="composer-right">
+            {@render guardControl()}
             {#if isBusy && isComposerEmpty}
               <button
                 class="btn composer-stop-btn"
@@ -3676,142 +3852,6 @@
             {/if}
           </div>
         </div>
-      </div>
-
-      <div class="composer-set">
-        {#if showModelMenu || showGuardMenu}
-          <button
-            class="plus-backdrop"
-            type="button"
-            tabindex="-1"
-            aria-label="Close menu"
-            onclick={() => {
-              if (showModelMenu) closeModelMenu(true);
-              if (showGuardMenu) closeGuardMenu(true);
-            }}
-          ></button>
-        {/if}
-
-        <div class="set-models">
-          <button
-            bind:this={modelBtnEl}
-            class="set-opt"
-            class:warn={modelUnpicked}
-            type="button"
-            aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
-            aria-haspopup="menu"
-            aria-expanded={showModelMenu}
-            disabled={optionBusy}
-            onclick={toggleModelMenu}
-          >
-            <span class="set-opt-label">{modelChipLabel}</span>
-            {#if effortChipLabel}
-              <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
-            {/if}
-            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-          </button>
-
-          {#if showModelMenu}
-            <div
-              bind:this={modelMenuEl}
-              use:closes={() => closeModelMenu(true)}
-              class="pop-menu model-pop"
-              role="menu"
-              tabindex="-1"
-              aria-label={modelOption?.name || "Model"}
-              onkeydown={(e) => handlePopMenuKey(e, modelMenuEl, closeModelMenu)}
-            >
-              {#if modelOption}
-                <p class="pop-hdr">{modelOption.name}</p>
-                {#each modelOption.values as v (v.value)}
-                  {@const active = !modelUnpicked && v.value === modelOption.value}
-                  <button
-                    class="pop-item"
-                    class:checked={active}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    disabled={optionBusy}
-                    onclick={() => {
-                      closeModelMenu(true);
-                      void pickOptionValue(modelOption.id, v.value);
-                    }}
-                  >
-                    <span class="pop-text">
-                      <span class="pop-name">{cleanOptName(v.name)}</span>
-                      {#if v.about}<span class="pop-about">{v.about}</span>{/if}
-                    </span>
-                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
-                  </button>
-                {/each}
-              {/if}
-
-              {#if effortOption && effortOption.values.length > 0}
-                <p class="pop-hdr pop-hdr-sep">{effortOption.name}</p>
-                {#each effortOption.values as ev (ev.value)}
-                  {@const active = ev.value === effortOption.value}
-                  <button
-                    class="pop-item"
-                    class:checked={active}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    disabled={optionBusy}
-                    onclick={() => {
-                      closeModelMenu(true);
-                      void pickOptionValue(effortOption.id, ev.value);
-                    }}
-                  >
-                    <span class="pop-text">
-                      <span class="pop-name">{cleanOptName(ev.name)}</span>
-                      {#if ev.about}<span class="pop-about">{ev.about}</span>{/if}
-                    </span>
-                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
-                  </button>
-                {/each}
-              {/if}
-
-              {#if !modelOption && !effortOption}
-                {#if thread.status === "starting"}
-                  <p class="pop-empty">Loading models…</p>
-                {:else if thread.met}
-                  <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
-                {:else}
-                  <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
-                  <button
-                    class="pop-item"
-                    type="button"
-                    role="menuitem"
-                    disabled={loadModelsBusy || optionBusy}
-                    onclick={() => void loadModelsForThread()}
-                  >
-                    <i aria-hidden="true" class="codicon codicon-{loadModelsBusy ? 'loading codicon-modifier-spin' : 'sync'} pop-lead"></i>
-                    <span class="pop-text">
-                      <span class="pop-name">{loadModelsBusy ? "Loading models…" : "Load models"}</span>
-                    </span>
-                  </button>
-                {/if}
-              {/if}
-
-              <button
-                class="pop-item pop-last"
-                type="button"
-                role="menuitem"
-                onclick={() => {
-                  showModelMenu = false;
-                  showAgentSheet = true;
-                }}
-              >
-                <i aria-hidden="true" class="codicon codicon-hubot pop-lead"></i>
-                <span class="pop-text">
-                  <span class="pop-name">Switch agent (new thread)…</span>
-                </span>
-              </button>
-            </div>
-          {/if}
-        </div>
-
-        {@render guardControl()}
       </div>
     </form>
   {:else}
@@ -3875,6 +3915,8 @@
     </div>
   {:else if entry.tool?.elicitation}
     {#if !entry.tool.choices?.length}<div class="on-thread tool-card"><ElicitationForm inside elicitation={entry.tool.elicitation} by={activeAgentLabel} pending={false} onanswer={() => {}} /></div>{/if}
+  {:else if gives(entry)}
+    <div class="on-thread">{@render given(entry)}</div>
   {:else if entry.tool}
     {@const t = entry.tool}
     {@const it = step(t as unknown as Tool)}
@@ -3893,7 +3935,7 @@
         {/if}
         <i aria-hidden="true" class="codicon codicon-chevron-right chev"></i>
       </button>
-      {@render diffsOf(t)}
+      {#if !gates.some((g) => g.entryId === entry.id && g.diffs?.length)}{@render diffsOf(t)}{/if}
     </div>
   {/if}
 {/snippet}
@@ -3949,8 +3991,13 @@
   {/if}
 {/snippet}
 
+{#snippet given(entry: RemoteEntry)}
+  <Given tool={entry.tool as unknown as Tool} at={(i) => getThreadFileUrl(thread.id, entry.id, i)} act={acts[0]} onview={look} onopen={openGiven} />
+{/snippet}
+
 {#snippet moreOf(entry: RemoteEntry)}
   {@const t = entry.tool!}
+  {#if gives(entry)}{@render given(entry)}{:else}
   {@const place = t.diffs?.length ? "" : t.path ?? t.files?.[0]?.path ?? ""}
   {#if place && isPreviewableDocPath(place)}
     <button class="tool-path mono tool-path-img" type="button" title={docPathActionTitle(place)} onclick={() => void handleFileChipClick(place)}>
@@ -3963,6 +4010,7 @@
   {@render diffsOf(t)}
   {#if t.pictures}
     {#if allowScreenshots}{@render stepImages(entry, t.pictures)}{:else}<p class="tool-why">{t.pictures === 1 ? "The picture shows" : "The pictures show"} on your computer. To see {t.pictures === 1 ? "it" : "them"} here, turn on Allow screenshots there, in Settings, Remote.</p>{/if}
+  {/if}
   {/if}
 {/snippet}
 
@@ -3992,7 +4040,7 @@
           type="button"
           aria-label="Open image {imgName}"
           title={imgName}
-          onclick={() => openLightbox(imgUrl, imgName)}
+          onclick={(e) => view(imgUrl, imgName, "image/", imgName, e.currentTarget)}
         >
           <img
             src={imgUrl}
@@ -4008,66 +4056,11 @@
   </div>
 {/snippet}
 
-{#if lightbox}
-  <dialog
-    class="lightbox"
-    aria-label={lightbox.name}
-    use:setupLightbox
-    onclick={(e) => {
-      if (e.target === e.currentTarget) closeLightbox();
-    }}
-    oncancel={(e) => {
-      e.preventDefault();
-      closeLightbox();
-    }}
-    onkeydown={(e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeLightbox();
-      }
-    }}
-  >
-    <div class="lightbox-inner">
-      <div class="lightbox-head">
-        <span class="lightbox-name mono" title={lightbox.name}>{lightbox.name}</span>
-        <button
-          class="icon-btn"
-          type="button"
-          aria-label={lightboxZoom ? "Fit to screen" : "Actual size"}
-          title={lightboxZoom ? "Fit" : "Actual size"}
-          onclick={() => (lightboxZoom = !lightboxZoom)}
-        >
-          <i aria-hidden="true" class="codicon codicon-{lightboxZoom ? 'zoom-out' : 'zoom-in'}"></i>
-        </button>
-        <button
-          class="icon-btn"
-          type="button"
-          aria-label="Close"
-          title="Close (Esc)"
-          onclick={closeLightbox}
-        >
-          <i aria-hidden="true" class="codicon codicon-close"></i>
-        </button>
-      </div>
-      <div class="lightbox-frame" class:zoomed={lightboxZoom}>
-        {#if lightboxError}
-          <div class="lightbox-err" role="alert">
-            <i aria-hidden="true" class="codicon codicon-error"></i>
-            <p>{lightboxError}</p>
-            <div class="lightbox-err-actions">
-              {#if lightboxDownloadUrl}
-                <a class="btn btn-primary" href={lightboxDownloadUrl} download={lightbox.name}>Download</a>
-              {/if}
-              <button class="btn" type="button" onclick={closeLightbox}>Close</button>
-            </div>
-          </div>
-        {:else}
-          <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
-        {/if}
-      </div>
-    </div>
-  </dialog>
+{#if viewing}
+  <MobileSheet label={viewing.name} side bare at={viewing.url} onclose={() => (viewing = null)}>
+    {#snippet headerActions()}{#each acts as a (a.label)}<button class="icon-btn" type="button" aria-label={a.label} title={a.label} onclick={() => a.run(viewing!)}><i aria-hidden="true" class="codicon codicon-{a.icon}"></i></button>{/each}{/snippet}
+    <Look view={viewing} why={whyNot} />
+  </MobileSheet>
 {/if}
 
 {#snippet guardControl()}
@@ -4246,7 +4239,8 @@
     icon={toolIcon}
     far={(e) => stepsOf(e as unknown as Entry, every as unknown as Entry[])}
     onpick={(e) => { if (e) openStep(e, steps?.line); else steps = { line: steps?.line }; }}
-    onclose={() => (steps = null)}
+    from={behindOne && stepOne ? () => (steps = null) : undefined}
+    onclose={() => { steps = null; if (behindOne && stepOne) { behindId = null; workOpen = false; } }}
     more={moreOf}
   />
 {/if}
@@ -4280,7 +4274,7 @@
           <i aria-hidden="true" class="codicon codicon-book"></i>
           <span>Markdown</span>
           {#if docSheet.size !== undefined}
-            <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+            <span class="doc-size mono">{bytes(docSheet.size)}</span>
           {/if}
           {#if docSheet.redacted}
             <span class="pill warn">Redacted</span>
@@ -4359,7 +4353,7 @@
           <div class="doc-hero-meta">
             <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
             {#if docSheet.size !== undefined}
-              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+              <span class="doc-size mono">{bytes(docSheet.size)}</span>
             {/if}
             <span class="doc-note">
               {docSheet.tooLarge
@@ -4398,39 +4392,6 @@
               <span>Download</span>
             </a>
           {/if}
-        </div>
-        <div class="doc-foot">
-          <button
-            class="doc-copy-path"
-            type="button"
-            onclick={() => {
-              const p = docSheet?.path ?? "";
-              if (p) void copyPathWithNotice(p);
-            }}
-          >
-            <i aria-hidden="true" class="codicon codicon-copy"></i>
-            <span>Copy path</span>
-          </button>
-        </div>
-      </div>
-    {:else if docSheet.kind === "image"}
-      {@const dlUrl = docSheet.downloadUrl || getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
-      <div class="doc-sheet">
-        <div class="doc-hero">
-          <i aria-hidden="true" class="codicon codicon-file-media doc-hero-ico"></i>
-          <div class="doc-hero-meta">
-            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
-            {#if docSheet.size !== undefined}
-              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
-            {/if}
-            <span class="doc-note">This image is larger than 10 MB — download it to view on your device.</span>
-          </div>
-        </div>
-        <div class="doc-actions stack">
-          <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
-            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
-            <span>Download</span>
-          </a>
         </div>
         <div class="doc-foot">
           <button
@@ -4572,9 +4533,11 @@
 
 {#if endSheet}
   {@const one = made.find((x) => x.id === endSheet)}
-  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
+  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : endSheet.startsWith("sources ") ? "Sources" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
     {#if one}
       <div class="agent-msg"><Says text={one.body.replace(/^\s*#{1,3}\s.*(?:\n|$)/, "")} /></div>
+    {:else if endSheet.startsWith("sources ")}
+      <Sources list={sources(turn(entries as unknown as Entry[], +endSheet.slice(8)))} />
     {:else if endSheet === "requests"}
       {#each opened as r (r.url)}
         <a class="end-row" href={r.url} target="_blank" rel="noopener noreferrer"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{r.about || "Pull request"} {r.name}</span><i aria-hidden="true" class="codicon codicon-link-external"></i></a>
@@ -4737,9 +4700,10 @@
 
   /* On a wide screen the talk keeps the width of a page. */
   .thread-view {
+    position: relative;
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--panel);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);
@@ -4768,6 +4732,8 @@
     font-size: 12px;
     flex: none;
   }
+  /* Most often it is back before anyone needs to hear of it. */
+  .conn-banner.soon { position: absolute; top: calc(54px + var(--safe-t)); right: 0; left: 0; z-index: 5; animation: later 0.16s 0.8s ease-out both; }
 
   .banner-retry {
     margin-left: auto;
@@ -5023,10 +4989,10 @@
     background: var(--hover-2);
   }
 
-  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: 30dvh; overflow-y: auto; }
+  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: calc(var(--app-h, 100dvh) * 0.3); overflow-y: auto; }
 
   /* It lies over the rows, which can be many, right above the message box. */
-  .queue-menu {
+  .plus-menu.queue-menu {
     right: 0;
     bottom: 0;
     left: auto;
@@ -5053,6 +5019,18 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+
+  .turn-line .from {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    margin-left: auto;
+    padding: 0 10px;
+    color: var(--ink-2);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
   }
 
   .turn-line .msg-copy-btn {
@@ -5212,117 +5190,6 @@
   .copy-toast i {
     color: var(--lichen);
     flex: none;
-  }
-
-  .lightbox {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100dvh;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: var(--scrim);
-    color: var(--ink-hi);
-  }
-
-  .lightbox::backdrop {
-    background: var(--scrim);
-  }
-
-  .lightbox-inner {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    height: 100%;
-    padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
-  }
-
-  .lightbox-head {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 52px;
-    padding: 4px 6px 4px 14px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line-2);
-    flex: none;
-  }
-
-  .lightbox-name {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    color: var(--ink-hi);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .lightbox-frame {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: auto;
-    padding: 12px;
-    touch-action: pan-x pan-y pinch-zoom;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .lightbox-frame img {
-    display: block;
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    border: 1px solid var(--line-2);
-    background: var(--well);
-  }
-
-  .lightbox-frame.zoomed {
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
-
-  .lightbox-frame.zoomed img {
-    max-width: none;
-    max-height: none;
-  }
-
-  .lightbox-err {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    max-width: 320px;
-    padding: 20px;
-    background: var(--panel);
-    border: 1px solid var(--line-2);
-    color: var(--ink-2);
-    text-align: center;
-    font-size: 13px;
-    line-height: 19px;
-  }
-
-  .lightbox-err i {
-    color: var(--madder);
-    font-size: 18px;
-  }
-
-  .lightbox-err p {
-    margin: 0;
-  }
-
-  .lightbox-err-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
   }
 
   .gate-jump {
@@ -5781,8 +5648,12 @@
     border-radius: 2px;
     padding: 10px 12px;
     overflow-x: auto;
-    max-height: 200px;
   }
+  /* All of it stands there, above the buttons: nothing that one allows is out of sight. */
+  .gate-diff { margin: 8px 0; border: 1px solid var(--edge-2); background: var(--well); font-size: 12px; line-height: 18px; }
+  .gate-diff p { display: flex; gap: 8px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--edge-2); color: var(--ink-hi); }
+  .gate-diff p > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .gate-diff .idiff-txt { min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
 
   .gate-target pre {
     margin: 0;
@@ -5956,6 +5827,8 @@
     color: var(--ink-2);
     font-size: 13px;
   }
+
+  .live-status.site { align-items: baseline; color: var(--ink-hi); font-size: 14px; line-height: 20px; }
 
   .live-status::before {
     position: absolute;
@@ -6194,14 +6067,6 @@
     }
   }
 
-  .composer-set {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding-top: 6px;
-  }
-
   .set-models {
     display: flex;
     align-items: center;
@@ -6267,8 +6132,11 @@
     white-space: nowrap;
   }
 
+  /* Where there is little room, the model's name stays longest. */
   .set-opt-eff {
-    flex: none;
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
     color: var(--ink-3);
     font-weight: 400;
     white-space: nowrap;
@@ -6290,7 +6158,7 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     width: min(310px, calc(100vw - 16px));
-    max-height: calc(100dvh - 200px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 200px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-block: 4px;
@@ -6305,11 +6173,15 @@
   }
 
   .model-pop {
-    left: 8px;
+    left: -1px;
   }
 
   .guard-pop {
     right: 8px;
+  }
+
+  .composer-box .guard-pop {
+    right: -1px;
   }
 
   .pop-hdr {
@@ -6655,7 +6527,7 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     min-width: 224px;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -6673,7 +6545,7 @@
     right: 0;
     bottom: calc(100% + 6px);
     z-index: 31;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -6794,7 +6666,7 @@
     right: 0;
     bottom: calc(100% + 6px);
     z-index: 31;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -7078,9 +6950,9 @@
   .composer-input {
     width: 100%;
     min-width: 0;
-    min-height: 36px;
-    max-height: 120px;
-    padding: 8px 12px 4px;
+    min-height: 62px;
+    max-height: 144px;
+    padding: 12px 12px 6px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -7283,7 +7155,7 @@
   .plus-menu,
   .slash-menu,
   .at-menu {
-    max-height: min(440px, calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
+    max-height: min(440px, calc(var(--app-h, 100dvh) - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
   }
 
   @media (max-height: 560px) {
@@ -7357,9 +7229,10 @@
     }
   }
 
-  @media (min-width: 900px) {
-    .model-pop { left: max(8px, calc((100% - 784px) / 2)); }
+  @media (min-width: 800px) {
     .guard-pop { right: max(8px, calc((100% - 784px) / 2)); }
+    .model-pop { left: auto; } /* where its button is */
+    .composer-box .guard-pop { right: 52px; } /* beside the button to send */
     .stream { scrollbar-gutter: stable both-edges; } /* the column stays where it is when the bar comes */
     .composer-err, .attach-err, .attach-strip, .file-strip, .queue { margin-right: max(8px, calc((100% - 784px) / 2)); margin-left: max(8px, calc((100% - 784px) / 2)); }
     .stream { padding-right: max(0px, calc((100% - 784px) / 2 - 9px)); padding-left: max(11px, calc((100% - 760px) / 2 - 9px)); } /* 9px is the bar */

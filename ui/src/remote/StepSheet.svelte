@@ -3,15 +3,18 @@
   import { onDestroy, tick, type Snippet } from "svelte";
   import type { Entry, Tool } from "../live/agentTypes.ts";
   import Coded from "../live/Coded.svelte";
+  import Linked from "../live/Linked.svelte";
   import { memory } from "../live/memory.ts";
   import Says from "../live/Says.svelte";
-  import { fields, gave, step } from "../live/steps.ts";
+  import { sought, sources } from "../live/sources.ts";
+  import { fields, gave, hands, step } from "../live/steps.ts";
+  import Sources from "./Sources.svelte";
   import { took } from "../live/usage.ts";
   import type { RemoteEntry } from "./api.ts";
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  let { label, list, one, working, icon, far, onpick, onclose, more }: {
+  let { label, list, one, working, icon, far, onpick, from, onclose, more }: {
     label: string;
     /** Undefined if a step was opened right from the thread. */
     list?: RemoteEntry[];
@@ -21,6 +24,8 @@
     /** How much a subagent did so far. */
     far: (e: RemoteEntry) => string;
     onpick: (e?: RemoteEntry) => void;
+    /** Back to what it was opened from, when that is no list of steps. */
+    from?: () => void;
     onclose: () => void;
     /** Its files, changes and pictures. */
     more: Snippet<[RemoteEntry]>;
@@ -32,6 +37,8 @@
     if (!e.tool) return { did: e.type === "text" ? "" : "Thinking", what: e.type === "text" ? plain(e.text ?? "") : "", code: false, sub: "" };
     if (e.sub) return { did: "", what: e.tool.title, code: false, sub: far(e) };
     const it = step(e.tool as unknown as Tool);
+    const q = sought(e.tool as unknown as Tool);
+    if (q && it.what === q) return { did: it.did.replace(/ for$/, ""), what: "", code: false, sub: q };
     const what = it.what.split("\n")[0];
     return memory(e.tool as unknown as Tool) && what ? { did: it.did, what: "", code: false, sub: what } : { ...it, what, sub: "" };
   };
@@ -60,8 +67,13 @@
 
   const t = $derived(one?.tool as unknown as Tool | undefined);
   const command = $derived(t && (t.kind === "execute" || t.command) ? t.command || t.title : "");
-  const gives = $derived(t && !command ? fields(t) : []);
+  const gives = $derived(t && !command && !hands(t as unknown as Tool) ? fields(t) : []); // what was handed over stands there itself
   const output = $derived(gave(t?.output));
+  const found = $derived(t && sought(t) ? sources([{ tool: t }]) : []);
+  // Of a search, what was asked and the pages it found. All that the agent gave and got is one press away.
+  let all = $state(false);
+  $effect(() => { void one?.id; all = false; });
+  const brief = $derived(found.length > 0 && !all);
   const head = $derived(one ? words(one) : null);
 
   let rows: HTMLUListElement | undefined = $state();
@@ -103,24 +115,28 @@
         <i aria-hidden="true" class="codicon codicon-{copied === what ? 'check' : 'copy'}"></i>
       </button>
     </div>
-    <pre class="mono" class:out={what === "Output"}>{#if what === "Command"}<Coded text={s} />{:else}{s}{/if}</pre>
+    <pre class="mono" class:out={what === "Output"}>{#if what === "Command"}<Coded text={s} />{:else}<Linked text={s} />{/if}</pre>
   </div>
 {/snippet}
 
-<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${head.what || head.sub}`.trim() : label} whole side at={one?.id ?? label} {onclose} onback={one && list ? () => void back() : undefined}>
+<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${t && sought(t) ? "" : head.what || head.sub}`.trim() : label} whole side at={one?.id ?? label} {onclose} onback={one && list ? () => void back() : from}>
   {#if one}
     <div class="one">
       {#if how}<p class="how"><StatusDot status={how.dot} label="" /><span class:bad={how.dot === "failed"}>{how.says}</span></p>{/if}
-      {#if one.type === "text" || one.type === "compact"}<Says text={one.text ?? ""} />{:else if !t}<p class="thought">{one.text}</p>{/if}
+      {#if one.type === "text" || one.type === "compact"}<Says text={one.text ?? ""} />{:else if !t}<p class="thought"><Linked text={one.text ?? ""} /></p>{/if}
       {#if t}
         {#if command}{@render box("Command", command)}{/if}
         {#if t.dir}<p class="none">In the folder <span class="mono">{t.dir}</span></p>{/if}
-        {#if t.why}<p class="none">{t.why}</p>{/if}
+        {#if t.why}<p class="none"><Linked text={t.why} /></p>{/if}
         {@render more(one)}
-        {#if gives.length}
-          <dl>{#each gives as [k, v], i (i)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}</dl>
+        {#if brief}
+          <div class="part"><div class="of"><span>Request</span></div><p class="asked"><Linked text={sought(t)} /></p></div>
+          <div class="part"><div class="of"><span>Response</span></div><Sources list={found} /></div>
+        {:else if gives.length}
+          <dl>{#each gives as [k, v], i (i)}<div><dt>{k}</dt><dd><Linked text={String(v)} /></dd></div>{/each}</dl>
         {/if}
-        {#if output}{@render box("Output", output)}{:else if !busy(one) && !t.output && !one.tool?.pictures && !t.diffs?.length}<p class="none">It gave no output.</p>{/if}
+        {#if found.length}<button class="all" type="button" aria-expanded={all} onclick={() => (all = !all)}>{all ? "Show less" : "Show all"}</button>{/if}
+        {#if brief}{:else if output}{@render box("Output", output)}{:else if !busy(one) && !t.output && !one.tool?.pictures && !t.diffs?.length}<p class="none">It gave no output.</p>{/if}
       {/if}
       {#if copied === "no"}<p class="none" role="status">Could not copy.</p>{/if}
     </div>
@@ -134,7 +150,7 @@
             {#if e.type === "text"}<span class="dot" aria-hidden="true"></span>{:else}<i aria-hidden="true" class="codicon codicon-{e.tool ? icon(e.tool as unknown as Tool) : 'lightbulb'}"></i>{/if}
             <span class="row">
             <span class="words" class:said={e.type === "text"} class:sweep={now}>{it.did}{#if it.what}{it.did ? " " : ""}<span class:mono={it.code}>{it.what}</span>{/if}</span>
-              {#if it.sub}<span class="sub">{it.sub}</span>{/if}
+              {#if it.sub}<span class="sub" class:two={!!e.tool && !!sought(e.tool as unknown as Tool)}>{it.sub}</span>{/if}
               {#if bad(e)}<span class="bad">{bad(e)}</span>{:else if now}<span class="sr">Running</span>{/if}
             </span>
             {#if bad(e) === "Failed"}<i aria-hidden="true" class="codicon codicon-warning bad"></i>{/if}
@@ -160,6 +176,9 @@
   .said { color: var(--ink); font-weight: 400; }
   .sub, .row .bad { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; line-height: 19px; }
   .sub { overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+  .sub.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; white-space: normal; }
+  .asked { margin: 0 0 8px; color: var(--ink-hi); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .all { min-height: 36px; margin: 4px 0; padding: 0 13px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); font-size: 14px; }
   .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
   .words .mono { font-size: 13px; }
   .bad, li i.bad { flex: none; color: var(--madder); font-size: 13px; }

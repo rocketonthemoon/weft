@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** The agents that let one choose a model. */
+  const choice = new Set<string>();
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Agents, Mark, Option, Request, Picture } from "./agents.svelte.ts";
@@ -483,6 +488,9 @@
   const way = $derived(wayItem.name);
   const order = (o: Option) => ["model", "thought_level"].indexOf(o.category || o.id) + 1 || 3;
   const models = $derived(offered.filter((o) => o !== mode).sort((a, b) => order(a) - order(b)));
+  const agentId = $derived(agents.agent?.id ?? "");
+  // An agent that had models before has them again: nothing else stands there while it starts.
+  $effect(() => { if (models.length && agentId) choice.add(agentId); });
   const primaryModel = $derived(models.find((o) => (o.category || o.id) === "model") ?? models[0]);
   const effort = $derived(models.find((o) => o !== primaryModel && (o.category || o.id) === "thought_level"));
   const extraModels = $derived(models.filter((o) => o !== primaryModel && o !== effort));
@@ -656,7 +664,7 @@
       <div class="models">
       {#if !t || (t.status === "starting" && !models.length)}
         {@const loading = !!t || preloadState === "loading" || (wants && !agents.open)}
-        <button class="option" class:warn={needsModel} disabled={loading} title={loading ? `Loading available models from ${name}` : "Choose the model and how hard it thinks"} onclick={first}><span>{loading ? "Loading models…" : "Choose model"}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
+        <button class="option" class:warn={needsModel} disabled={loading} title={loading ? `Loading available models from ${name}` : "Choose the model and how hard it thinks"} onclick={first}><span>{loading && !choice.has(agentId) ? "Loading models…" : "Choose model"}</span><i aria-hidden="true" class="codicon codicon-chevron-down"></i></button>
       {/if}
       {#if primaryModel}
         <ModelPick

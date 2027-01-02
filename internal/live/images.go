@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
 
 const (
@@ -28,7 +29,7 @@ var pictures = map[string]string{
 
 // What else a design can show. weft gives these out as they are, and neither lists nor adds them.
 var films = map[string]string{
-	".mp4": "video/mp4", ".webm": "video/webm",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
 	".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
 }
 
@@ -107,20 +108,21 @@ func (s *Server) imageRoutes() {
 			return
 		}
 		defer func() { _ = root.Close() }()
-		f, err := root.Open(filepath.FromSlash(name))
+		f, err := safe.Open(root, filepath.FromSlash(name))
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer func() { _ = f.Close() }()
-		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
 		}
 		// An SVG can hold scripts. It comes from weft's own address, so it must never run as a page.
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
 		w.Header().Set("Content-Type", kind)
-		_, _ = io.Copy(w, f)
+		http.ServeContent(w, r, "", info.ModTime(), f) // a film can be entered anywhere
 	})
 	// Puts a picture into the project. The body is the file. With "over", it takes the place of the one that is there.
 	s.handle("POST /live/image", func(r *http.Request) (any, error) {

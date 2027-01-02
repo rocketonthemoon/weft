@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -381,8 +382,11 @@ func sanitizeQueue(q []agent.Waiting, redact bool) []agent.Waiting {
 func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.ThreadSummary {
 	goal := ""
 	if t.Goal != nil {
-		goal = t.Goal.Text
+		goal, _ = remote.RedactText(t.Goal.Text, redact)
 	}
+	title, _ := remote.RedactText(t.Title, redact)
+	focus, _ := remote.RedactText(t.Focus, redact)
+	problem, _ := remote.RedactText(t.Problem, redact)
 	plus, minus := 0, 0
 	for _, f := range t.Files {
 		plus, minus = plus+f.Plus, minus+f.Minus
@@ -393,11 +397,11 @@ func remoteThreadSummary(t agent.Head, pendingCount int, redact bool) remote.Thr
 		Minus:          minus,
 		ID:             t.ID,
 		Agent:          t.Agent,
-		Title:          t.Title,
+		Title:          title,
 		Updated:        t.Updated,
 		Status:         t.Status,
-		Focus:          t.Focus,
-		Problem:        t.Problem,
+		Focus:          focus,
+		Problem:        problem,
 		Pending:        pendingCount > 0 || t.Status == agent.Asking,
 		PendingGates:   pendingCount,
 		Turns:          t.Turns,
@@ -578,6 +582,36 @@ func redactToolDiffs(diffs []agent.Diff, redact bool) []remoteToolDiffDTO {
 	return out
 }
 
+// What a question on a phone shows of a change. A longer one is for the computer.
+const maxGateLines, maxGateBytes = 800, 64 << 10
+
+// gateDiffs is what a change that waits for a yes would do. all is false if a part of it can't be shown.
+func gateDiffs(diffs []agent.Diff, redact bool) (out []agent.Diff, all bool) {
+	all = true
+	lines, size := 0, 0
+	for _, d := range diffs {
+		cp := agent.Diff{Path: agent.Plain(d.Path), Plus: d.Plus, Minus: d.Minus, Hunks: []agent.Hunk{}}
+		out = append(out, cp)
+		if redact && remote.IsRiskyPath(d.Path) {
+			all = false
+			continue
+		}
+		for _, hk := range d.Hunks {
+			h := agent.Hunk{OldLine: hk.OldLine, NewLine: hk.NewLine}
+			for _, ln := range hk.Lines {
+				if lines, size = lines+1, size+len(ln.Text); lines > maxGateLines || size > maxGateBytes {
+					return out, false
+				}
+				text, whole := remote.RedactAsked(ln.Text, redact, false)
+				all = all && whole
+				h.Lines = append(h.Lines, agent.Line{Op: ln.Op, Text: text})
+			}
+			out[len(out)-1].Hunks = append(out[len(out)-1].Hunks, h)
+		}
+	}
+	return out, all
+}
+
 func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (remote.GateView, bool) {
 	if e.Tool == nil || len(e.Tool.Choices) == 0 {
 		return remote.GateView{}, false
@@ -608,8 +642,17 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 		if remote.IsChoiceForbidden(c.Kind) || remote.IsChoiceForbidden(c.ID) {
 			continue
 		}
+		if strings.HasPrefix(c.Kind, "allow") && openWords.MatchString(modeSigns.ReplaceAllString(strings.ToLower(c.ID+" "+c.Name), "")) {
+			continue // this yes would also be one to all that comes after
+		}
 		name, _ := remote.RedactText(c.Name, redact)
 		choices = append(choices, remote.GateChoice{ID: c.ID, Name: name, Kind: c.Kind})
+	}
+	hidden := false
+	shown := func(text string, command bool) string {
+		out, whole := remote.RedactAsked(text, redact, command)
+		hidden = hidden || !whole
+		return out
 	}
 	rawWords := strings.TrimSpace(tool.Words)
 	if rawWords == "" {
@@ -618,15 +661,18 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 	if tool.Command != "" && !strings.Contains(rawWords, tool.Command) {
 		rawWords = strings.TrimSpace(rawWords + "\n" + tool.Command)
 	}
-	words, _ := remote.RedactText(rawWords, redact)
+	words := shown(rawWords, tool.Command != "")
 	asked := rawWords // an answer holds only for what was asked, to the last option
 	if form != nil {
 		whole, _ := json.Marshal(tool.Elicitation)
 		asked += "\n" + string(whole)
 	}
-	cmd, _ := remote.RedactText(tool.Command, redact)
+	cmd, more, dir := shown(tool.Command, true), shown(tool.More, true), shown(tool.Dir, true)
 	why, _ := remote.RedactText(tool.Why, redact)
 	title, _ := remote.RedactText(tool.Title, redact)
+	thread, _ := remote.RedactText(th.Title, redact)
+	diffs, all := gateDiffs(tool.Diffs, redact)
+	hidden = hidden || !all
 	text := ""
 	if tool.Command == "" && len(tool.Diffs) == 0 && tool.Question == nil {
 		text, _ = remote.RedactText(tool.Output, redact)
@@ -647,8 +693,22 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 	}
 
 	pathVal := ""
-	if len(tool.Files) > 0 {
-		pathVal = tool.Files[0].Path
+	var paths []string
+	for _, f := range tool.Files {
+		if name := shown(f.Path, false); !slices.Contains(paths, name) {
+			paths = append(paths, name)
+		}
+	}
+	if len(paths) > 0 {
+		pathVal = paths[0]
+	}
+	if len(paths) < 2 {
+		paths = nil
+	}
+	rest, _ := json.Marshal([]any{tool.More, tool.Dir, tool.Files, tool.Diffs, tool.Choices})
+	asked += "\n" + string(rest)
+	if hidden && kind == "permission" {
+		choices = slices.DeleteFunc(choices, func(c remote.GateChoice) bool { return !strings.HasPrefix(c.Kind, "reject") })
 	}
 	verb := tool.Kind
 	if tool.Weft != "" {
@@ -657,15 +717,19 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 	return remote.GateView{
 		ProjectID:   projectID,
 		ThreadID:    th.ID,
-		ThreadTitle: th.Title,
+		ThreadTitle: thread,
 		EntryID:     e.ID,
 		Kind:        kind,
 		Verb:        verb,
 		Title:       title,
 		Action:      title,
 		Command:     cmd,
-		Dir:         tool.Dir,
+		Dir:         dir,
+		More:        more,
 		Path:        pathVal,
+		Paths:       paths,
+		Diffs:       diffs,
+		Hidden:      hidden && kind == "permission",
 		Why:         why,
 		Text:        text,
 		Outside:     tool.Outside,
@@ -1139,22 +1203,26 @@ func (h remoteHost) RefreshQuota(ctx context.Context, id string, redact bool) (r
 	}, nil
 }
 
-var forbiddenModeValues = map[string]bool{
-	"bypasspermissions":            true,
-	"full":                         true,
-	"full-access":                  true,
-	"full_access":                  true,
-	"yolo":                         true,
-	"dontask":                      true,
-	"dangerously-skip-permissions": true,
+// safeModes are the modes that a phone may choose, without signs and capitals. All of them ask or stay in the project. A mode with
+// any other name is for the computer: agents rename theirs, and a list of the open ones would miss the next name.
+var safeModes = map[string]bool{
+	"default": true, "normal": true, "manual": true, "ask": true, "askalways": true, "suggest": true, "untrusted": true,
+	"readonly": true, "plan": true, "planning": true, "architect": true, "chat": true, "review": true,
+	"acceptedits": true, "autoedit": true, "workspacewrite": true, "auto": true, "agent": true, "build": true, "code": true, "edit": true,
 }
 
+var (
+	modeSigns = regexp.MustCompile(`[^a-z0-9]+`)
+	openWords = regexp.MustCompile(`fullaccess|bypass|yolo|dangerous|skippermission|dontask|permissionprofile|unrestricted|nosandbox`)
+)
+
+// isForbiddenModeValue says whether a value of an option lets the agent do all it likes, or may do so.
 func isForbiddenModeValue(category, optionID, value string) bool {
-	if !strings.EqualFold(category, "mode") && !strings.EqualFold(optionID, "mode") {
-		return false
+	norm := modeSigns.ReplaceAllString(strings.ToLower(value), "")
+	if openWords.MatchString(norm) {
+		return true // whatever the agent calls the option
 	}
-	norm := strings.ToLower(strings.TrimSpace(value))
-	return forbiddenModeValues[norm]
+	return (strings.EqualFold(category, "mode") || strings.EqualFold(optionID, "mode")) && !safeModes[norm]
 }
 
 func (h remoteHost) SetThreadOption(ctx context.Context, id, option, value string, redact bool) (remote.ThreadSummary, error) {
@@ -1344,6 +1412,9 @@ type rootFileCloser struct {
 }
 
 func (r rootFileCloser) Read(p []byte) (int, error) { return r.f.Read(p) }
+func (r rootFileCloser) Seek(offset int64, whence int) (int64, error) {
+	return r.f.Seek(offset, whence)
+}
 func (r rootFileCloser) Close() error {
 	e1 := r.f.Close()
 	e2 := r.root.Close()
@@ -1389,7 +1460,7 @@ func (h remoteHost) openProjectFile(relPath string) (remote.OpenedFile, error) {
 		_ = root.Close()
 		return remote.OpenedFile{}, remote.ErrForbiddenPath
 	}
-	f, err := root.Open(at)
+	f, err := safe.Open(root, at) // a pipe would wait for somebody who writes
 	if err != nil {
 		_ = root.Close()
 		return remote.OpenedFile{}, err
@@ -1617,7 +1688,7 @@ func (h remoteHost) openThreadReferencedFile(ctx context.Context, threadID, absP
 	if err != nil {
 		return remote.OpenedFile{}, errors.New("could not access home directory")
 	}
-	f, err := root.Open(relHome)
+	f, err := safe.Open(root, relHome)
 	if err != nil {
 		_ = root.Close()
 		return remote.OpenedFile{}, err
@@ -2142,7 +2213,7 @@ func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var got seen
-	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got)
+	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got, nil)
 	if err != nil {
 		if errors.Is(err, noWindow) {
 			return nil, remote.ErrNoWindow

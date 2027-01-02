@@ -38,6 +38,7 @@ export const runs = (w: Work) => w.is === "working" || w.is === "asks";
 export function summary(list: Work[]): string {
   const n = list.filter(runs).length;
   const bad = list.filter((w) => w.is === "failed").length;
-  const rest = list.length - n - bad;
-  return n ? `${n} running` : [rest && `${rest} done`, bad && `${bad} failed`].filter(Boolean).join(", ");
+  const stopped = list.filter((w) => w.is === "stopped").length;
+  const rest = list.length - n - bad - stopped;
+  return n ? `${n} running` : [rest && `${rest} done`, stopped && `${stopped} stopped`, bad && `${bad} failed`].filter(Boolean).join(", ");
 }

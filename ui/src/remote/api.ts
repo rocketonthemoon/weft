@@ -70,7 +70,15 @@ export interface RemoteGate {
   wordsSha256?: string;
   command?: string;
   path?: string;
+  /** All files, if there are several. */
+  paths?: string[];
   dir?: string;
+  /** What else belongs to the command, such as an environment. */
+  more?: string;
+  /** What would change, to the last line. */
+  diffs?: { path: string; plus: number; minus: number; hunks: { oldLine: number; newLine: number; lines: { op: string; text: string }[] }[] }[];
+  /** A part can't be shown here, so only the computer can allow it. */
+  hidden?: boolean;
   why?: string;
   /** What the agent shows with its question, such as a plan. */
   text?: string;
@@ -245,6 +253,8 @@ export interface RemoteToolInfo {
   output?: string;
   why?: string;
   about?: string;
+  /** It waits for the person in weft's window: a site wants to know that there is one. */
+  waits?: boolean;
   outside?: boolean;
   words?: string;
   weft?: string;
@@ -627,6 +637,10 @@ export function getThreadImageUrl(threadId: string, entryId: number, idx: number
 export function getProjectImageUrl(relPath: string): string {
   return `/remote/api/file/raw?path=${encodeURIComponent(relPath)}`;
 }
+
+/** A file that the agent handed over in a step. */
+export const getThreadFileUrl = (threadId: string, entryId: number, idx: number) =>
+  `/remote/api/thread/file?threadId=${encodeURIComponent(threadId)}&entryId=${entryId}&idx=${idx}`;
 
 export function getThreadReferencedImageUrl(threadId: string, absPath: string): string {
   return `/remote/api/file/raw?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(absPath)}`;

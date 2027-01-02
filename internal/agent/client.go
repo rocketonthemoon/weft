@@ -292,7 +292,7 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		e.Tool.Choices = append(e.Tool.Choices, Choice{ID: never, Name: "Reject", Kind: "reject_once"})
 	} else { // it asks something of its own
 		for _, o := range r.Options {
-			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
+			e.Tool.Choices = append(e.Tool.Choices, Choice{ID: string(o.OptionId), Name: choiceName(o), Kind: string(o.Kind)})
 		}
 	}
 	defer m.mu.Unlock()
@@ -317,6 +317,28 @@ func (c *client) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		m.agree(t, r.ToolCall)
 	}
 	return selected(id), nil
+}
+
+var (
+	saysNo  = regexp.MustCompile(`(?i)^\W*(?:no|not|don['’]?t|do not|reject|deny|decline|cancel|stop|never)\b`)
+	saysYes = regexp.MustCompile(`(?i)^\W*(?:yes|ok|okay|allow|accept|approve|proceed|run)\b`)
+)
+
+// choiceName is an agent's own name for a choice. If it sounds like the opposite of what it does, it says what it does.
+func choiceName(o acp.PermissionOption) string {
+	name := Plain(strings.Join(strings.Fields(o.Name), " "))
+	allows := strings.HasPrefix(string(o.Kind), "allow")
+	switch {
+	case name == "" && allows:
+		return "Allow"
+	case name == "":
+		return "Reject"
+	case allows && saysNo.MatchString(name):
+		return "Allow: “" + name + "”"
+	case !allows && saysYes.MatchString(name):
+		return "Reject: “" + name + "”"
+	}
+	return name
 }
 
 // askPerson shows the choices of an entry and waits. It gives the chosen one, "" for none, and what the person wants instead. m.mu is held, but not while
@@ -588,7 +610,7 @@ func (t *terminal) text() (string, bool) {
 func (t *terminal) shown() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return end(t.last(maxShown + 1))
+	return end(term.Plain([]byte(t.last(maxShown + 1))))
 }
 
 func (t *terminal) last(n int) string {

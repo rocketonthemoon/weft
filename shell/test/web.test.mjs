@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -139,6 +140,29 @@ test("a page opens in the background, in a tab apart from everything else", asyn
   assert.equal(await weft.evaluate(async ({ session }) => (await session.fromPartition("web").cookies.get({ domain: "docs.example.com" })).length), 1);
 });
 
+/** The open thread on a phone that is paired with this computer. */
+const onPhone = async () => {
+  const tell = (what, body = {}) => win.evaluate(async ([to, b]) => {
+    const r = await fetch(`/live/remote/${to}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }, [what, body]);
+  const port = await new Promise((ok) => { const x = createServer().listen(0, "127.0.0.1", () => { const { port: p } = x.address(); x.close(() => ok(p)); }); });
+  await tell("enable", { enabled: true, port });
+  const { code } = (await tell("pair/start")).pairing;
+  const at = `http://127.0.0.1:${port}/`;
+  await weft.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 412, height: 800, useContentSize: true, webPreferences: { partition: "phone" } }).loadURL(url).catch(() => {}); }, `${at}#code=${code}`);
+  let page;
+  await until(() => (page = weft.windows().find((w) => w.url().startsWith(at))), "the phone's page");
+  await page.locator("form input").last().fill("Phone");
+  await page.locator("form button").last().click();
+  let id;
+  await until(async () => (id = await win.evaluate(async () => (await (await fetch("/live/remote/status")).json()).pending?.[0]?.id)), "the phone asks");
+  await tell("pair/decide", { id, trust: true, label: "Phone", scope: "read" });
+  await page.locator(".home-shell").waitFor();
+  await page.getByText(await win.locator(".right span.title").first().innerText()).first().click();
+  return page;
+};
 /** The person chooses in the settings with what weft searches. null: as at the start. */
 const setSearch = async (what) => {
   await win.evaluate(async (w) => {
@@ -315,9 +339,17 @@ test("a search in the browser, and a site that asks for a person", async () => {
   await win.locator("footer").getByRole("button", { name: "Skipper asks you" }).waitFor();
   await win.getByText("Only you can answer this.").waitFor();
   await shoot("asks");
+  // The person may sit elsewhere, with their phone. It says what the agent waits for, until that is over.
+  const phone = await onPhone();
+  await phone.getByText('tool web {"search":"ferry to Hvar"}').last().waitFor();
+  const waits = phone.getByText(/^A site wants to know that you are a person/);
+  await waits.waitFor();
+  if (process.env.WEFT_SHOTS) await phone.waitForTimeout(800), await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "web-asks-phone.png") });
   await clickIn("#duck");
   await win.waitForTimeout(500);
   await idle();
+  await waits.waitFor({ state: "detached" });
+  await phone.close();
   const got = await last();
   assert.match(got, /Title: Ferries\nURL: https:\/\/docs\.example\.com\/ferry\nAll the ferries to Hvar/);
   assert.ok(!/advertisement|127\.0\.0\.1/.test(got), got);

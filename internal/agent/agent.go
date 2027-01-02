@@ -198,6 +198,7 @@ type Tool struct {
 	Weft             string          `json:"weft,omitempty"`             // the name of that tool
 	Design           string          `json:"design,omitempty"`           // the design file that it gives the person
 	Why              string          `json:"why,omitempty"`              // the reason that the agent gives
+	Waits            bool            `json:"waits,omitempty"`            // it waits for the person in weft's window: a site wants to know that there is one
 	About            string          `json:"about,omitempty"`            // what a command is for, as the agent says it. Only to read: it can say anything
 	Outside          bool            `json:"outside,omitempty"`          // it wants to leave its sandbox for this
 	Command          string          `json:"command,omitempty"`          // what really runs, whatever the title says
@@ -210,6 +211,11 @@ type Tool struct {
 	weft             string          // which one it is
 	guess            string          // the bare name of the tool, if weft made the title and the kind from its input
 	stopped          bool            // the person stopped it, so it is no fault when it fails
+}
+
+// HandsOver says whether the step gave the person its files.
+func (t *Tool) HandsOver() bool {
+	return t.Weft == "" && t.Title == "SendUserFile" && t.Status == "completed"
 }
 
 // Place is a file, inside the project with /, or as the agent named it.

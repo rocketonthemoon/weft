@@ -125,14 +125,24 @@ test("Ctrl+J opens the terminal ready to type, and shuts it", async () => {
 });
 
 test("the menus of the agent work like all others", async () => {
-  for (const name of ["Threads", "More"]) {
-    await button(name).focus();
+  await button("Threads").focus();
+  await press("Enter");
+  await until(() => win.evaluate(() => !!document.activeElement.closest(".right .column, .agent .menu")), "the threads have the keyboard");
+  const beside = await win.locator(".right .column").count();
+  await press("Escape");
+  if (beside) {
+    // The threads stand beside the agent and stay there. Escape goes back to the message, and their button puts them away.
+    await until(() => win.evaluate(() => !!document.activeElement.closest(".composer")), "the message has it");
+    await button("Threads").focus();
     await press("Enter");
-    await until(() => win.evaluate(() => !!document.activeElement.closest(".menu")), `${name} has the keyboard`).catch(async (e) => { if (name === "More") throw e; }); // no thread yet
-    await press("Escape");
-    assert.equal(await win.locator(".menu").count(), 0);
-    await until(async () => (await on()) === name, `${name} has it back`);
-  }
+  } // In a narrow window, such as on a small test machine, they are a menu like all others.
+  await until(async () => (await on()) === "Threads" && !(await win.locator(".right .column, .agent .menu").count()), "the button has it back");
+  await button("More").focus();
+  await press("Enter");
+  await until(() => win.evaluate(() => !!document.activeElement.closest(".menu")), "More has the keyboard");
+  await press("Escape");
+  assert.equal(await win.locator(".menu").count(), 0);
+  await until(async () => (await on()) === "More", "More has it back");
 });
 
 test("a change in the Design tab says what else it changed", async () => {
@@ -150,6 +160,7 @@ test("a change in the Design tab says what else it changed", async () => {
 
 test("what is chosen on the page is in sight in Layers", async () => {
   await win.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
+  await until(async () => !(await win.locator("iframe.old").count()), "no page is being loaded again");
   const frame = win.locator('iframe[aria-label="Trips"]');
   await button("Choose an element").click();
   const inner = await (await frame.elementHandle()).contentFrame();
@@ -158,7 +169,7 @@ test("what is chosen on the page is in sight in Layers", async () => {
   await win.mouse.click(box.x + (at[0] * box.width) / 1280, box.y + (at[1] * box.width) / 1280);
   const row = win.getByRole("treeitem", { selected: true });
   await row.waitFor();
-  await until(() => row.evaluate((e) => { const [a, b] = [e.getBoundingClientRect(), e.closest("aside").getBoundingClientRect()]; return a.top >= b.top && a.bottom <= b.bottom; }), "its row is in sight");
+  await until(() => row.evaluate((e) => { const aside = e.closest("aside"); if (!aside) return false; const [a, b] = [e.getBoundingClientRect(), aside.getBoundingClientRect()]; return a.top >= b.top && a.bottom <= b.bottom; }), "its row is in sight");
 });
 
 test("larger text: weft remembers it, and clicks and pictures still land where they should", async () => {

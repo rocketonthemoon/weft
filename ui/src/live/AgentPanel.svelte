@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mentions } from "./mention.ts";
-  import { getContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
+  import { getContext, setContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
   import { parts, type Agents, type Entry, type Request, type Thread, type Waiting } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
@@ -10,6 +10,10 @@
   import VariationBar from "./VariationBar.svelte";
   import { compacted, gives, has, folded, lastOf, now, part, requests, rows, step, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
+  import Linked from "./Linked.svelte";
+  import SiteLogo from "./SiteLogo.svelte";
+  import SiteLogos from "./SiteLogos.svelte";
+  import { hostOf, sources } from "./sources.ts";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
@@ -21,12 +25,15 @@
   import UsageStrip from "./UsageStrip.svelte";
   import Behind from "./Behind.svelte";
   import { behind, how, runs, type Work } from "./behind.ts";
+  import ThreadList from "./ThreadList.svelte";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
+  import type { View } from "./given.ts";
   import type { Git } from "./git.svelte.ts";
   import type { WebTab } from "./webs.svelte.ts";
 
-  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind, git, ongit, onrequest }: {
+  let { agents, ideas, draft = $bindable(), unsent, follow = $bindable(), pages, activePage = "", design, sketching = null, onsketch, onpage, reviewing, onplan, onpropose, onreview, onsettings, onpowers, ondetails, reading, onread, schedules, onschedule, onterminal, onerror, onnote, web, onweb, onsee, checks, onchecks, behindShown, onbehind, git, ongit, onrequest, listed, onlist }: {
+    listed: boolean; onlist: () => boolean; // the threads stand beside this one; shows them there, if there is room
     git: Git; ongit: () => void; onrequest: () => void;
     ideas: Snippet<[string]>; // what a design looks like, from its file
     behindShown: string; onbehind: (e: Entry) => void;
@@ -38,6 +45,7 @@
   } = $props();
 
   /** The files that went with a request and are not named in it. */
+  setContext("site", (site: string) => `/live/site-icon?thread=${encodeURIComponent(agents.open)}&site=${encodeURIComponent(site)}`);
   const loose = (e: Entry) => (e.files ?? []).filter((f) => !mentions(e.text ?? "", f));
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
@@ -63,6 +71,7 @@
   }
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
+  const view = getContext<((v: View) => void) | undefined>("view");
   let menu = $state<"" | "new" | "list" | "more">("");
   let openThought = $state<Record<number, boolean>>({});
   let opened = $state<Record<string, boolean>>({}); // the steps whose command and output show
@@ -94,7 +103,7 @@
   $effect(() => { void agents.open; openThought = {}; edits = false; workChoice = null; stopping = new Set(); allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
-  const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
+  const low = $derived(room > 0 && room < 640); // then what lies between the thread and the message is as small as it can be
   let line = $state(false); // all that waits to be sent shows
   $effect(() => { void agents.question?.id; untrack(() => { if (agents.question) plan = null; }); }); // what it asks is not covered
   /** What weft asked of the agent by itself, in words for the person. */
@@ -113,6 +122,9 @@
   });
   // A design that was given several times shows where it was given last.
   const given = $derived(new Map(agents.entries.flatMap((e) => (gives(e.tool) ? [[gives(e.tool), e.id] as const] : []))));
+  // Where the person read in each thread. Nothing for one that they left at its end.
+  const readAt = new Map<string, { top: number; since: number | null }>();
+  let backTo: { top: number; since: number | null } | null = null; // until the thread is there again
   let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
@@ -141,6 +153,13 @@
     seeDue ||= requestAnimationFrame(() => { seeDue = 0; if (scroller) see(); });
   }
   function flushScroll() {
+    if (backTo) {
+      if (!scroller?.isConnected || !agents.entries.length) return;
+      scroller.scrollTop = top = backTo.top;
+      backTo = null;
+      scrollPending = false;
+      return see();
+    }
     const go = scrollPending;
     scrollPending = false;
     if (!scroller?.isConnected) return;
@@ -158,9 +177,12 @@
   }
   function see() {
     const s = scroller!;
+    if (backTo) return;
     if (s.scrollHeight !== lastScrollHeight) { lastScrollHeight = s.scrollHeight; thumbRev++; }
     atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
     top = s.scrollTop;
+    if (atEnd) readAt.delete(agents.open);
+    else readAt.set(agents.open, { top, since });
     if (atEnd) since = null;
     else if (all.length > shown.length && top < s.clientHeight && !older) earlier();
     else if (shown.length) since ??= lastOf(shown[0]);
@@ -331,13 +353,12 @@
   const src = (p: { data: string; mime: string }) => `data:${p.mime};base64,${p.data}`;
   const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   const agentName = (id: string) => agents.list.find((a) => a.id === id)?.name ?? "Removed agent";
-  const waits: Record<Thread["status"], string> = { starting: "Starting", idle: "", working: "Working", checking: "Checking", asking: "Asks you", signin: "Sign in", broken: "Problem" };
 
   /** A new thread with this agent. */
   export const begin = (agent: string) => fresh(agent);
   export const focus = () => composer?.focus();
   /** Something was sent for the person: the end of the thread shows. */
-  export function toEnd() { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
+  export function toEnd() { backTo = null; atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
   export const needsModel = () => composer?.needsModelSelection() ?? false;
   export const promptModel = () => composer?.promptModel();
 
@@ -353,9 +374,12 @@
     const statusChanged = status !== lastStatus;
     lastStatus = status;
     if (switched) {
-      atEnd = true;
-      top = 0;
-      queueScroll(true, true);
+      // Back to where they read, unless the thread asks something: that is at its end.
+      backTo = untrack(() => (agents.calls.some((x) => x.id === open) ? null : readAt.get(open) ?? null));
+      since = backTo?.since ?? null;
+      atEnd = !backTo;
+      top = backTo?.top ?? 0;
+      queueScroll(atEnd, true);
       return;
     }
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
@@ -376,9 +400,6 @@
   const isCommand = (q: Waiting) => !q.from && q.text.trim().startsWith("/");
   $effect(() => {
     void agents.open;
-    atEnd = true;
-    top = 0;
-    since = null;
     again = null;
     line = false;
     busyQueue = {};
@@ -422,10 +443,6 @@
     return u && (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
   };
   const signIn = (way: string) => (/^(sign|log)[ -]?in\b/i.test(way) ? way : `Sign in: ${way}`);
-  let sure = $state(""); // the thread whose bin was pressed
-  const open = (x: Thread) => (x.files.length === 1 ? "1 file" : `${x.files.length} files`);
-  $effect(() => { if (menu !== "list") sure = ""; });
-  const remove = (id: string) => { sure = ""; agents.ask("POST", "/live/threads/remove", { thread: id }).catch(onerror); };
 
   function fresh(agent: string) {
     menu = "";
@@ -533,11 +550,6 @@
     if (menu && !(e.target as HTMLElement).closest(".menu, .top")) menu = "";
     if (waitMenu && !(e.target as HTMLElement).closest(".queued.open")) waitMenu = 0;
   }
-
-  function when(ms: number) {
-    const min = Math.round((Date.now() - ms) / 60000);
-    return min < 1 ? "now" : min < 60 ? `${min} min` : min < 1440 ? `${Math.round(min / 60)} h` : new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  }
 </script>
 
 <svelte:window onpointerdown={away} onresize={() => (waitMenu = 0)} onblur={() => (waitMenu = 0)} onkeydown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return; if (menu) menu = ""; else if (work.length && workOpen) workChoice = false; }} />
@@ -548,7 +560,7 @@
         {:else if e.type === "user" && e.auto}
           {@const more = parts(e.text ?? "")[1]}
           <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>{told(e)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
-            {#if openThought[e.id]}<div class="thinking"><span class="words more">{more}</span></div>{/if}</div>
+            {#if openThought[e.id]}<div class="thinking"><span class="words more"><Linked text={more} /></span></div>{/if}</div>
         {:else if e.type === "user"}
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.marks?.length}<Marks list={e.marks} />{/if}
@@ -556,7 +568,7 @@
               <ul class="sent-pics" aria-label="Attached pictures">
                 {#each e.images as p, i (i)}
                   <li title={[p.name || `Image ${i + 1}`, p.page].filter(Boolean).join("\n")}>
-                    <span class="sent-thumb"><img src={src(p)} alt={p.name || "Went with this message"} /></span>
+                    <button class="sent-thumb" aria-label="Open {p.name || `image ${i + 1}`}" onclick={() => view?.({ url: src(p), name: p.name || `Image ${i + 1}`, type: p.mime })}><img src={src(p)} alt={p.name || "Went with this message"} /></button>
                     <span class="sent-meta">
                       <strong>{#if e.images.length > 1}<b>{i + 1}</b>{/if}<span>{p.name || `Image ${i + 1}`}</span></strong>
                       {#if p.page}<small>{p.page}</small>{/if}
@@ -573,8 +585,8 @@
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
               {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}
-              {@const [says, more] = parts(e.text ?? "")}<span class="words">{says}</span>
-              {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more">{more}</span>{/if}{/if}
+              {@const [says, more] = parts(e.text ?? "")}<span class="words"><Linked text={says} /></span>
+              {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more"><Linked text={more} /></span>{/if}{/if}
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
                 <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
@@ -583,12 +595,12 @@
           </div>
         {:else if e.type === "text"}
           <Says text={e.text ?? ""} {onplan} {onpropose} />
-          {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
+          {#each e.images ?? [] as p, i (i)}<button class="shown" aria-label="Open the picture" title="Open the picture" onclick={() => view?.({ url: src(p), name: "From the agent", type: p.mime })}><img src={src(p)} alt="From the agent" /></button>{/each}
         {:else if e.type === "thought"}
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
             {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
-          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span><span>{p.text}</span></li>{/each}</ul>
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span><span><Linked text={p.text} /></span></li>{/each}</ul>
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
@@ -597,18 +609,24 @@
           {#if e.text && e.compact?.is === "done" && thoughtOpen(e.id)}<div class="thinking"><Says text={e.text} /></div>{/if}
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${e.id}&idx=${i}`} full={agents.details} bind:open={opened} at="{at}{e.id} " began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
           {@const idea = gives(e.tool)}
           {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
-        {:else}<p class="note">{e.text}</p>{/if}
+        {:else}<p class="note"><Linked text={e.text ?? ""} /></p>{/if}
 {/snippet}
 
 {#snippet ended(e: Entry, did: Entry[])}
   {@const ms = e.ended! - e.began! - (e.waited ?? 0)}
+  {@const from = sources(did)}
+  {@const lists = !!openThought[-e.id - 0.25]}
   {#if agents.details}<p class="note end">Worked for {took(ms)}{e.waited ? `, waited ${took(e.waited)} for you` : ""}.{#if e.used?.total}{" "}{many(e.used.total)} tokens: {kinds(e.used)}.{/if}</p>
   {:else if ms >= 10_000}
     {@const shows = !!openThought[-e.id - 0.5]}
     <div class="fold end">{#if did.length}<button class="thought" aria-expanded={shows} title="Every step of this turn" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.5] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>Worked for {took(ms)}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>{#if shows}<div class="thinking">{#each did as x (x.id)}{@render entry(x, "all ")}{/each}</div>{/if}{:else}<span class="note">Worked for {took(ms)}</span>{/if}</div>{/if}
+  {#if from.length}
+    <div class="fold"><button class="thought" aria-expanded={lists} title="The pages that the agent found and read" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.25] = !lists; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}><SiteLogos list={from} />{from.length === 1 ? "1 source" : `${from.length} sources`}<i aria-hidden="true" class="codicon codicon-chevron-{lists ? 'down' : 'right'}"></i></button>
+      {#if lists}<ul class="sources" aria-label="Sources">{#each from as s (s.url)}<li><SiteLogo site={hostOf(s)} size={18} /><a href={s.url} title={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><small>{s.site}</small></li>{/each}</ul>{/if}</div>
+  {/if}
 {/snippet}
 
 {#snippet which()}
@@ -631,27 +649,14 @@
       <button class="icon" class:lit={follow} aria-label="Follow the agent" title="Follow the agent: open what it reads and changes" aria-pressed={follow} onclick={() => (follow = !follow)}><i aria-hidden="true" class="codicon codicon-target"></i></button>
       {#if agents.entries.length}<button class="icon" aria-label="Open the thread as Markdown" title="Open the thread as Markdown" aria-pressed={reading} onclick={onread}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}
       <button class="icon" aria-label="New thread" title="New thread" aria-expanded={menu === "new"} onclick={plusClicked}><i aria-hidden="true" class="codicon codicon-add"></i></button>
-      <button class="icon dotted" aria-label={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} onclick={() => (menu = menu === "list" ? "" : "list")}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>
       <button class="icon" aria-label="More" title="More" aria-expanded={menu === "more"} onclick={() => (menu = menu === "more" ? "" : "more")}><i aria-hidden="true" class="codicon codicon-ellipsis"></i></button>
+      {#if !listed}<button class="icon dotted" aria-label={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} title={others.length ? `Threads, ${others.length} ${others.length === 1 ? "asks" : "ask"} you` : "Threads"} aria-expanded={menu === "list"} data-stays onclick={() => { if (!onlist()) menu = menu === "list" ? "" : "list"; }}><i aria-hidden="true" class="codicon codicon-list-unordered"></i>{#if others.length}<span class="dot"></span>{:else if agents.threads.some((x) => x.id !== agents.open && works(x))}<span class="dot works"></span>{/if}</button>{/if}
       {#if menu}{#key menu}
         <div class="menu" role="group" aria-label={{ new: "Agents", list: "Threads", more: "More" }[menu]} use:menuKeys={() => (menu = "")}>
           {#if menu === "new"}
             {#each agents.list as a (a.id)}<button class="item" onclick={() => fresh(a.id)}><span>{a.name}</span>{#if a.id === agents.first}<small>Default</small>{/if}</button>{/each}
           {:else if menu === "list"}
-            {@const coming = agents.making && (!agents.open || unsent.has("")) ? agents.making : null}
-            <!-- From the first moment, so that the others do not move when it is there. -->
-            {#if coming}<div class="item two" class:on={!agents.open}><button class="pick" onclick={() => { menu = ""; agents.toNew(); }}><span>New thread<small>{agentName(coming.agent)}</small></span><small>{unsent.has("") ? "Not sent" : "Starting"}</small></button></div>{/if}
-            {#each agents.threads.filter((x) => x.title || x.id === agents.open || unsent.has(x.id)) as x (x.id)}
-              {#if sure === x.id}
-              <!-- svelte-ignore a11y_autofocus -->
-              <div class="item sure" role="group" aria-label="Delete this thread?"><span>Delete this thread?{#if x.files.length}<small>{open(x)} {x.files.length === 1 ? "is" : "are"} not reviewed. {x.files.length === 1 ? "It stays as it is." : "They stay as they are."}</small>{/if}</span><button class="choose" onclick={() => remove(x.id)}>Delete</button><button class="choose" autofocus onclick={() => (sure = "")}>Cancel</button></div>
-              {:else}
-              <div class="item two" class:on={x.id === agents.open}>
-                <button class="pick" title={[x.title || "New thread", agentName(x.agent), x.files.length ? `${open(x)} to review` : ""].filter(Boolean).join(" · ")} onclick={() => { menu = ""; agents.read(x.id).catch(onerror); }}><span>{x.title || "New thread"}<small>{agentName(x.agent)}{x.files.length ? `, ${open(x)} to review` : ""}</small></span><small class:calls={x.status === "asking" || x.status === "signin"} class:bad={x.status === "broken"}>{waits[x.status] || (x.goal?.paused ? "Goal paused" : unsent.has(x.id) ? "Not sent" : x.turns ? `Done · ${when(x.updated)}` : when(x.updated))}</small></button>
-                <button class="icon" aria-label="Delete {x.title || 'thread'}" disabled={["working", "asking"].includes(x.status)} title={["working", "asking"].includes(x.status) ? "Stop the agent first" : "Delete. Your files stay as they are."} onclick={() => (sure = x.id)}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
-              </div>
-              {/if}
-            {:else}{#if !coming}<p>No threads in this project yet.</p>{/if}{/each}
+            <ThreadList {agents} {unsent} {onerror} onpick={(id) => { menu = ""; if (id) agents.read(id).catch(onerror); else agents.toNew(); }} />
           {:else}
             {#if agents.entries.length}<button class="item" onclick={() => { menu = ""; ondetails(); }}><span>{agents.details ? "Hide the details" : "Show the details"}</span><small>{detailKeys}</small></button>{/if}
             <button class="item" onclick={() => { menu = ""; draft.text = "/goal "; focus(); }}><span>Set a goal</span><small>/goal</small></button>
@@ -685,7 +690,7 @@
         {#if "fold" in e}
           {@const live = agents.busy ? now(e.fold) : undefined}
           <!-- A step that the person opened stays in sight when the next one makes it one of several. -->
-          {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.tool.id} out`])}
+          {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.id} ${x.tool.id} out`])}
           <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !live.sub && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{folded(e.fold, false)}{#if !shows && e.fold.some((x) => x.sub && how(x) === "working")}<State is="working" />{/if}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
             {#if shows}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>
             {:else}{@const saw = e.fold.flatMap((x) => (x.tool?.images ?? []).map((p, i) => ({ p, i, x })))}
@@ -711,7 +716,7 @@
             </div>{/if}
           {/if}
         </div>
-      {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}{elapsedSec >= 2 ? ` · ${fmtSec(elapsedSec)}` : ""}. The first time can take a minute.</p>
+      {:else if t?.status === "starting" && (elapsedSec >= 1 || agents.entries.length)}<p class="note busy">Starting {agentName(t.agent)}{elapsedSec >= 2 ? ` · ${fmtSec(elapsedSec)}` : ""}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
       {:else if t?.status === "working" && web?.check}<ToolCard tool={{ id: "web", title: "", kind: "", status: "pending", weft: "web", words: `${web.busy === "search" ? "Search the web" : "Read"}: ${web.words}`, choices: [{ id: "stop", name: web.busy === "search" ? "Stop the search" : "Skip this page", kind: "reject" }, { id: "exa", name: "Use Exa", kind: "allow" }] }} by={web.by} may="This site wants to know that you are a person." onanswer={(c) => onweb(c as "stop" | "exa")}>
           {#snippet note()}Answer it <button class="link" onclick={onsee}>in the page</button>. Then {web!.by} goes on by itself.{/snippet}</ToolCard>
@@ -729,7 +734,7 @@
             </div>
           </div>
         {/if}
-      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
+      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span><Linked text={t.problem ?? ""} /></span>
           <div class="chips">
             {#if last}<button class="choose" onclick={() => sendAgain(last, false)}>Send again</button>{/if}
             {#if /\b(rate[- ]?limit|quota|429|too many requests)\b/i.test(t.problem ?? "")}<button class="choose" onclick={() => usage()}>Check usage</button>{/if}
@@ -738,7 +743,7 @@
           </div></div>
       {:else if t?.status === "signin"}
         {@const authUrl = safeSignInUrl(t.signInUrl)}
-        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span><Linked text={t.problem} /></span>{/if}
           {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
           {#if !t.ways?.length && !authUrl}<span>No sign-in link was provided. Sign in using the terminal below, then retry.</span>{/if}
@@ -748,12 +753,12 @@
           </div>
           {#if agents.entries.at(-1)?.type === "user"}<span>Your message is sent after that.</span>{/if}
         </div>
-      {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
+      {:else if t?.problem}<p class="note" role="alert"><Linked text={t.problem} /></p>
       {:else if !agents.agent}
         {@render which()}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
+      {:else if agents.reading}{:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
       {/if}
-      {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert">{t.problem}</p>{/if}
+      {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert"><Linked text={t.problem} /></p>{/if}
       {#if quickChoices}
         <div class="quick-q" role="group" aria-label="Quick replies">
           <div class="quick-head"><State is="asks" /><span>Choose an option to reply</span></div>
@@ -824,7 +829,7 @@
           {@const pileText = waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}
           <div class="queued pile" class:three={n > 2} class:line>
             <button class="what" aria-expanded={line} aria-label={over ? `${n} messages not sent` : waitsSignIn ? pileText : `${n} messages wait`} title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small><span class="say">{pileText}</span><i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
-            {#if ready}<button class="choose" aria-label={agents.busy && !over && !line ? "Send all now" : "Send all"} title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping || busyQueueAll} onclick={() => queueAct({ send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
+            {#if ready}<button class="choose" aria-label={agents.busy && !over && !line ? "Send all now" : "Send all"} title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping || busyQueueAll} onclick={() => queueAct({ send: true })}>Send all</button>{/if}
             {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" disabled={!!busyQueue[top.id] || busyQueueAll} onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
           </div>
         {:else if kept}<div class="of"><span>Not sent, as the agent stopped</span></div>{/if}
@@ -863,7 +868,7 @@
       />
     {/each}
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; backTo = null; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 
@@ -885,27 +890,12 @@
   button.item { padding: 0 8px; justify-content: space-between; }
   button.item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.item > small { flex: none; white-space: nowrap; }
-  .two { position: relative; }
-  .two .pick { height: 40px; }
-  .two .pick span { line-height: 18px; }
-  .two span small, .sure small { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
-  .two .icon { position: absolute; right: 4px; top: 8px; opacity: 0; pointer-events: none; background: var(--over); }
-  .two.on .icon { background: var(--raised); }
-  .two:hover .icon, .two .icon:focus-visible { opacity: 1; pointer-events: auto; z-index: 1; background: var(--raised); }
-  .two:hover .pick, .two:has(.icon:focus-visible) .pick { padding-right: 34px; }
-  .two:hover .icon:disabled, .two .icon:focus-visible:disabled { opacity: 0.4; }
-  .sure { flex-wrap: wrap; padding: 6px 8px; background: var(--over); }
-  .sure > span { flex: 1 0 100%; }
-  .sure small { white-space: normal; }
   .item:hover { background: var(--hover-2); }
   .item.on { background: var(--raised); color: var(--ink-hi); }
   .pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 26px; padding: 0 8px; text-align: left; }
   .pick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pick > small { flex: none; white-space: nowrap; }
   small { font-size: 12px; color: var(--ink-3); }
   .item.on small { color: inherit; }
-  small.calls, .item.on small.calls { color: var(--weld); }
-  small.bad, .item.on small.bad { color: var(--madder); }
   .from { display: flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 12px; color: var(--ink-3); text-align: left; }
   .from:hover { color: var(--ink); }
   .from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -962,7 +952,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .sent-pics { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
   .sent-pics li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px; background: var(--raised); }
-  .sent-thumb { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
+  .shown { display: block; align-self: flex-start; max-width: 100%; padding: 0; cursor: zoom-in; }
+  .shown img { display: block; }
+  .sent-thumb { display: grid; place-items: center; padding: 0; cursor: zoom-in; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
   .sent-thumb img { display: block; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: cover; object-position: 0 50%; }
   .sent-meta { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .sent-meta strong { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-hi); }
@@ -981,6 +973,11 @@
   .now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now .code { font: 12px/19px var(--mono); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
+  .sources { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .sources li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sources a { min-width: 0; overflow: hidden; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-overflow: ellipsis; white-space: nowrap; }
+  .sources a:hover { color: var(--ink-hi); }
+  .sources small { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thinking { margin: 6px 0 0; color: var(--ink-3); }
   .steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 8px 0 18px; list-style: none; }
   .steps li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-3); }

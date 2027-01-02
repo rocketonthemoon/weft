@@ -4,6 +4,7 @@
   import type { Change, Git } from "./git.svelte.ts";
   import { fileIcon } from "./icons.ts";
   import History from "./History.svelte";
+  import Film from "./Film.svelte";
   import DiffLines from "./DiffLines.svelte";
   import { conflicts, kept } from "./conflicts.ts";
   import type { Change as Compared } from "./history.ts";
@@ -267,9 +268,10 @@
     {/if}
     {#if t.past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
     {:else if t.no && t.rev && fileIcon(t.path) === "file-media"}<div class="picture"><img src={code.address(t.path, t.rev)} alt={short(t.path)} /></div>
+    {:else if t.no && t.rev && fileIcon(t.path) === "play"}<div class="film">{#key t.rev}<Film src={code.address(t.path, t.rev)} name={short(t.path)} />{/key}</div>
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
-  <div class="editor" class:away={!!t?.no} class:out={!!t?.past || (!!t?.no && !!t.rev && fileIcon(t.path) === "file-media")} bind:this={box}></div>
+  <div class="editor" class:away={!!t?.no} class:out={!!t?.past || (!!t?.no && !!t.rev && /media|play/.test(fileIcon(t.path)))} bind:this={box}></div>
   {#if t && !t.no && !t.past}
     <div class="status" role="status" aria-label="Editor status">
       <div class="s-left">
@@ -314,6 +316,7 @@
   .ask .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
   .ask .go:hover:enabled { background: var(--blue-hover); }
   p { margin: 0; padding: 16px; color: var(--ink-3); }
+  .film { display: flex; flex: 1; min-height: 0; }
   .picture { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; }
   .picture img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: repeating-conic-gradient(var(--over) 0 25%, var(--well) 0 50%) 0 0 / 12px 12px; }
   .editor { flex: 1; min-height: 0; }

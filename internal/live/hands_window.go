@@ -23,6 +23,7 @@ type errand struct {
 	win  *window
 	got  chan struct{}
 	done chan json.RawMessage
+	asks chan bool // whether it waits for the person, such as at a site that wants to know that there is one
 }
 
 const (
@@ -33,17 +34,23 @@ const (
 // inWindow lets the window do something and reads its answer into into, which may be nil.
 func (s *Server) inWindow(ctx context.Context, u use, what string, in, into any) error {
 	thread, by := u.Thread()
-	return s.askWindow(ctx, u.ss, thread, by, what, in, into)
+	waits := false
+	defer func() {
+		if waits {
+			u.Waits(what, u.input, false)
+		}
+	}()
+	return s.askWindow(ctx, u.ss, thread, by, what, in, into, func(on bool) { waits = on; u.Waits(what, u.input, on) })
 }
 
 // askWindow does the same when it is weft that wants something, and not an agent.
-func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what string, in, into any) error {
+func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what string, in, into any, asks func(bool)) error {
 	value, err := json.Marshal(map[string]any{"what": what, "thread": thread, "by": by, "in": in})
 	if err != nil {
 		return err
 	}
 	id := rand.Text()[:12]
-	e := &errand{got: make(chan struct{}), done: make(chan json.RawMessage, 1)}
+	e := &errand{got: make(chan struct{}), done: make(chan json.RawMessage, 1), asks: make(chan bool, 4)}
 	b, err := json.Marshal(message{Type: "do", ID: id, Value: value})
 	if err != nil {
 		return err
@@ -92,6 +99,10 @@ func (s *Server) askWindow(ctx context.Context, ss *session, thread, by, what st
 			if by == "remote" {
 				late.Reset(errandExecTimeout)
 			}
+		case on := <-e.asks:
+			if asks != nil {
+				asks(on)
+			}
 		case <-late.C:
 			return noWindow
 		case <-ctx.Done():
@@ -129,6 +140,13 @@ func (s *Server) answered(from *window, m message) {
 		case <-e.got:
 		default:
 			close(e.got)
+		}
+		return
+	}
+	if m.Type == "asks" {
+		select {
+		case e.asks <- string(m.Value) == "true":
+		default:
 		}
 		return
 	}

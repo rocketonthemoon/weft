@@ -26,7 +26,7 @@ const until = async (fn, what) => {
   assert.fail(`${what} (last: ${last}; weft says: ${await win.locator(".problem").allTextContents()})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
-const page = async () => (await win.locator("iframe").first().elementHandle()).contentFrame();
+const page = async () => (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
 
 /** A picture of one colour. */
 function png(width, height, colour) {

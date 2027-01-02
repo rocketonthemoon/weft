@@ -87,7 +87,15 @@ contextBridge.executeInMainWorld({ func: () => {
 } });
 
   const say = (kind, m) => ipcRenderer.send("frame", { kind, ...m });
-  const ready = () => say("ready", { title: document.title.slice(0, 300) });
+  // What lies behind the page, so that weft can show that colour while the page itself is not drawn.
+  const paper = () => {
+    for (const el of [document.documentElement, document.body]) {
+      const c = el && getComputedStyle(el).backgroundColor;
+      if (c && !/^rgba\(.*, 0\)$/.test(c)) return c;
+    }
+    return "rgb(255, 255, 255)";
+  };
+  const ready = () => say("ready", { title: document.title.slice(0, 300), paper: paper() });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ready, { once: true });
   else ready();
   const astroNotes = observeAstro();
@@ -121,7 +129,7 @@ contextBridge.executeInMainWorld({ func: () => {
   // looks away until it has told it: what changes meanwhile is in what it finds then.
   const changes = new MutationObserver(() => {
     changes.disconnect();
-    setTimeout(() => { links(); say("changed"); look(); }, 500);
+    setTimeout(() => { links(); say("changed", { paper: paper() }); look(); }, 500);
   });
   const look = () => changes.observe(document, { childList: true, subtree: true });
   addEventListener("DOMContentLoaded", () => { links(); look(); }, { once: true });

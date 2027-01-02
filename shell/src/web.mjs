@@ -23,7 +23,7 @@ export const within = (ms, p, late = null) => {
 
 const near = new BlockList();
 for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) near.addSubnet(net, bits, "ipv4");
-for (const [net, bits] of [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2001::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) near.addSubnet(net, bits, "ipv6");
+for (const [net, bits] of [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2001::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8]]) near.addSubnet(net, bits, "ipv6");
 /** Whether an IP address is one of this computer or its network. */
 export function isNear(ip) {
   const v = isIP(ip);
@@ -141,34 +141,17 @@ export function web({ win, session, View, tell, call, leave }) {
   const coming = new Map(); // code and data that a page waits for: it may say more once they are here
   const beside = new Set(); // pages that are read while the person sees another one: their web contents
 
-  const hosts = new Map(); // whether a name leads to this computer or its network, for a minute
+  // Whether a name leads to this computer or its network. It is asked each time: a site can move its name there after the first
+  // look. The browser keeps the answer itself for as long as it uses it, so this costs next to nothing.
   async function leadsNear(address) {
     const host = new URL(address).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
     if (isIP(host)) return false; // it was looked at already
-    const known = hosts.get(host);
-    if (known && Date.now() - known.at < 60_000) {
-      hosts.delete(host);
-      hosts.set(host, known);
-      return known.is;
-    }
-    const entry = { at: Date.now(), is: null };
-    entry.is = (async () => {
+    try {
       // With a proxy the names are looked up there, and this computer can't tell.
       if ((await session.resolveProxy(address)) !== "DIRECT") return false;
       const { endpoints } = await session.resolveHost(host);
       return endpoints.some((x) => isNear(x.address));
-    })().catch(() => {
-      if (hosts.get(host) === entry) hosts.delete(host);
-      return true; // fail closed on lookup error without caching the failure
-    });
-    if (hosts.size >= 500) {
-      for (const k of hosts.keys()) {
-        hosts.delete(k);
-        if (hosts.size <= 400) break;
-      }
-    }
-    hosts.set(host, entry);
-    return entry.is;
+    } catch { return true; }
   }
   session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (d, done) => {
     if (/^(data|blob|about):/i.test(d.url)) return done({});

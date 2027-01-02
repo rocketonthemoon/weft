@@ -568,7 +568,7 @@ func (s *Server) checkPages(ctx context.Context, ss *session, how agent.CheckRun
 		} `json:"errors"`
 	}
 	in := map[string]int64{"began": how.Began.UnixMilli(), "since": how.Since.UnixMilli()}
-	if s.askWindow(ctx, ss, "", "weft", "errors", in, &is) != nil || is.Pages == 0 {
+	if s.askWindow(ctx, ss, "", "weft", "errors", in, &is, nil) != nil || is.Pages == 0 {
 		c.Status = "" // there is nobody who could look
 		tell(c)
 		return

@@ -34,16 +34,16 @@
     type RemoteWsEvent,
     type SubagentSummary,
   } from "./api.ts";
-  import { tick, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { slide, still, TIME } from "../live/motion.ts";
   import { layer, listen, wasSwiped } from "./back.ts";
-  import { overlay, pull, roomy, wide } from "./move.ts";
-  import DiffView from "./DiffView.svelte";
+  import { aboveKeyboard, glides, overlay, pull, roomy, touches, wide, yields } from "./move.ts";
+  import DiffView, { forgetChanges } from "./DiffView.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import PairView from "./PairView.svelte";
   import StatusDot from "./StatusDot.svelte";
-  import ThreadView from "./ThreadView.svelte";
+  import ThreadView, { forgetPlaces, justSent, keepPlaces } from "./ThreadView.svelte";
 
   const PENDING_KEY = "weft_remote_pending";
   const DRAFTS_KEY = "weft_remote_drafts";
@@ -116,6 +116,7 @@
   });
   function keep() {
     if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
+    keepPlaces();
     try {
       const drafts = Object.entries(threadDrafts).filter(([, d]) => d.draft.trim() || d.files.length).map(([id, d]) => [id, d.draft, d.files]);
       sessionStorage.setItem(DRAFTS_KEY, JSON.stringify({ drafts, begun: newThreadText, thread: screen === "home" ? "" : activeThreadId }));
@@ -286,9 +287,17 @@
   // Beside Changes there is room for it only on a large one. Then the menu has it.
   const threadsShown = $derived(wide.current && side && (roomy.current || screen !== "diffs"));
   // svelte-ignore non_reactive_update: read as the list comes, not followed
-  let folds = false; // it moves only when the person folds it
+  let jumps = true; // while the window gets another size, and as the app begins, nothing beside the thread slides
+  $effect(() => {
+    let timer = 0;
+    const inside = screen === "home" || screen === "thread" || screen === "diffs";
+    const rest = () => { jumps = true; clearTimeout(timer); timer = window.setTimeout(() => (jumps = false), 300); };
+    if (inside) rest();
+    addEventListener("resize", rest);
+    return () => { removeEventListener("resize", rest); clearTimeout(timer); if (!inside) jumps = true; };
+  });
+  onMount(aboveKeyboard);
   function showThreads(on: boolean) {
-    folds = true;
     side = on;
     try { localStorage.setItem(SIDE, on ? "yes" : "no"); } catch { /* then it is only for now */ }
     void focusOn(on ? '[aria-label="Hide the threads"]' : '[aria-label^="Open menu"]');
@@ -347,7 +356,7 @@
     if (screen === "diffs") goTo("thread", "back");
   }
   $effect(() => {
-    if (screen === "diffs") return layer(closeChanges, wide.current);
+    if (screen === "diffs") return layer(closeChanges, () => wide.current);
   });
   $effect(() => {
     if (newsOpen) return layer(() => newsEl?.hidePopover());
@@ -357,7 +366,7 @@
   /** With a mouse and keys, the focus goes on to where the person goes on. On a phone that would open the keyboard. */
   const keys = matchMedia("(hover: hover) and (pointer: fine)");
   async function focusOn(what: string) {
-    if (!keys.matches) return;
+    if (!keys.matches && /textarea/.test(what)) return;
     await tick();
     document.querySelector<HTMLElement>(what)?.focus();
   }
@@ -559,6 +568,9 @@
 
   function wipeSessionState(nextScreen: "pair" | "locked", message = "", forget = false) {
     keep(); // what was written is there again after that
+    openings++;
+    seenThreads.clear();
+    forgetChanges();
     loadThreadSeq++;
     refreshStateSeq++;
     clearResumeFallback();
@@ -567,6 +579,7 @@
     clearPending();
     revokeAllDraftAttachments();
     keptThread = "";
+    if (forget) forgetPlaces();
     if (forget) try { sessionStorage.removeItem(DRAFTS_KEY); } catch { /* there is none */ }
     stateKnown = false;
     if (entriesRefreshTimer !== null) {
@@ -1150,19 +1163,37 @@
     const from = screen === "thread" || screen === "diffs" ? activeThreadId : "";
     const covered = showDrawer || showNewThread; // that slides away, and shows the thread behind it
     showDrawer = false;
-    diffTargetFile = "";
     ensureDraftKey(id);
-    activeThreadId = id;
-    threadEntries = [];
-    threadGates = [];
-    threadParent = null;
-    threadChildren = [];
-    threadError = "";
-    threadGone = false;
     if (!back && from !== id) goneOnFrom(from);
-    if (covered) screen = "thread";
-    else goTo("thread", back ? "back" : "on");
-    await loadThread(id);
+    const mine = ++openings;
+    const change = () => {
+      if (mine !== openings) return; // another one was chosen meanwhile
+      remember();
+      const had = seenThreads.get(id);
+      diffTargetFile = "";
+      activeThreadId = id;
+      threadEntries = had?.entries ?? [];
+      threadGates = had?.gates ?? [];
+      threadParent = had?.parent ?? null;
+      threadChildren = had?.children ?? [];
+      threadError = "";
+      threadGone = false;
+      loaded = loadThread(id, !!had);
+    };
+    let loaded: Promise<void> | undefined;
+    if (covered || (back && wasSwiped()) || from === id) { change(); screen = "thread"; }
+    else await new Promise<void>((done) => pull(back ? "back" : "on", () => { change(); if (mine === openings) screen = "thread"; done(); }));
+    await loaded;
+  }
+  let openings = 0;
+
+  // The threads that the person looked at last. Each is there at once when they come back, while it is read again.
+  const seenThreads = new Map<string, { entries: RemoteEntry[]; gates: RemoteGate[]; parent: typeof threadParent; children: typeof threadChildren }>();
+  function remember() {
+    if (!activeThreadId || !threadEntries.length || threadGone) return;
+    seenThreads.delete(activeThreadId);
+    seenThreads.set(activeThreadId, { entries: threadEntries, gates: threadGates, parent: threadParent, children: threadChildren });
+    if (seenThreads.size > 8) seenThreads.delete(seenThreads.keys().next().value!);
   }
 
   async function handleStopChild(childId: string): Promise<void> {
@@ -1371,10 +1402,13 @@
       newThreadText = "";
       newThreadKey = newIdempotencyKey();
       newThreadFailed = false;
-      showNewThread = false;
-      await refreshState();
       const newId = res.id || res.thread?.id;
-      if (newId) await openThread(newId);
+      if (newId && text) justSent(newId, text);
+      await refreshState();
+      // The sheet leaves over the new thread, not over Home.
+      const opening = newId ? openThread(newId) : undefined;
+      showNewThread = false;
+      await opening;
       void focusOn(".composer textarea");
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1412,9 +1446,9 @@
 
 <div class="frame">
 {#if threadsShown && (screen === "home" || screen === "thread" || screen === "diffs")}
-  <aside class="drawer stays" aria-label="Navigation" transition:slide={{ from: "left", now: !folds }}>{@render threadsList(true)}</aside>
+  <aside class="drawer stays" aria-label="Navigation" use:yields transition:slide={{ from: "left", now: jumps }}>{@render threadsList(true)}</aside>
 {/if}
-<div class="stage">
+<div class="stage" use:glides={() => jumps}>
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -1672,7 +1706,7 @@
 
 </div>
 {#if screen === "diffs" && activeThreadId && wide.current}
-  <aside class="beside" aria-label="Changes" transition:slide={{ from: "right" }}>{@render changes(true)}</aside>
+  <aside class="beside" aria-label="Changes" use:yields transition:slide={{ from: "right", now: jumps }}>{@render changes(true)}</aside>
 {/if}
 </div>
 
@@ -1737,7 +1771,7 @@
           data-first
           bind:this={() => askEl, (el) => { if (open) askEl = el ?? undefined; }}
           aria-label={open ? "What should the agent do?" : undefined}
-          onkeydown={(e) => { if (open && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
+          onkeydown={(e) => { if (open && e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches.current) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
           class="text-input new-textarea"
           rows="4"
           placeholder={open ? "Describe a change, or start without words to choose a model or files first" : "Optional — leave blank to pick model or files first"}
@@ -1989,7 +2023,7 @@
             {/if}
           {/if}
           {#if folderLoading && !folderState}
-            <p class="sheet-note">Loading folders…</p>
+            <p class="sheet-note later">Loading folders…</p>
           {:else if folderState && !folderState.entries.length}
             <p class="sheet-note">No subfolders here.</p>
           {:else if folderState}
@@ -2168,11 +2202,16 @@
   .app-root {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     min-height: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .has-update .frame { animation: down 0.22s cubic-bezier(0.2, 0, 0, 1); }
+    @keyframes down { from { translate: 0 -45px; } }
   }
 
   .frame {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
@@ -2187,9 +2226,13 @@
 
   /* What stands beside the thread takes its room from it. */
   @media (min-width: 1180px) {
-    :global(:root:has(dialog.side[open]:not(.going))) .frame:not(:has(> .beside)) { padding-right: var(--beside); }
+    :global(:root:has(dialog.side[open]:not(.going))) .frame:not(:has(> .beside:not(.yields))) { padding-right: var(--beside); }
   }
 
+  /* On its way out it lies over the thread, which has its room already. */
+  .frame > :global(.yields) { position: absolute; top: 0; bottom: 0; z-index: 2; }
+  .stays:global(.yields) { left: 0; }
+  .beside:global(.yields) { right: 0; }
   .stays { flex: none; width: 272px; height: auto; }
   .beside { flex: none; width: var(--beside); min-width: 0; border-left: 1px solid var(--line-2); }
   .beside > :global(.diff-view) { height: 100%; }
@@ -2246,7 +2289,7 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     color: var(--ink-2);
     font-size: 14px;
@@ -2255,7 +2298,7 @@
   .home-shell {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);
@@ -2678,6 +2721,7 @@
     font-size: 12px;
     color: var(--ink-3);
     line-height: 17px;
+    white-space: normal;
     overflow-wrap: anywhere; /* two folders of one name are told apart by all of it */
   }
 
@@ -2860,7 +2904,7 @@
     position: relative;
     z-index: 1;
     width: min(304px, 84vw);
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--panel);
     border-right: 1px solid var(--line-2);
     display: flex;
@@ -3006,5 +3050,5 @@
   }
 
   /* On a large screen the list is as wide as what stands over it. */
-  @media (min-width: 900px) { .list-head, .thread-list, .empty-threads { width: min(640px, 100% - 48px); margin-right: auto; margin-left: auto; } }
+  @media (min-width: 680px) { .list-head, .thread-list, .empty-threads { width: min(640px, 100% - 48px); margin-right: auto; margin-left: auto; } }
 </style>
