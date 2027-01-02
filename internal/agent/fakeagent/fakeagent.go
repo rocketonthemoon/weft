@@ -10,6 +10,7 @@
 //	plan STEP, STEP
 //	tool NAME JSON      uses a tool of weft and answers with the result; * in JSON is the last id it was given
 //	quiet NAME JSON     the same, without telling the thread
+//	together NAME JSON ; JSON   uses it for each of them at the same moment, and answers with a short sum of each result
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
 //	rest MS             does nothing for a while
@@ -29,6 +30,7 @@ package fakeagent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -38,6 +40,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -433,6 +436,18 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
 			}
 			say(text + "\n")
+		case "together":
+			all := strings.Split(body, " ; ")
+			sums := make([]string, len(all))
+			var wg sync.WaitGroup
+			for i, in := range all {
+				wg.Go(func() {
+					text, _ := (&Agent{weft: a.weft}).use(ctx, name, in)
+					sums[i] = fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:12]
+				})
+			}
+			wg.Wait()
+			say("sums " + strings.Join(sums, " ") + "\n")
 		case "env":
 			say(name + " is " + os.Getenv(name))
 		case "key":

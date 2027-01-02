@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -524,6 +525,53 @@ func TestWordsOfAUseThatCameBeforeTheAgentToldOfIt(t *testing.T) {
 	if x := tell("two"); x.Words != "Take a picture of a page" {
 		t.Errorf("the second got the words of the first: %q", x.Words)
 	}
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}
+
+// An agent can use the same tool several times at once. Each step says what it does itself.
+func TestStepsOfOneToolAtOnceKeepTheirOwnWords(t *testing.T) {
+	b, _ := guard(t, AskRisky, &Control{Address: "http://127.0.0.1:1", Known: func(s string) (string, bool) {
+		return map[string]string{"page_picture": "Take a picture of a page"}[s], false
+	}})
+	th := b.of(b.thread)
+	h := &Hand{b.m, th}
+	tell := func(id, page string) {
+		opts := []acp.ToolCallStartOpt{acp.WithStartStatus(acp.ToolCallStatusInProgress)}
+		if page != "" {
+			opts = append(opts, acp.WithStartRawInput(map[string]any{"page": page}))
+		}
+		b.must((&client{m: b.m, t: th}).SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.StartToolCall(acp.ToolCallId(id), "mcp__weft__page_picture", opts...)}))
+	}
+	takes := func(page string) {
+		b.must(h.May(t.Context(), Wish{Tool: "page_picture", Words: "Take a picture of " + page, Looks: true, Input: json.RawMessage(`{ "page": "` + page + `" }`)}))
+	}
+	says := func(id, page string) {
+		t.Helper()
+		b.m.mu.Lock()
+		defer b.m.mu.Unlock()
+		if x := th.tool("", id).Tool; x.Words != "Take a picture of "+page || x.Weft != "page_picture" {
+			t.Errorf("%s says %q (%s), not %s", id, x.Words, x.Weft, page)
+		}
+	}
+	tell("a", "/")
+	tell("b", "/search")
+	takes("/search") // in any order
+	takes("/")
+	says("a", "/")
+	says("b", "/search")
+	tell("c", "") // the agent has not said yet what it gives the tool: then they come in turn
+	tell("d", "")
+	takes("/one")
+	takes("/two")
+	says("c", "/one")
+	says("d", "/two")
+	takes("/three") // before the agent told of them
+	takes("/four")
+	tell("f", "/four")
+	tell("e", "/three")
+	says("e", "/three")
+	says("f", "/four")
 	b.must(b.m.Stop(b.thread))
 	b.until(Idle)
 }

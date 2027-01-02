@@ -21,6 +21,7 @@
     threadId,
     threadTitle,
     initialFile = "",
+    beside = false,
     allowScreenshots,
     conn = "live",
     onback,
@@ -32,6 +33,8 @@
     threadId: string;
     threadTitle: string;
     initialFile?: string;
+    /** It stands beside the thread, not in its place. */
+    beside?: boolean;
     allowScreenshots: boolean;
     conn?: ConnState;
     onback: () => void;
@@ -176,11 +179,13 @@
 
 <div class="diff-view">
   <header class="top-bar">
-    <button class="icon-btn" type="button" aria-label="Back to thread" onclick={onback}>
-      <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
-    </button>
-    <div class="title-wrap">
-      <h1 title={threadTitle || "Thread"}>{threadTitle || "Thread"}</h1>
+    {#if !beside}
+      <button class="icon-btn" type="button" aria-label="Back to thread" onclick={onback}>
+        <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+      </button>
+    {/if}
+    <div class="title-wrap" class:beside>
+      <h1 title={threadTitle || "Thread"}>{beside ? "Changes" : threadTitle || "Thread"}</h1>
       {#if files.length}<p class="subtitle">{files.length} {files.length === 1 ? "file" : "files"} {@render counts(plus, minus)}</p>{/if}
     </div>
     {#if tab === "changes"}
@@ -195,6 +200,11 @@
     {:else}
       <button class="icon-btn" type="button" aria-label="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
         <i aria-hidden="true" class="codicon codicon-device-camera"></i>
+      </button>
+    {/if}
+    {#if beside}
+      <button class="icon-btn" type="button" aria-label="Close" title="Close" onclick={onback}>
+        <i aria-hidden="true" class="codicon codicon-close"></i>
       </button>
     {/if}
   </header>
@@ -396,6 +406,8 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
+
+  .title-wrap.beside { padding-left: 10px; }
 
   .title-wrap {
     flex: 1;

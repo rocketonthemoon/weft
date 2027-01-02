@@ -1,6 +1,7 @@
 // How the steps of an agent are shown, and what the person allowed, in words.
 import type { Entry, Tool } from "./agentTypes.ts";
 import { memory } from "./memory.ts";
+import { tense } from "./tense.ts";
 import { many } from "./usage.ts";
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
@@ -44,12 +45,14 @@ export interface Step { did: string; what: string; code: boolean }
 export function step(t: Tool): Step {
   const busy = t.status === "pending" || t.status === "in_progress";
   const say = (did: string, does: string, what = "", code = true): Step => ({ did: busy ? does : did, what, code });
+  // "Count the files" is told as it runs, and once it has. What failed or still asks was not done, so its words stay.
+  const told = (s: string) => say("", "", t.choices?.length ? s : busy ? tense(s, "does") : t.status === "completed" ? tense(s, "did") : s, false);
   const w = t.weft ? own[t.weft] : undefined;
   const m = memory(t);
   if (m) return m.saved ? say("Saved to memory", "Saving to memory", m.names.join(", ")) : say(m.names.length ? "Read memory" : "Checked memory", m.names.length ? "Reading memory" : "Checking memory", m.names.join(", "));
   if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
   if (gives(t)) return say("Drew", "Drawing", gives(t));
-  if (t.words) return say("", "", t.words, false);
+  if (t.words) return told(t.words);
   if (t.back) return { did: t.about ? "In the background:" : t.back === "running" ? "Running in the background" : "Ran in the background", what: t.about || line(t.command || t.title), code: !t.about };
   if (helps(t)) return say("Subagent:", t.kind === "subagent" ? "Subagent:" : "Starting a subagent:", t.title, false);
   if (!t.weft && t.title === "SubagentHandback") return say("A subagent reported back", "A subagent reports back");
@@ -59,7 +62,7 @@ export function step(t: Tool): Step {
   // What the agent calls it before it says what it is for.
   if (!t.command && /^(terminal|bash|shell)$/i.test(t.title)) return say("Ran a command", "Running a command");
   if (/^read file$/i.test(t.title)) return say("Read a file", "Reading a file");
-  if (t.about) return say("", "", t.about, false);
+  if (t.about) return told(t.about);
   if (t.kind === "execute" || t.command) return say("Ran", "Running", line(t.command || t.title));
   if (t.kind === "read") return say("Read", "Reading", bare(/^read(ing)?( file)?:?\s+/i));
   if (t.kind === "search") return say("Searched", "Searching", bare(/^(grep|search(ing|ed)?|find|glob)( for)?:?\s+/i));
@@ -125,6 +128,9 @@ export function together(list: Entry[]): string {
   // Three kinds are read at a glance. The others are counted.
   const more = parts.splice(n.more || parts.length > 4 ? 3 : 4).reduce((sum, [count]) => sum + count, n.more);
   const said = parts.map(([, words]) => words);
+  // A single one says what it was.
+  const only = list.filter((e) => !e.tool || !loads(e.tool));
+  if (more === 1 && !said.length && only.length === 1 && only[0].tool) return Object.values(step(only[0].tool)).filter((x) => typeof x === "string" && x).join(" ").split("\n")[0];
   if (more) said.push(said.length ? `${more} more ${more === 1 ? "step" : "steps"}` : a(more, "step"));
   const all = said.join(", ") || "Loaded tools";
   return all[0].toUpperCase() + all.slice(1);

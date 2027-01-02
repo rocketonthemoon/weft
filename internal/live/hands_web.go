@@ -132,7 +132,7 @@ func (s *Server) webTools() {
 			if got.Pages == nil {
 				if err := s.inWindow(ctx, u, "web", browsing{in.Search, in.Pages}, &got); err != nil {
 					if text, _ := said(err); strings.Contains(text, "They stopped the search") || strings.Contains(text, "The person closed the tab") {
-						u.Stopped("web")
+						u.Stopped("web", u.input)
 					}
 					return tools.Result{}, err
 				}

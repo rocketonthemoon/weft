@@ -10,7 +10,7 @@
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  let { thread, entry, steps, by, canStop, stopping, onstop, onclose, onopen, oneStep }: {
+  let { thread, entry, steps, by, canStop, stopping, onstop, onclose, onback, onopen, oneStep }: {
     thread: string;
     entry: RemoteEntry;
     /** What the subagent did. */
@@ -20,6 +20,7 @@
     stopping: boolean;
     onstop: () => void;
     onclose: () => void;
+    onback?: () => void;
     onopen: (e: RemoteEntry) => void;
     oneStep: Snippet<[RemoteEntry]>;
   } = $props();
@@ -111,7 +112,7 @@
   </div>
 {/snippet}
 
-<MobileSheet label={name} whole {onclose}>
+<MobileSheet label={name} whole side {onclose} {onback}>
   <div class="behind">
     <p class="how">
       <StatusDot status={is === "stopped" ? "loose" : is} label={is} />
@@ -126,7 +127,7 @@
       <pre class="mono"><Coded text={command} /></pre>
       {#if text}
         {@render box("Output", text)}
-        <pre class="mono">{text}</pre>
+        <pre class="mono out">{text}</pre>
       {:else}<p class="none">{going ? "It has printed nothing yet." : "It printed nothing."}</p>{/if}
     {:else}
       {#if e.sub.task}<div class="task"><Says text={e.sub.task} /></div>{/if}
@@ -155,6 +156,7 @@
   .of { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin-bottom: -10px; color: var(--ink-3); font-size: 13px; }
   .copy { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink-3); }
   pre { margin: 0; padding: 10px 12px; background: var(--well); font-size: 12px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .out { max-height: 60vh; overflow: auto; overflow-wrap: normal; white-space: pre; }
   .task { padding: 10px 12px; background: var(--raised); color: var(--ink-hi); }
   .did { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-left: 12px; border-left: 2px solid var(--orchil); }
   .did > :global(.on-thread::before) { content: none; }

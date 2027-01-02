@@ -1,5 +1,11 @@
 // How weft remote moves: its screens lie side by side on one cloth, which is pulled along under the glass.
 import { flushSync } from "svelte";
+import { MediaQuery } from "svelte/reactivity";
+
+/** On a tablet or a computer the threads stay in sight, and what belongs to one opens from the side. */
+export const wide = new MediaQuery("min-width: 900px");
+/** Here that stands beside the thread, which can be used all the same. */
+export const roomy = new MediaQuery("min-width: 1180px");
 
 type Doc = Document & { startViewTransition?: (change: () => void) => { finished: Promise<void>; ready: Promise<void> } };
 
@@ -8,7 +14,7 @@ let pulls = 0;
 /** Goes on to the next screen, or back to the one before. `change` is made at once where nothing can or should move. */
 export function pull(way: "on" | "back", change: () => void) {
   const doc = document as Doc;
-  if (!doc.startViewTransition || doc.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  if (!doc.startViewTransition || doc.hidden || wide.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
   const html = doc.documentElement;
   const mine = ++pulls;
   html.dataset.pull = way;

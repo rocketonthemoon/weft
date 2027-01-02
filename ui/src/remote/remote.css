@@ -2,6 +2,7 @@
    Sharp 0–2px geometry, flat surfaces, 1px hairlines, no drop shadows or glassmorphism.
    Thumb-friendly >=44px tap targets and iOS safe-area insets. */
 :root {
+  --beside: clamp(380px, 38vw, 620px); /* what stands beside the thread on a wide screen */
   color-scheme: dark;
   --ink: #dadad8;
   --ink-hi: #f1f0ed;

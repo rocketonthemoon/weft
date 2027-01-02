@@ -100,11 +100,11 @@
         <i aria-hidden="true" class="codicon codicon-{copied === what ? 'check' : 'copy'}"></i>
       </button>
     </div>
-    <pre class="mono">{#if what === "Command"}<Coded text={s} />{:else}{s}{/if}</pre>
+    <pre class="mono" class:out={what === "Output"}>{#if what === "Command"}<Coded text={s} />{:else}{s}{/if}</pre>
   </div>
 {/snippet}
 
-<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${head.what || head.sub}`.trim() : label} whole {onclose} onback={one && list ? () => void back() : undefined}>
+<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${head.what || head.sub}`.trim() : label} whole side at={one?.id ?? label} {onclose} onback={one && list ? () => void back() : undefined}>
   {#if one}
     <div class="one">
       {#if how}<p class="how"><StatusDot status={how.dot} label="" /><span class:bad={how.dot === "failed"}>{how.says}</span></p>{/if}
@@ -165,6 +165,7 @@
   .of { display: flex; align-items: center; justify-content: space-between; min-height: 36px; color: var(--ink-3); font-size: 13px; }
   .copy { display: grid; place-items: center; width: 44px; height: 44px; margin: -4px 0; color: var(--ink-3); }
   pre { margin: 0; padding: 10px 12px; background: var(--well); color: var(--ink); font-size: 12px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .out { max-height: 60vh; overflow: auto; overflow-wrap: normal; white-space: pre; }
   dl { margin: 0; }
   dl div { display: grid; grid-template-columns: minmax(84px, 30%) 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
   dt { color: var(--ink-3); overflow-wrap: anywhere; }

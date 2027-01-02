@@ -151,7 +151,6 @@ export interface RemoteThreadSummary {
   updated: number | string;
   focus?: string;
   step?: string;
-  unread?: boolean;
   pendingGates?: number;
   pending?: number | boolean;
   turns?: number;

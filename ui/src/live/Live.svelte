@@ -2385,7 +2385,14 @@
 
   /** A picture of a part of a page, as it is now on the canvas. */
   let seenAs: { cam: typeof cam; left: number; top: number } | null = null; // what the person sees while the canvas moves for a picture
-  async function picture(r: core.Rect, a: model.Artboard) {
+  function picture(r: core.Rect, a: model.Artboard): Promise<string | null> {
+    // An agent can ask for several at once. Each moves the canvas, so one comes after the other.
+    const mine = lastPicture.then(() => pictureOf(r, a));
+    lastPicture = mine.catch(() => {});
+    return mine;
+  }
+  let lastPicture: Promise<unknown> = Promise.resolve();
+  async function pictureOf(r: core.Rect, a: model.Artboard) {
     // A page that is shown small has no sharp text to take a picture of, however it is scaled. So for the moment of the
     // picture the area is really shown larger, with the whole window as its room. The same for one that is not all in view.
     // The person does not see that: the window looks as before until it is over.

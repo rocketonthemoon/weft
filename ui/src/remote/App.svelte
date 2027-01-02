@@ -34,9 +34,10 @@
     type RemoteWsEvent,
     type SubagentSummary,
   } from "./api.ts";
+  import { tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { slide, still, TIME } from "../live/motion.ts";
-  import { overlay, pull } from "./move.ts";
+  import { overlay, pull, wide } from "./move.ts";
   import DiffView from "./DiffView.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import PairView from "./PairView.svelte";
@@ -206,6 +207,86 @@
         agentLabel(t.agent).toLowerCase().includes(q),
     );
   });
+
+  // What has finished since the person last looked at it. Only times are kept, on this device.
+  const SEEN = "weft.seen";
+  function readSeen(): { since: number; at: Record<string, number> } {
+    try {
+      const s = JSON.parse(localStorage.getItem(SEEN) ?? "null");
+      if (typeof s?.since === "number" && s.at && typeof s.at === "object") return s;
+    } catch { /* then all was seen until now */ }
+    return { since: Date.now(), at: {} };
+  }
+  let seen = $state.raw(readSeen());
+  keepSeen();
+  const over = (t: RemoteThreadSummary) => t.status === "idle" || t.status === "broken";
+  const isNew = (t: RemoteThreadSummary) => over(t) && toMillis(t.updated) > (seen.at[t.id] ?? seen.since);
+  function sees(ids: string[]) {
+    const now = Date.now();
+    const known = new Set(remoteState.threads.map((t) => t.id));
+    seen = { since: seen.since, at: { ...Object.fromEntries(Object.entries(seen.at).filter(([id]) => known.has(id))), ...Object.fromEntries(ids.map((id) => [id, now])) } };
+    keepSeen();
+  }
+  function keepSeen() {
+    try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch { /* then it is only for now */ }
+  }
+  let inSight = $state(!document.hidden);
+  $effect(() => {
+    const look = () => (inSight = !document.hidden);
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  });
+  $effect(() => {
+    const t = inSight && (screen === "thread" || screen === "diffs") && remoteState.threads.find((x) => x.id === activeThreadId);
+    if (t && isNew(t)) untrack(() => sees([t.id]));
+  });
+
+  interface News { key: string; icon: string; asks: boolean; what: string; where: string; age: string; open: () => void }
+  const waits = (t: RemoteThreadSummary) => t.status === "asking" || pendingCountFor(t.id) > 0;
+  /** What waits for the person comes first, then what has finished. */
+  const news = $derived.by((): News[] => {
+    const here = remoteState.project?.name ?? "";
+    const one = (t: RemoteThreadSummary, icon: string, asks: boolean, what: string): News => ({
+      key: t.id, icon, asks, what: `${agentLabel(t.agent) || "The agent"} ${what}`, where: [t.title || "Untitled thread", here].filter(Boolean).join(" · "), age: asks ? "" : formatAge(t.updated), open: () => void openThread(t.id),
+    });
+    return [
+      ...remoteState.threads.filter((t) => waits(t) && !(screen === "thread" && t.id === activeThreadId)).map((t) => one(t, "question", true, "is waiting for your answer")),
+      ...remoteState.projects.filter((p) => p.asking && p.folder !== remoteState.project?.folder).map((p): News => ({ key: p.folder, icon: "question", asks: true, what: "An agent is waiting for your answer", where: p.name, age: "", open: () => requestProjectSwitch(p) })),
+      ...remoteState.threads.filter((t) => !waits(t) && isNew(t)).sort((a, b) => toMillis(b.updated) - toMillis(a.updated)).map((t) => (t.status === "broken" ? one(t, "error", false, "stopped with an error") : one(t, "check", false, "finished"))),
+    ];
+  });
+  let newsEl: HTMLElement | undefined = $state();
+
+  // On a wide screen the list of threads stands at the left, until the person folds it away.
+  const SIDE = "weft.threads";
+  const kept = () => { try { return localStorage.getItem(SIDE) !== "no"; } catch { return true; } };
+  let side = $state(kept());
+  const threadsShown = $derived(wide.current && side);
+  let folds = false; // it moves only when the person folds it
+  function showThreads(on: boolean) {
+    folds = true;
+    side = on;
+    try { localStorage.setItem(SIDE, on ? "yes" : "no"); } catch { /* then it is only for now */ }
+  }
+  function openMenu() {
+    drawerSearch = "";
+    if (wide.current) return showThreads(true);
+    if (!showDrawer) pushNav("drawer");
+    showDrawer = true;
+  }
+  $effect(() => { if (wide.current) showDrawer = false; });
+  let askEl: HTMLTextAreaElement | undefined = $state();
+  /** On a wide screen a thread begins on the first page, as it is all there. */
+  const begins = $derived(wide.current && screen === "home" && canPrompt && !!remoteState.project);
+  $effect(() => {
+    if (begins && !agents.some((a) => a.id === newThreadAgentId)) newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+  });
+  function newThread() {
+    if (!wide.current || !remoteState.project) return openNewThreadSheet();
+    newThreadError = "";
+    if (screen !== "home") goTo("home", "back");
+    void tick().then(() => askEl?.focus());
+  }
 
   let navHandlingPop = false;
   let navDepth = 0;
@@ -1234,6 +1315,11 @@
   </div>
 {/if}
 
+<div class="frame">
+{#if threadsShown && (screen === "home" || screen === "thread" || screen === "diffs")}
+  <aside class="drawer stays" aria-label="Navigation" transition:slide={{ from: "left", now: !folds }}>{@render threadsList(true)}</aside>
+{/if}
+<div class="stage">
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -1252,26 +1338,9 @@
     oncancel={handleCancelWaiting}
     onretry={() => void boot(screen === "locked")}
   />
-{:else if screen === "diffs" && activeThreadId}
-  <DiffView
-    threadId={activeThreadId}
-    threadTitle={activeThread?.title ?? ""}
-    initialFile={diffTargetFile}
-    allowScreenshots={!!me?.allowScreenshots}
-    {conn}
-    onback={() => {
-      diffTargetFile = "";
-      goTo("thread", "back");
-    }}
-    onrefresh={() => {
-      void loadThread(activeThreadId, true);
-      void refreshState();
-    }}
-    onlocked={() => wipeSessionState("locked")}
-    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
-    onreconnect={() => socket?.reconnectNow()}
-  />
-{:else if screen === "thread" && activeThreadId}
+{:else if screen === "diffs" && activeThreadId && !wide.current}
+  {@render changes(false)}
+{:else if (screen === "thread" || screen === "diffs") && activeThreadId}
   <ThreadView
     thread={activeThread ?? { id: activeThreadId, title: "Thread", status: threadLoading ? "starting" : "idle", updated: "" }}
     entries={threadEntries}
@@ -1302,14 +1371,12 @@
     }}
     ondiffs={(filePath) => {
       diffTargetFile = filePath ?? "";
+      if (screen === "diffs" && !filePath) return goTo("thread", "back"); // the same button closes what stands beside the thread
       if (screen !== "diffs") pushNav("diffs");
       goTo("diffs", "on");
     }}
-    onopenDrawer={() => {
-      drawerSearch = "";
-      if (!showDrawer) pushNav("drawer");
-      showDrawer = true;
-    }}
+    {threadsShown}
+    onopenDrawer={openMenu}
     onopenProjects={() => {
       pendingSwitch = null;
       if (!showProjects) pushNav("projects");
@@ -1343,19 +1410,15 @@
 {:else}
   <div class="home-shell" inert={showDrawer ? true : undefined}>
     <header class="home-bar">
-      <button
+      {#if threadsShown}<span class="no-menu"></span>{:else}<button
         class="icon-btn"
         type="button"
         aria-label="Open menu"
         title="Menu"
-        onclick={() => {
-          drawerSearch = "";
-          if (!showDrawer) pushNav("drawer");
-          showDrawer = true;
-        }}
+        onclick={openMenu}
       >
         <i aria-hidden="true" class="codicon codicon-menu"></i>
-      </button>
+      </button>{/if}
       <button
         class="proj-btn"
         type="button"
@@ -1373,7 +1436,7 @@
         <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
       </button>
 
-      <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
+      {#if !threadsShown}<span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
@@ -1389,7 +1452,7 @@
         }}
       >
         <i aria-hidden="true" class="codicon codicon-lock"></i>
-      </button>
+      </button>{/if}
     </header>
 
     {#if conn === "offline"}
@@ -1426,9 +1489,15 @@
     {/if}
 
     <main class="thread-list-wrap">
-      <div class="list-head">
+      {#if begins}
+        <section class="begins" aria-label="New thread">
+          <h1>What should the agent do in {remoteState.project?.name}?</h1>
+          {@render newForm(true)}
+        </section>
+      {/if}
+      {#if !threadsShown || !begins}<div class="list-head">
         <h2>Threads</h2>
-        {#if canPrompt}
+        {#if canPrompt && !begins}
           <button
             class="btn btn-primary new-btn"
             type="button"
@@ -1470,7 +1539,7 @@
                       <span class="pill">{t.childCount} {t.childCount === 1 ? "subagent" : "subagents"}</span>
                     {/if}
                   {/if}
-                  {#if pending || t.unread}
+                  {#if pending || isNew(t)}
                     <span class="unread-dot" class:ask={pending} aria-label={pending ? "Pending approval" : "Unread"}></span>
                   {/if}
                   <span class="age mono">{formatAge(t.updated)}</span>
@@ -1479,7 +1548,7 @@
             </li>
           {/each}
         </ul>
-      {/if}
+      {/if}{/if}
     </main>
 
     <footer class="home-foot">
@@ -1502,17 +1571,99 @@
   </div>
 {/if}
 
-{#if showDrawer && (screen === "home" || screen === "thread")}
-  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
-    <button
-      class="drawer-backdrop"
-      type="button"
-      tabindex="-1"
-      aria-label="Close menu"
-      onclick={() => (showDrawer = false)}
-      transition:fade={{ duration: still() ? 0 : TIME }}
-    ></button>
-    <aside class="drawer" transition:slide={{ from: "left" }}>
+</div>
+{#if screen === "diffs" && activeThreadId && wide.current}
+  <aside class="beside" aria-label="Changes" transition:slide={{ from: "right" }}>{@render changes(true)}</aside>
+{/if}
+</div>
+
+{#snippet changes(beside: boolean)}
+  <DiffView
+    {beside}
+    threadId={activeThreadId}
+    threadTitle={activeThread?.title ?? ""}
+    initialFile={diffTargetFile}
+    allowScreenshots={!!me?.allowScreenshots}
+    {conn}
+    onback={() => {
+      diffTargetFile = "";
+      goTo("thread", "back");
+    }}
+    onrefresh={() => {
+      void loadThread(activeThreadId, true);
+      void refreshState();
+    }}
+    onlocked={() => wipeSessionState("locked")}
+    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+    onreconnect={() => socket?.reconnectNow()}
+  />
+{/snippet}
+
+{#snippet newForm(open: boolean)}
+      <form class="new-form" class:open onsubmit={handleCreateThread}>
+        {#if agents.length > 0}
+          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
+          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
+            {#each agents as ag (ag.id)}
+              {@const selected = newThreadAgentId === ag.id}
+              <button
+                class="new-agent-row"
+                class:selected
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={newThreadBusy}
+                onclick={() => {
+                  if (newThreadAgentId !== ag.id) {
+                    newThreadAgentId = ag.id;
+                    newThreadKey = newIdempotencyKey();
+                    newThreadFailed = false;
+                  }
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot"></i>
+                <span class="new-agent-name">
+                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
+                </span>
+                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if !open}<label for="new-thread-prompt">Prompt (optional)</label>{/if}
+        <textarea
+          id="new-thread-prompt"
+          data-first
+          bind:this={() => askEl, (el) => { if (open) askEl = el ?? undefined; }}
+          aria-label={open ? "What should the agent do?" : undefined}
+          onkeydown={(e) => { if (open && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
+          class="text-input new-textarea"
+          rows="4"
+          placeholder={open ? "Describe a change, or start without words to choose a model or files first" : "Optional — leave blank to pick model or files first"}
+          bind:value={newThreadText}
+          oninput={() => {
+            if (!newThreadText.trim() || newThreadFailed) {
+              newThreadKey = newIdempotencyKey();
+              newThreadFailed = false;
+            }
+          }}
+          disabled={newThreadBusy}
+        ></textarea>
+        {#if newThreadError}
+          <p class="sheet-err" role="alert">{newThreadError}</p>
+        {/if}
+        <div class="sheet-actions">
+          {#if !open}<button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
+            Cancel
+          </button>{/if}
+          <button class="btn btn-primary" type="submit" disabled={newThreadBusy}>
+            {newThreadBusy ? "Starting…" : "Start thread"}
+          </button>
+        </div>
+      </form>
+{/snippet}
+
+{#snippet threadsList(stays: boolean)}
       <div class="drawer-head">
         <span class="drawer-brand">weft</span>
         <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
@@ -1520,15 +1671,47 @@
           <span>{connLabel}</span>
         </span>
         <button
+          class="icon-btn bell"
+          type="button"
+          popovertarget="news"
+          aria-label={news.length ? `Notifications, ${news.length} new` : "Notifications"}
+          title="Notifications"
+        >
+          <i aria-hidden="true" class="codicon codicon-bell"></i>
+          {#if news.length}<span class="bell-n" class:asks={news.some((n) => n.asks)} aria-hidden="true">{news.length > 9 ? "9+" : news.length}</span>{/if}
+        </button>
+        <div id="news" class="news" popover="auto" role="group" aria-label="Notifications" bind:this={newsEl}>
+          <div class="news-head">
+            <h2>Notifications</h2>
+            {#if news.some((n) => !n.asks)}<button class="retry-link" type="button" onclick={() => sees(remoteState.threads.filter(isNew).map((t) => t.id))}>Mark as read</button>{/if}
+          </div>
+          {#each news as n (n.key)}
+            <button class="news-row" type="button" onclick={() => { newsEl?.hidePopover(); showDrawer = false; n.open(); }}>
+              <i aria-hidden="true" class="codicon codicon-{n.icon}" class:asks={n.asks}></i>
+              <span class="news-main"><b>{n.what}</b><span>{n.where}</span></span>
+              {#if n.age}<span class="age mono">{n.age}</span>{/if}
+            </button>
+          {:else}
+            <p class="drawer-empty">Nothing waits for you.</p>
+          {/each}
+        </div>
+        <button
           class="icon-btn"
           type="button"
-          aria-label="Close menu"
-          onclick={() => (showDrawer = false)}
+          aria-label={stays ? "Hide the threads" : "Close menu"}
+          title={stays ? "Hide the threads" : undefined}
+          onclick={() => (stays ? showThreads(false) : (showDrawer = false))}
         >
-          <i aria-hidden="true" class="codicon codicon-close"></i>
+          <i aria-hidden="true" class="codicon codicon-{stays ? 'layout-sidebar-left' : 'close'}"></i>
         </button>
       </div>
 
+      {#if stays && canPrompt}
+        <button class="drawer-item begin" class:current={screen === "home"} type="button" onclick={newThread}>
+          <i aria-hidden="true" class="codicon codicon-add"></i>
+          <span class="drawer-item-name">New thread</span>
+        </button>
+      {/if}
       <div class="drawer-scroll">
         <section class="drawer-sec" aria-label="Projects">
           <div class="drawer-label">Projects</div>
@@ -1583,7 +1766,7 @@
           {:else}
             <ul class="drawer-list">
               {#each drawerThreads as t (t.id)}
-                {@const isActive = screen === "thread" && t.id === activeThreadId}
+                {@const isActive = (screen === "thread" || screen === "diffs") && t.id === activeThreadId}
                 {@const pending =
                   pendingCountFor(t.id) > 0 ||
                   (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) ||
@@ -1631,7 +1814,7 @@
           aria-label="Search threads"
           bind:value={drawerSearch}
         />
-        {#if canPrompt}
+        {#if canPrompt && !stays}
           <button
             class="btn btn-primary drawer-new"
             type="button"
@@ -1643,11 +1826,25 @@
           </button>
         {/if}
       </div>
+{/snippet}
+
+{#if showDrawer && (screen === "home" || screen === "thread")}
+  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
+    <button
+      class="drawer-backdrop"
+      type="button"
+      tabindex="-1"
+      aria-label="Close menu"
+      onclick={() => (showDrawer = false)}
+      transition:fade={{ duration: still() ? 0 : TIME }}
+    ></button>
+    <aside class="drawer" transition:slide={{ from: "left" }}>
+      {@render threadsList(false)}
     </aside>
   </div>
 {/if}
 
-{#if showProjects && (screen === "home" || screen === "thread")}
+{#if showProjects && (screen === "home" || screen === "thread" || screen === "diffs")}
     <MobileSheet
       label={showFolderBrowse ? "Open or create folder" : "Switch project"}
       onclose={() => {
@@ -1868,64 +2065,7 @@
 
   {#if showNewThread}
     <MobileSheet label="New thread" onclose={() => (showNewThread = false)}>
-      <form class="new-form" onsubmit={handleCreateThread}>
-        {#if agents.length > 0}
-          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
-          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
-            {#each agents as ag (ag.id)}
-              {@const selected = newThreadAgentId === ag.id}
-              <button
-                class="new-agent-row"
-                class:selected
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={newThreadBusy}
-                onclick={() => {
-                  if (newThreadAgentId !== ag.id) {
-                    newThreadAgentId = ag.id;
-                    newThreadKey = newIdempotencyKey();
-                    newThreadFailed = false;
-                  }
-                }}
-              >
-                <i aria-hidden="true" class="codicon codicon-hubot"></i>
-                <span class="new-agent-name">
-                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
-                </span>
-                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        <label for="new-thread-prompt">Prompt (optional)</label>
-        <textarea
-          id="new-thread-prompt"
-          data-first
-          class="text-input new-textarea"
-          rows="4"
-          placeholder="Optional — leave blank to pick model or files first"
-          bind:value={newThreadText}
-          oninput={() => {
-            if (!newThreadText.trim() || newThreadFailed) {
-              newThreadKey = newIdempotencyKey();
-              newThreadFailed = false;
-            }
-          }}
-          disabled={newThreadBusy}
-        ></textarea>
-        {#if newThreadError}
-          <p class="sheet-err" role="alert">{newThreadError}</p>
-        {/if}
-        <div class="sheet-actions">
-          <button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
-            Cancel
-          </button>
-          <button class="btn btn-primary" type="submit" disabled={newThreadBusy}>
-            {newThreadBusy ? "Starting…" : "Start thread"}
-          </button>
-        </div>
-      </form>
+      {@render newForm(false)}
     </MobileSheet>
   {/if}
 </div>
@@ -1938,16 +2078,46 @@
     min-height: 0;
   }
 
-  .app-root > :global(:not(.update-bar)) {
+  .frame {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .stage {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* What stands beside the thread takes its room from it. */
+  @media (min-width: 1180px) {
+    :global(:root:has(dialog.side[open]:not(.going))) .frame:not(:has(> .beside)) { padding-right: var(--beside); }
+  }
+
+  .stays { flex: none; width: 272px; height: auto; }
+  .beside { flex: none; width: var(--beside); min-width: 0; border-left: 1px solid var(--line-2); }
+  .beside > :global(.diff-view) { height: 100%; }
+  @media (max-width: 1179px) { .frame:has(> .beside) > .stays { display: none; } }
+  .no-menu { width: 6px; }
+  .begin { flex: none; min-height: 48px; border-bottom: 1px solid var(--line); }
+  .begins { display: flex; flex-direction: column; gap: 20px; width: min(640px, 100% - 48px); margin: max(40px, 14dvh) auto 40px; }
+  .begins h1 { margin: 0; color: var(--ink-hi); font-size: 24px; font-weight: 600; line-height: 32px; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
+  .new-form.open { flex-direction: column-reverse; gap: 12px; }
+  .new-form.open .sheet-actions { order: -1; grid-template-columns: auto; justify-content: end; margin: 0; }
+  .new-form.open .new-agent-lbl { display: none; }
+
+  .stage > :global(*) {
     flex: 1;
     min-height: 0;
     height: auto;
   }
 
-  .app-root.has-update > :global(.home-shell),
-  .app-root.has-update > :global(.thread-view),
-  .app-root.has-update > :global(.diff-view),
-  .app-root.has-update > :global(.pair-shell) {
+  .app-root.has-update .stage > :global(.home-shell),
+  .app-root.has-update .stage > :global(.thread-view),
+  .app-root.has-update .stage > :global(.diff-view),
+  .app-root.has-update .stage > :global(.pair-shell) {
     padding-top: 0;
   }
 
@@ -2626,6 +2796,20 @@
     color: var(--ink-hi);
     margin-right: auto;
   }
+
+  .bell { position: relative; }
+  .bell-n { position: absolute; top: 5px; right: 3px; min-width: 16px; padding: 0 4px; background: var(--ink-hi); color: var(--panel); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  .bell-n.asks { background: var(--weld); }
+  .news { position: fixed; inset: calc(56px + var(--safe-t)) auto auto 8px; width: min(380px, 100vw - 16px); max-height: min(520px, 80dvh); margin: 0; padding: 0 0 6px; overflow-y: auto; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); }
+  .news-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 14px; }
+  .news-head h2 { margin: 0; color: var(--ink-hi); font-size: 14px; font-weight: 600; }
+  .news-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 56px; padding: 9px 14px; text-align: left; }
+  .news-row:hover, .news-row:active { background: var(--hover); }
+  .news-row > i { flex: none; color: var(--ink-3); font-size: 16px; line-height: 20px; }
+  .news-row > i.asks { color: var(--weld); }
+  .news-main { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: 13px; line-height: 20px; }
+  .news-main b { color: var(--ink-hi); font-weight: 500; }
+  .news-main span { overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
 
   .drawer-scroll {
     flex: 1;

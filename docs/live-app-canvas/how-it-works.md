@@ -465,7 +465,8 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - **Steps in a row are one line**, as in Claude Code: "Ran 3 commands, read a file, took a picture, 3 more steps". While the agent works, the line says
   what runs now and for how long. It opens to all of the steps, and each step to its command or input, its output (both can be copied) and the pictures
   that the agent looked at. "Worked for 20 s" opens to every step of that turn. The pictures of folded steps stand small under their line.
-- **A command goes by what the agent says that it is for** ("Count the files"), where the agent says so, as Claude does. It is only to read: every question
+- **A command goes by what the agent says that it is for** ("Count the files"), where the agent says so, as Claude does. It reads "Counting the files" while it runs and
+  "Counted the files" once it has (`tense.ts`); words that do not begin with a known verb stay as they are. It is only to read: every question
   shows the command itself, and it is one press away in every step. Without such words the command stands there, without the `cd …` in front of it.
 - **A talk that the agent summed up, to have room again, is a line across the thread**: "Compacted conversation · from 372.6K tokens". It opens to what the
   agent keeps (`session.compaction` of the protocol). How large it was is what the agent last told of its context.
@@ -475,6 +476,9 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
   pictures of steps go to a phone only with "Allow screenshots", and only those that come into view.
 - **On the phone, a line of steps opens as a sheet**: each step a sentence on the agent's thread, with what the agent said between them if it is a whole turn.
   A step opens in the same sheet, and the way back leads to where it was. The line that says what runs now opens all steps so far.
+- **What goes on in the background is an underlined line at the end of the thread on the phone** ("1 running task"). It opens a list: what runs, with its time and
+  a way to stop it where the agent allows that, and what has finished since your last message. Each opens to its command and output.
+- An agent can use one tool several times at once. Each step is told apart by what the agent gave the tool, so each keeps its own words.
 - What the agent reads from or saves to its own memory (the folders of Claude Code and Codex, or a tool named `memory_…`) is a step of its own, by name. A command that does anything
   else too stays a command, and a question always shows the whole command.
 - Under a thread whose agent changed files stands the next step in git: commit, push or create a pull request, one at a time. Pull requests that the agent opened are linked there. The phone
@@ -656,6 +660,12 @@ All of weft is one surface with lines through the whole window, and what changes
 - Panes and the terminal come from behind their edge, and the canvas glides along. The strip over what is chosen slides to what is chosen next.
 - A pane that is on its way out is `inert`: it can't be clicked, and a screen reader passes over it.
 - With "reduce motion" on the computer, and while an edge is dragged, nothing glides.
+- **Pictures of pages come one after the other** (`picture` in `Live.svelte`). Each moves the canvas for a moment, and an agent can ask for several at once: taken
+  together, one showed another page, or weft's own window.
+- **The phone app on a computer** has the same parts, laid out for it (from 900 pixels). The threads stand at the left and can be folded away, the thread is a
+  column in the middle, and steps, background tasks, artifacts and changes stand beside it at the right, one at a time. From 1180 pixels the thread can be used
+  meanwhile; below that they lie over it. Home is the box for a new thread. Narrower, it is the phone app, and a window that changes its width loses nothing.
+- **The bell** lists which threads wait for an answer and which have finished since the person last looked at them. Only the times of looking are kept, on that device.
 - **On the phone** (`ui/src/remote/move.ts`) a screen pulls the next one in, by a view transition. A sheet and the menu slide, and give the focus
   back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time.
 

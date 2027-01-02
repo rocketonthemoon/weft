@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
 import { extractArtifacts } from "../ui/src/live/artifacts.ts";
+import { tense } from "../ui/src/live/tense.ts";
 import { compacted, gave, gives, has, now, part, requests, rows, ruleWords, step, together, turn, fields } from "../ui/src/live/steps.ts";
 
 let id = 0;
@@ -131,7 +132,7 @@ test("the pull requests that the agent opened", () => {
 });
 
 test("a command goes by what the agent says that it is for", () => {
-  assert.deepEqual(step({ ...tool("execute").tool!, title: "ls -la", command: "ls -la", about: "List the files" }), { did: "", what: "List the files", code: false });
+  assert.deepEqual(step({ ...tool("execute").tool!, title: "ls -la", command: "ls -la", about: "List the files" }), { did: "", what: "Listed the files", code: false });
   assert.equal(step({ ...tool("execute").tool!, title: "ls -la", command: "ls -la" }).what, "ls -la");
   assert.ok(has(tool("execute", { about: "List the files" }), "list the"));
   const run = (command: string) => step({ ...tool("execute").tool!, title: command, command }).what;
@@ -159,4 +160,25 @@ test("a talk that was summed up says how large it was", () => {
   assert.equal(compacted(e("running"), true), "Compacting the conversation");
   assert.equal(compacted(e("running"), false), "Compacting the conversation was stopped", "weft was closed meanwhile");
   assert.equal(compacted(e("failed", { error: "no room" }), false), "The conversation could not be compacted: no room");
+});
+
+test("what a command is for is told as it runs, and once it has", () => {
+  for (const [says, does, did] of [
+    ["Count the files", "Counting the files", "Counted the files"],
+    ["Run unit tests", "Running unit tests", "Ran unit tests"],
+    ["Fix the type errors, build again, and look at the checks", "Fixing the type errors, building again, and looking at the checks", "Fixed the type errors, built again, and looked at the checks"],
+    ["Stop it and copy the log", "Stopping it and copying the log", "Stopped it and copied the log"],
+    ["Check lint and test results", "Checking lint and test results", "Checked lint and test results"],
+    ["Square the corners", "Squaring the corners", "Squared the corners"],
+    ["Try it", "Trying it", "Tried it"],
+    ["Cross-check the sums", "Cross-check the sums", "Cross-check the sums"],
+    ["Show-stopper fix", "Show-stopper fix", "Show-stopper fix"],
+    ["Zwischensumme ausgeben", "Zwischensumme ausgeben", "Zwischensumme ausgeben"],
+  ]) { assert.equal(tense(says, "does"), does); assert.equal(tense(says, "did"), did); }
+});
+
+test("a line that holds only one step besides loading tools says what it was", () => {
+  const load = () => tool("other", { title: "ToolSearch" });
+  assert.equal(together([load(), tool("other", { title: "x", words: "Look at what is open" })]), "Looked at what is open");
+  assert.equal(together([load(), load()]), "Loaded tools");
 });

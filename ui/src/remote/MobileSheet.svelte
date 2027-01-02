@@ -1,14 +1,21 @@
+<script module lang="ts">
+  let front = 20;
+</script>
+
 <script lang="ts">
-  // Bottom-sheet modal for mobile weft remote, matching ui/src/live/Sheet.svelte chrome.
+  // What opens over the screen: from below on a phone. On a wide screen, what belongs to the thread stands beside it, and the rest in the middle.
+  import { untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { slide } from "../live/motion.ts";
-  import { overlay } from "./move.ts";
+  import { overlay, roomy, wide } from "./move.ts";
 
   let {
     label,
     subtitle = "",
     headerActions,
     whole = false,
+    side = false,
+    at,
     onback,
     onclose,
     children,
@@ -18,17 +25,26 @@
     headerActions?: Snippet;
     /** The label may take several lines. */
     whole?: boolean;
+    /** It belongs to the thread: on a wide screen it opens from the side. */
+    side?: boolean;
+    /** What it shows. Where several stand beside the thread, the one that shows something new comes to the front. */
+    at?: unknown;
     /** From one thing back to the list that it is in. The keys and the phone's own way back do the same. */
     onback?: () => void;
     onclose: () => void;
     children: Snippet;
   } = $props();
 
+  const beside = $derived(side && roomy.current);
+  let sheet: HTMLDialogElement | undefined = $state();
+  $effect(() => { void at; if (beside && sheet) untrack(() => (sheet!.style.zIndex = `${++front}`)); });
+
   const setup = (node: HTMLDialogElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
     if (node.matches(":popover-open")) node.hidePopover();
     node.removeAttribute("popover");
-    node.showModal();
+    if (beside) node.show();
+    else node.showModal();
     const first =
       node.querySelector<HTMLElement>(":checked, [data-first]") ??
       node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
@@ -46,15 +62,19 @@
   });
 
   function onBackdropClick(e: MouseEvent) {
-    if (e.target === e.currentTarget) onclose();
+    if (e.target === e.currentTarget && !beside) onclose();
   }
 </script>
 
+{#key beside}
 <dialog
   class="sheet"
+  class:side={side && wide.current}
+  class:mid={!side && wide.current}
+  bind:this={sheet}
   aria-label={label}
   use:setup
-  transition:slide={{ from: "below" }}
+  transition:slide={{ from: side && wide.current ? "right" : "below" }}
   onclick={onBackdropClick}
   oncancel={(e) => {
     e.preventDefault();
@@ -93,6 +113,7 @@
     </div>
   </div>
 </dialog>
+{/key}
 
 <style>
   .sheet {
@@ -110,6 +131,11 @@
     color: var(--ink);
     overflow: hidden;
   }
+
+  .mid { inset: 0; max-width: 480px; max-height: min(88dvh, 720px); margin: auto; border-bottom: 1px solid var(--line-2); }
+  .side { inset: 0 0 0 auto; width: var(--beside); max-width: none; height: 100dvh; max-height: none; margin: 0; border-width: 0 0 0 1px; }
+  .side .sheet-body { height: 100%; max-height: none; padding-top: var(--safe-t); }
+  .side .sheet-head { min-height: 54px; border-bottom: 1px solid var(--line); }
 
   .sheet::backdrop {
     background: var(--scrim);
