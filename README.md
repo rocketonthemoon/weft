@@ -11,7 +11,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
 [Website](https://weftdesign.vercel.app/) | [On your phone](https://weftdesign.vercel.app/remote.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.6 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
-> ([get 0.6.2](#get-it)). Click a picture to see its film.
+> ([get 0.6.3](#get-it)). Click a picture to see its film.
 
 ## What it does
 
@@ -22,12 +22,14 @@ the agent that you already have: it sees your app live on one canvas, you point 
 - **Model, effort & access in the prompt box.** Start a blank thread without typing first, pick a model and effort level, check the circle that says how full its memory is
   (or run `/usage`), and toggle **Ask always**, **Ask for risky**, or **Full access**.
 - **It sees its work.** It can use your running app on the canvas, read its console errors, take pictures, restart it, commit, search the web, or
-  delegate work to subagents. You see each step, and a click of yours takes over.
+  delegate work to subagents. You see each step, and a click of yours takes over. An answer from the web names its sources.
 - **Nothing runs unseen.** Each step opens: what it ran, what came out, and the picture it looked at. Subagents and commands in the background stand in a list above the message box. Open one to follow it live. A subagent can be stopped by itself.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
   Write a note on each mark, or sketch on it.
 - **See the idea first.** An agent can draw a mockup on the canvas, one artboard for each idea, before it changes code. **Build this** sends the one you
   like back to it.
+- **What it hands you, opens here.** Pictures and films have weft's own viewer, beside the thread.
+- **Threads in one list.** They stand beside the agent, with a search, and show which one works and which one asks you.
 - **Messages wait their turn.** What you write while an agent works is queued. Hold one (or open its three dots) to send it immediately, edit,
   copy or drop it, or hit **Send all**.
 - **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
@@ -46,6 +48,9 @@ the agent that you already have: it sees your app live on one canvas, you point 
 - **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, the circle for the memory and `/usage`, `/`, `@`, every changed file open line by line,
   project file previews (`.md`, `.pdf`, images, downloads up to 100 MiB with secret redaction), window screenshots, camera/HEIC upload, Android Back
   gestures, and stacked queues with **Send all**.
+- **You see what you allow.** A question shows the whole command, where it runs, and every changed line. What the phone can't show, such as a part that may
+  hold a secret, you can only allow on your computer.
+- **Any screen.** On a tablet or in a computer's browser it uses the whole width, with your threads at the left and changes beside the thread.
 - Full setup guide: [weftdesign.vercel.app/remote.html](https://weftdesign.vercel.app/remote.html).
 
 **For you**
@@ -78,12 +83,12 @@ The real weft with a real agent. Waiting is cut or sped up, and nothing else is 
 
 ## Get it
 
-Download [weft 0.6.2](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.2) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
+Download [weft 0.6.3](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.3) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
 
-- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_mac_x64.dmg) (Intel)
-- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_win_x64.exe)
-- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_linux_amd64.deb)
-- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/SHA256SUMS)
+- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.3/weft_0.6.3_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.3/weft_0.6.3_mac_x64.dmg) (Intel)
+- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.3/weft_0.6.3_win_x64.exe)
+- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.3/weft_0.6.3_linux_amd64.deb)
+- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.3/SHA256SUMS)
 
 The installers are not signed yet, so macOS and Windows will warn when you open them.
 
