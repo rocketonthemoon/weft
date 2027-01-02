@@ -397,7 +397,8 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				say(string(res.Outcome.Selected.OptionId))
 			}
 		case "hand": // gives the person files, as Claude does
-			raw, _ := json.Marshal(map[string]any{"files": strings.Split(rest, ", "), "status": "normal"})
+			names, caption, _ := strings.Cut(rest, " | ")
+			raw, _ := json.Marshal(map[string]any{"files": strings.Split(names, ", "), "caption": caption, "status": "normal"})
 			send(acp.StartToolCall(id, "SendUserFile", acp.WithStartKind(acp.ToolKindOther), acp.WithStartStatus(acp.ToolCallStatusInProgress), acp.WithStartRawInput(json.RawMessage(raw))))
 			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
 		case "propose": // shows a plan and asks whether it may begin, as Claude does

@@ -212,6 +212,11 @@ type Tool struct {
 	stopped          bool            // the person stopped it, so it is no fault when it fails
 }
 
+// HandsOver says whether the step gave the person its files.
+func (t *Tool) HandsOver() bool {
+	return t.Weft == "" && t.Title == "SendUserFile" && t.Status == "completed"
+}
+
 // Place is a file, inside the project with /, or as the agent named it.
 type Place struct {
 	Path string `json:"path"`

@@ -42,6 +42,8 @@
   import GoToFile from "./GoToFile.svelte";
   import Commands, { type Command } from "./Commands.svelte";
   import WebPage from "./WebPage.svelte";
+  import Viewer from "./Viewer.svelte";
+  import type { View } from "./given.ts";
   import { nameOf, Webs } from "./webs.svelte.ts";
   import RequestForm from "./RequestForm.svelte";
   import SourceControl from "./SourceControl.svelte";
@@ -1129,6 +1131,16 @@
     return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
   }
   setContext("file", openFile);
+  let viewing = $state.raw<View | null>(null);
+  setContext("view", (v: View) => (viewing = v));
+  /** Where the agent's file is on this computer. */
+  function reveal(v: View) {
+    const p = (/^(\/|[a-z]:)/i.test(v.path!) ? v.path! : `${project!.folder}/${v.path}`).replaceAll("\\", "/");
+    const cut = p.lastIndexOf("/");
+    return (core.shell as core.WeftShell & { revealPath: (root: string, rel: string) => Promise<boolean> }).revealPath(p.slice(0, cut) || "/", p.slice(cut + 1)).then((ok) => { if (!ok) say(`${v.file} is not there anymore.`); }, fail);
+  }
+  const canShow = $derived(canReveal ? { icon: "folder", label: "Show in folder", run: reveal } : undefined);
+  setContext("reveal", () => canShow);
   setContext("artifact", () => bring("artifact"));
   // While the person follows the agent, the file it works on is in front.
   // It goes by the news and not by whether the agent is busy: a quick turn can be over before the page draws.
@@ -3502,6 +3514,7 @@
   <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
+  {#if viewing}<Viewer view={viewing} acts={viewing.path && canShow ? [canShow] : []} onclose={() => (viewing = null)} />{/if}
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}

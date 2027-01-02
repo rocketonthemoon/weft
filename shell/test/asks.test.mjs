@@ -298,8 +298,7 @@ test("a plan can be read where it is approved, and a yes to everything is no big
 
 test("a file that the agent hands over opens from the thread", async () => {
   await say("hand index.html");
-  const step = win.locator(".thread .head", { hasText: "Gave you" });
-  await step.getByRole("button", { name: "index.html", exact: true }).click();
+  await win.locator(".thread .given").getByRole("button", { name: "Open index.html", exact: true }).click();
   await win.getByRole("tab", { name: /index\.html/ }).waitFor();
   await shoot("hands-over");
 });

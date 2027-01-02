@@ -285,7 +285,7 @@ func (m *Manager) Handler() http.Handler {
 			case r.URL.Path == "/remote/api/screenshot":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(45 * time.Second))
-			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw":
+			case r.URL.Path == "/remote/api/file/doc" || r.URL.Path == "/remote/api/file/raw" || r.URL.Path == "/remote/api/thread/file":
 				_ = rc.SetReadDeadline(now.Add(15 * time.Second))
 				_ = rc.SetWriteDeadline(now.Add(120 * time.Second))
 			default:
@@ -1032,6 +1032,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/folders", m.handleFolders)
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
+	mux.HandleFunc("GET /remote/api/thread/file", m.handleThreadFile)
 	mux.HandleFunc("GET /remote/api/thread/printed", m.handlePrinted)
 	mux.HandleFunc("POST /remote/api/thread/stop-sub", m.handleStopSub)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
@@ -2237,38 +2238,21 @@ func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 		writeTooLarge(w, "Image is larger than 100 MB.", of.Size, "")
 		return
 	}
-	dlURL := buildDownloadURL("/remote/api/file/raw", threadID, cleanPath)
-	if !download && of.Size > InlineFileMaxBytes {
-		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, dlURL)
-		return
-	}
-
-	head, err := sniffPrefix(of.Reader, 16)
+	head, err := sniffPrefix(of.Reader, 512)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "Could not read image.")
+		writeErr(w, http.StatusBadRequest, "Could not read the file.")
 		return
 	}
-	mime := sniffAllowedImageMIME(head)
-	if mime == "" {
+	// A film comes in parts, as it is watched. A picture is there only once all of it is.
+	if !download && of.Size > InlineFileMaxBytes && !strings.HasPrefix(MediaType(head), "video/") {
+		writeTooLarge(w, "Image is larger than 10 MB. Download it to view on your device.", of.Size, buildDownloadURL("/remote/api/file/raw", threadID, cleanPath))
+		return
+	}
+	if MediaType(head) == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, "Unsupported image format.")
 		return
 	}
-	w.Header().Set("Content-Type", mime)
-	if of.Size > 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(of.Size, 10))
-	}
-	if download {
-		dispName := safeContentDispositionName(of.Name, strings.TrimPrefix(path.Ext(cleanPath), "."))
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, dispName))
-	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(head)
-	if rem := DownloadFileMaxBytes - int64(len(head)); rem > 0 {
-		_, _ = io.Copy(w, io.LimitReader(of.Reader, rem))
-	}
+	ServeFile(w, r, of, head, download)
 }
 
 func allowedDocKind(filePath string) string {
@@ -2340,6 +2324,7 @@ func (m *Manager) sendFile(w http.ResponseWriter, of OpenedFile, head []byte, te
 	m.mu.Lock()
 	redact := m.prefs.RedactSecrets
 	m.mu.Unlock()
+	w = patient{w}
 	all := io.LimitReader(io.MultiReader(bytes.NewReader(head), of.Reader), DownloadFileMaxBytes)
 	if redact && text && bytes.IndexByte(head, 0) < 0 {
 		w.WriteHeader(http.StatusOK) // how long it is shows only at the end

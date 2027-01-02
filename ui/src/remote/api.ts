@@ -628,6 +628,10 @@ export function getProjectImageUrl(relPath: string): string {
   return `/remote/api/file/raw?path=${encodeURIComponent(relPath)}`;
 }
 
+/** A file that the agent handed over in a step. */
+export const getThreadFileUrl = (threadId: string, entryId: number, idx: number) =>
+  `/remote/api/thread/file?threadId=${encodeURIComponent(threadId)}&entryId=${entryId}&idx=${idx}`;
+
 export function getThreadReferencedImageUrl(threadId: string, absPath: string): string {
   return `/remote/api/file/raw?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(absPath)}`;
 }

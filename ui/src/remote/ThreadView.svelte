@@ -20,7 +20,7 @@
   import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
-  import { gave, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
+  import { gave, hands, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -28,6 +28,7 @@
     fetchDocMarkdown,
     getDocUrl,
     getProjectImageUrl,
+    getThreadFileUrl,
     getThreadImageUrl,
     getThreadReferencedImageUrl,
     listFiles,
@@ -58,7 +59,11 @@
   import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import { fade } from "svelte/transition";
-  import { closes } from "./back.ts";
+  import { closes, layer } from "./back.ts";
+  import { keep, shareFile, sharesFiles } from "./share.ts";
+  import Given from "../live/Given.svelte";
+  import { bytes, named, seems, type About, type View } from "../live/given.ts";
+  import Viewer from "../live/Viewer.svelte";
   import { touches, wide } from "./move.ts";
   import { MediaQuery } from "svelte/reactivity";
   import WorkSheet from "./WorkSheet.svelte";
@@ -72,7 +77,7 @@
   const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
   const MAX_EDGE_PX = 1600;
   const PNG_ALPHA_MAX_BYTES = 1024 * 1024;
-  const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+  const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|avif|mp4|m4v|webm|mov)$/i;
   const DOC_MD_RE = /\.(md|markdown)$/i;
   const DOC_PDF_RE = /\.pdf$/i;
   const DOC_DOCX_RE = /\.docx$/i;
@@ -219,12 +224,10 @@
   let copyNotice = $state("");
   let copyNoticeTimer = 0;
   let failedImages = $state<Record<string, boolean>>({});
-  let lightbox = $state<{ url: string; name: string; fallbackPath?: string } | null>(null);
-  let lightboxZoom = $state(false);
-  let lightboxError = $state("");
-  let lightboxDownloadUrl = $state("");
+  /** A picture or a film that is in front of everything. */
+  let viewing = $state.raw<View | null>(null);
   interface DocSheetState {
-    kind: "md" | "pdf" | "docx" | "image" | "file";
+    kind: "md" | "pdf" | "docx" | "file";
     name: string;
     path: string;
     apiPath: string;
@@ -426,12 +429,12 @@
 
   function isPreviewableDocPath(p: string): boolean {
     const c = cleanFilePath(p);
-    return IMAGE_EXT_RE.test(c) || DOC_MD_RE.test(c) || DOC_PDF_RE.test(c) || DOC_DOCX_RE.test(c);
+    return MEDIA_EXT_RE.test(c) || DOC_MD_RE.test(c) || DOC_PDF_RE.test(c) || DOC_DOCX_RE.test(c);
   }
 
   function docPathIcon(p: string): string {
     const c = cleanFilePath(p);
-    if (IMAGE_EXT_RE.test(c)) return "file-media";
+    if (MEDIA_EXT_RE.test(c)) return "file-media";
     if (DOC_PDF_RE.test(c)) return "file-pdf";
     if (DOC_MD_RE.test(c)) return "book";
     return "file";
@@ -439,7 +442,7 @@
 
   function docPathActionTitle(p: string): string {
     const c = cleanFilePath(p);
-    if (IMAGE_EXT_RE.test(c)) return `Preview ${p}`;
+    if (MEDIA_EXT_RE.test(c)) return `Preview ${p}`;
     if (DOC_MD_RE.test(c)) return `Read ${p}`;
     if (DOC_PDF_RE.test(c)) return `Open ${p}`;
     if (DOC_DOCX_RE.test(c)) return `Download ${p}`;
@@ -448,13 +451,13 @@
 
   async function handleFileChipClick(path: string) {
     const cleaned = cleanFilePath(path);
-    if (IMAGE_EXT_RE.test(cleaned)) {
+    if (MEDIA_EXT_RE.test(cleaned)) {
       const target = resolveDocTarget(cleaned);
       if (target) {
         if (target.threadId) {
-          openLightbox(getThreadReferencedImageUrl(target.threadId, target.apiPath), baseName(cleaned), cleaned);
+          view(getThreadReferencedImageUrl(target.threadId, target.apiPath), named(cleaned), seems(cleaned), cleaned);
         } else {
-          openLightbox(getProjectImageUrl(target.apiPath), target.apiPath, cleaned);
+          view(getProjectImageUrl(target.apiPath), named(cleaned), seems(cleaned), cleaned);
         }
         return;
       }
@@ -532,6 +535,14 @@
     await copyPathWithNotice(path);
   }
 
+  const gives = (e: RemoteEntry) => !!e.tool && hands(e.tool as unknown as Tool) && e.tool.status === "completed";
+  /** What the agent gave opens as it would from its path. What that can't lead to is there to download. */
+  function openGiven(path: string, url: string, a: About) {
+    const cleaned = cleanFilePath(path);
+    if (!a.temp && (DOC_MD_RE.test(cleaned) || DOC_PDF_RE.test(cleaned)) && resolveDocTarget(cleaned)) return void handleFileChipClick(path);
+    docSheet = { kind: "file", name: a.name, path: cleaned, apiPath: "", size: a.size, downloadUrl: `${url}&download=1` };
+  }
+
   setContext("file", (path: string) => {
     void handleFileChipClick(path);
   });
@@ -550,61 +561,26 @@
   }
 
 
-  function openLightbox(url: string, name: string, fallbackPath?: string) {
-    lightboxZoom = false;
-    lightboxError = "";
-    lightboxDownloadUrl = "";
-    lightbox = { url, name, fallbackPath };
-  }
+  const view = (url: string, name: string, type: string, path = name, from?: DOMRect) => (viewing = { url, name, type, from, save: `${url}${url.includes("?") ? "&" : "?"}download=1`, file: baseName(path), path });
 
-  function closeLightbox() {
-    lightbox = null;
-    lightboxZoom = false;
-    lightboxError = "";
-    lightboxDownloadUrl = "";
+  /** Why a picture or a film does not show. */
+  async function whyNot(v: View): Promise<string> {
+    const r = await fetch(v.url, { headers: { Range: "bytes=0-0" } }).catch(() => null);
+    if (!r) return "Your computer can't be reached now.";
+    if (r.ok) return "";
+    const a = await r.json().catch(() => null);
+    return typeof a?.error === "string" ? a.error : "";
   }
-
-  async function handleLightboxError() {
-    const url = lightbox?.url;
-    const fb = lightbox?.fallbackPath;
-    if (!url) return;
-    const tooLarge = await probeFileTooLarge(url);
-    if (lightbox?.url !== url) return;
-    if (tooLarge) {
-      const dlUrl =
-        tooLarge.downloadUrl || `${url}${url.includes("?") ? "&" : "?"}download=1`;
-      if (fb) {
-        closeLightbox();
-        docSheet = {
-          kind: "image",
-          name: baseName(fb),
-          path: fb,
-          apiPath: fb,
-          size: tooLarge.size,
-          tooLarge: true,
-          downloadUrl: dlUrl,
-        };
-        return;
-      }
-      lightboxError = "This image is larger than 10 MB — download it to view on your device.";
-      lightboxDownloadUrl = dlUrl;
-      return;
+  const canShare = sharesFiles();
+  const share = async (v: View) => {
+    try {
+      if ((await shareFile(v)) === "again") showCopyNotice("It is ready. Press Share once more.");
+    } catch (e) {
+      showCopyNotice(e instanceof Error ? e.message : "It could not be shared.");
     }
-    lightboxError = "Could not load this image.";
-    lightboxDownloadUrl = `${url}${url.includes("?") ? "&" : "?"}download=1`;
-  }
+  };
+  const acts = [...(canShare ? [{ icon: "share", label: "Share", run: share }] : []), { icon: "cloud-download", label: "Download", run: keep }];
 
-  function setupLightbox(node: HTMLDialogElement) {
-    const before = document.activeElement as HTMLElement | null;
-    node.showModal();
-    node.querySelector<HTMLElement>('[aria-label="Close"]')?.focus();
-    return {
-      destroy() {
-        node.close();
-        if (before?.isConnected) before.focus();
-      },
-    };
-  }
   /** What is open of the agent's steps: all those of a line in the thread, one of them (at), or one that is a line by itself. */
   let steps = $state<{ line?: string; at?: number } | null>(null);
   // The same lines as in weft's window: several steps are one, and a turn ends with how long it took.
@@ -1384,9 +1360,7 @@
         atResults = [];
         clearAtFetch();
         failedImages = {};
-        lightbox = null;
-        lightboxError = "";
-        lightboxDownloadUrl = "";
+        viewing = null;
         closeDocSheet();
         copyNotice = "";
         queueExpanded = false;
@@ -1457,12 +1431,6 @@
     composerEl.style.height = "auto";
     composerEl.style.height = `${Math.min(144, Math.max(62, composerEl.scrollHeight))}px`;
   });
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   function resolveImageMime(file: File): string {
     if (file.type) return file.type.toLowerCase();
@@ -3223,7 +3191,7 @@
         {/if}
         <ul class="attach-list" aria-label="Attached photos">
           {#each attachments as item (item.id)}
-            <li class="attach-item" title="{item.name} ({formatBytes(item.bytes)})">
+            <li class="attach-item" title="{item.name} ({bytes(item.bytes)})">
               <img src={item.previewUrl} width="56" height="56" alt={item.name} />
               <button
                 class="attach-rm"
@@ -3902,6 +3870,8 @@
     </div>
   {:else if entry.tool?.elicitation}
     {#if !entry.tool.choices?.length}<div class="on-thread tool-card"><ElicitationForm inside elicitation={entry.tool.elicitation} by={activeAgentLabel} pending={false} onanswer={() => {}} /></div>{/if}
+  {:else if gives(entry)}
+    <div class="on-thread">{@render given(entry)}</div>
   {:else if entry.tool}
     {@const t = entry.tool}
     {@const it = step(t as unknown as Tool)}
@@ -3976,8 +3946,13 @@
   {/if}
 {/snippet}
 
+{#snippet given(entry: RemoteEntry)}
+  <Given tool={entry.tool as unknown as Tool} at={(i) => getThreadFileUrl(thread.id, entry.id, i)} act={acts[0]} onview={(v) => (viewing = v)} onopen={openGiven} />
+{/snippet}
+
 {#snippet moreOf(entry: RemoteEntry)}
   {@const t = entry.tool!}
+  {#if gives(entry)}{@render given(entry)}{:else}
   {@const place = t.diffs?.length ? "" : t.path ?? t.files?.[0]?.path ?? ""}
   {#if place && isPreviewableDocPath(place)}
     <button class="tool-path mono tool-path-img" type="button" title={docPathActionTitle(place)} onclick={() => void handleFileChipClick(place)}>
@@ -3990,6 +3965,7 @@
   {@render diffsOf(t)}
   {#if t.pictures}
     {#if allowScreenshots}{@render stepImages(entry, t.pictures)}{:else}<p class="tool-why">{t.pictures === 1 ? "The picture shows" : "The pictures show"} on your computer. To see {t.pictures === 1 ? "it" : "them"} here, turn on Allow screenshots there, in Settings, Remote.</p>{/if}
+  {/if}
   {/if}
 {/snippet}
 
@@ -4019,7 +3995,7 @@
           type="button"
           aria-label="Open image {imgName}"
           title={imgName}
-          onclick={() => openLightbox(imgUrl, imgName)}
+          onclick={(e) => view(imgUrl, imgName, "image/", imgName, e.currentTarget.getBoundingClientRect())}
         >
           <img
             src={imgUrl}
@@ -4035,66 +4011,8 @@
   </div>
 {/snippet}
 
-{#if lightbox}
-  <dialog
-    class="lightbox"
-    aria-label={lightbox.name}
-    use:setupLightbox
-    onclick={(e) => {
-      if (e.target === e.currentTarget) closeLightbox();
-    }}
-    oncancel={(e) => {
-      e.preventDefault();
-      closeLightbox();
-    }}
-    onkeydown={(e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeLightbox();
-      }
-    }}
-  >
-    <div class="lightbox-inner">
-      <div class="lightbox-head">
-        <span class="lightbox-name mono" title={lightbox.name}>{lightbox.name}</span>
-        <button
-          class="icon-btn"
-          type="button"
-          aria-label={lightboxZoom ? "Fit to screen" : "Actual size"}
-          title={lightboxZoom ? "Fit" : "Actual size"}
-          onclick={() => (lightboxZoom = !lightboxZoom)}
-        >
-          <i aria-hidden="true" class="codicon codicon-{lightboxZoom ? 'zoom-out' : 'zoom-in'}"></i>
-        </button>
-        <button
-          class="icon-btn"
-          type="button"
-          aria-label="Close"
-          title="Close (Esc)"
-          onclick={closeLightbox}
-        >
-          <i aria-hidden="true" class="codicon codicon-close"></i>
-        </button>
-      </div>
-      <div class="lightbox-frame" class:zoomed={lightboxZoom}>
-        {#if lightboxError}
-          <div class="lightbox-err" role="alert">
-            <i aria-hidden="true" class="codicon codicon-error"></i>
-            <p>{lightboxError}</p>
-            <div class="lightbox-err-actions">
-              {#if lightboxDownloadUrl}
-                <a class="btn btn-primary" href={lightboxDownloadUrl} download={lightbox.name}>Download</a>
-              {/if}
-              <button class="btn" type="button" onclick={closeLightbox}>Close</button>
-            </div>
-          </div>
-        {:else}
-          <img src={lightbox.url} alt={lightbox.name} onerror={handleLightboxError} />
-        {/if}
-      </div>
-    </div>
-  </dialog>
+{#if viewing}
+  <Viewer view={viewing} {acts} why={whyNot} hold={(node, close) => layer(close, () => true, node)} onclose={() => (viewing = null)} />
 {/if}
 
 {#snippet guardControl()}
@@ -4307,7 +4225,7 @@
           <i aria-hidden="true" class="codicon codicon-book"></i>
           <span>Markdown</span>
           {#if docSheet.size !== undefined}
-            <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+            <span class="doc-size mono">{bytes(docSheet.size)}</span>
           {/if}
           {#if docSheet.redacted}
             <span class="pill warn">Redacted</span>
@@ -4386,7 +4304,7 @@
           <div class="doc-hero-meta">
             <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
             {#if docSheet.size !== undefined}
-              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
+              <span class="doc-size mono">{bytes(docSheet.size)}</span>
             {/if}
             <span class="doc-note">
               {docSheet.tooLarge
@@ -4425,39 +4343,6 @@
               <span>Download</span>
             </a>
           {/if}
-        </div>
-        <div class="doc-foot">
-          <button
-            class="doc-copy-path"
-            type="button"
-            onclick={() => {
-              const p = docSheet?.path ?? "";
-              if (p) void copyPathWithNotice(p);
-            }}
-          >
-            <i aria-hidden="true" class="codicon codicon-copy"></i>
-            <span>Copy path</span>
-          </button>
-        </div>
-      </div>
-    {:else if docSheet.kind === "image"}
-      {@const dlUrl = docSheet.downloadUrl || getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
-      <div class="doc-sheet">
-        <div class="doc-hero">
-          <i aria-hidden="true" class="codicon codicon-file-media doc-hero-ico"></i>
-          <div class="doc-hero-meta">
-            <span class="doc-hero-name mono" title={docSheet.name}>{docSheet.name}</span>
-            {#if docSheet.size !== undefined}
-              <span class="doc-size mono">{formatBytes(docSheet.size)}</span>
-            {/if}
-            <span class="doc-note">This image is larger than 10 MB — download it to view on your device.</span>
-          </div>
-        </div>
-        <div class="doc-actions stack">
-          <a class="btn btn-primary doc-act-btn" href={dlUrl} download={docSheet.name}>
-            <i aria-hidden="true" class="codicon codicon-cloud-download"></i>
-            <span>Download</span>
-          </a>
         </div>
         <div class="doc-foot">
           <button
@@ -5242,117 +5127,6 @@
   .copy-toast i {
     color: var(--lichen);
     flex: none;
-  }
-
-  .lightbox {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: var(--app-h, 100dvh);
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: var(--scrim);
-    color: var(--ink-hi);
-  }
-
-  .lightbox::backdrop {
-    background: var(--scrim);
-  }
-
-  .lightbox-inner {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    height: 100%;
-    padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
-  }
-
-  .lightbox-head {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 52px;
-    padding: 4px 6px 4px 14px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line-2);
-    flex: none;
-  }
-
-  .lightbox-name {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    color: var(--ink-hi);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .lightbox-frame {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: auto;
-    padding: 12px;
-    touch-action: pan-x pan-y pinch-zoom;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .lightbox-frame img {
-    display: block;
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    border: 1px solid var(--line-2);
-    background: var(--well);
-  }
-
-  .lightbox-frame.zoomed {
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
-
-  .lightbox-frame.zoomed img {
-    max-width: none;
-    max-height: none;
-  }
-
-  .lightbox-err {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    max-width: 320px;
-    padding: 20px;
-    background: var(--panel);
-    border: 1px solid var(--line-2);
-    color: var(--ink-2);
-    text-align: center;
-    font-size: 13px;
-    line-height: 19px;
-  }
-
-  .lightbox-err i {
-    color: var(--madder);
-    font-size: 18px;
-  }
-
-  .lightbox-err p {
-    margin: 0;
-  }
-
-  .lightbox-err-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
   }
 
   .gate-jump {

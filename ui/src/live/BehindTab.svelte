@@ -98,7 +98,7 @@
           {#if x.type === "text"}<div class="words"><Says text={x.text ?? ""} /></div>
           {:else if x.type === "thought"}<div><button class="thought" aria-expanded={!!thoughts[x.id]} onclick={() => (thoughts[x.id] = !thoughts[x.id])}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughts[x.id] ? 'down' : 'right'}"></i></button>{#if thoughts[x.id]}<div class="thinking"><Says text={x.text ?? ""} /></div>{/if}</div>
           {:else if x.type === "plan"}<ul class="plan">{#each x.plan ?? [] as p, i (i)}<li class={p.status}>{p.text}</li>{/each}</ul>
-          {:else if x.tool}<ToolCard tool={x.tool} bind:open={opened} began={x.began} oncopy={copy} by="{name}, a subagent," onopen={x.sub || x.tool.back ? () => onopen(x) : undefined} onanswer={(choice, custom) => { agents.act("answer", { entry: x.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }).catch(onerror); }} />
+          {:else if x.tool}<ToolCard tool={x.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${x.id}&idx=${i}`} bind:open={opened} began={x.began} oncopy={copy} by="{name}, a subagent," onopen={x.sub || x.tool.back ? () => onopen(x) : undefined} onanswer={(choice, custom) => { agents.act("answer", { entry: x.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }).catch(onerror); }} />
           {/if}
         {:else}<p class="none">{going ? "It begins." : "It did nothing."}</p>{/each}
       </div>

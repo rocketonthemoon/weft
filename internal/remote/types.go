@@ -491,6 +491,7 @@ type OpenedFile struct {
 	Name   string
 	Size   int64
 	Reader io.ReadCloser
+	Temp   bool // it lies in the computer's folder for temporary files
 }
 
 // TooLargeError reports that a file exceeded an inline or download limit, including its byte size.
@@ -508,6 +509,8 @@ type Host interface {
 	State(ctx context.Context) (RemoteState, error)
 	OpenProject(ctx context.Context, folder string) (RemoteState, error)
 	Thread(ctx context.Context, id string, redact bool) (ThreadDetail, error)
+	// HandedFile opens a file that the agent handed over in a step.
+	HandedFile(ctx context.Context, threadID string, entryID, idx int) (OpenedFile, error)
 	// ThreadImage gives a picture of a message, or with step one that a step of the agent gave.
 	ThreadImage(ctx context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)

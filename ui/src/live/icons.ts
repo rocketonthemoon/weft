@@ -1,6 +1,6 @@
 /** The codicon of a file, by its name. It is the same one wherever the file is named. */
 export const fileIcon = (path: string) =>
-  /\.weft$/i.test(path) ? "symbol-color" : /\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(path) ? "file-media" : /\.(md|txt)$/i.test(path) ? "file" : "file-code";
+  /\.weft$/i.test(path) ? "symbol-color" : /\.(mp4|m4v|webm|mov)$/i.test(path) ? "play" : /\.(png|jpe?g|gif|svg|webp|ico|avif)$/i.test(path) ? "file-media" : /\.(md|txt)$/i.test(path) ? "file" : "file-code";
 
 const layers: Record<string, string> = { Text: "symbol-key", Heading: "symbol-key", Link: "link", Image: "file-media", Icon: "star-empty", Button: "inspect", List: "list-unordered", Field: "symbol-field", Form: "checklist" };
 /** The codicon of an element of a page, the same in Layers and in the Design pane. */

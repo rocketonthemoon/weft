@@ -14,9 +14,14 @@
   import { AimGuard } from "./aim.ts";
   import { watchMove } from "./move.ts";
   import ElicitationForm from "./ElicitationForm.svelte";
+  import Given from "./Given.svelte";
+  import type { View } from "./given.ts";
 
-  let { tool, by, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onopen, onanswer, onallowturn }: { tool: Tool; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; onopen?: () => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
+  let { tool, by, handed, may, note, full = false, open = $bindable({}), at = "", began, oncopy, onopen, onanswer, onallowturn }: { tool: Tool; /** Where weft gives a file that the agent handed over. */ handed?: (i: number) => string; full?: boolean; open?: Record<string, boolean>; at?: string; began?: number; oncopy?: (s: string) => void; onopen?: () => void; by: string; may?: string; note?: Snippet; onanswer: (choice: string, custom?: string, values?: Record<string, unknown>) => Promise<void> | void; onallowturn?: (choice: string) => void } = $props();
   const openFile = getContext<(path: string, line?: number) => void>("file");
+  const view = getContext<((v: View) => void) | undefined>("view");
+  const reveal = getContext<(() => { icon: string; label: string; run: (v: View) => unknown } | undefined) | undefined>("reveal");
+  const given = $derived(!!handed && !!view && hands(tool) && tool.status === "completed");
   let picked = $state<string[]>([]);
   let otherText = $state("");
 
@@ -154,7 +159,7 @@
 
 {#snippet behind()}
   {#if got}{@render box(tool.kind === "execute" || tool.command ? "Command" : "Input", got)}{/if}
-  {#each tool.images ?? [] as p, i (i)}<img src="data:{p.mime};base64,{p.data}" alt="What the agent saw" />{/each}
+  {#each tool.images ?? [] as p, i (i)}{@const url = `data:${p.mime};base64,${p.data}`}<button class="saw" aria-label="Open the picture" title="Open the picture" onclick={(e) => view?.({ url, name: "What the agent saw", type: p.mime, from: e.currentTarget.getBoundingClientRect() })}><img src={url} alt="What the agent saw" /></button>{/each}
   {#if output}{@render box("Output", output)}{:else if !busy && !tool.output && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
 {/snippet}
 
@@ -229,6 +234,8 @@
     {#if canAllowTurn}<p><button class="always" class:settling={!settled} aria-disabled={!settled || undefined} title="Allows this edit and similar in-sandbox edits for the rest of this turn only" onclick={(e) => guardApprove(e, () => onallowturn?.(allowOnceChoice!.id))}>Allow similar edits this turn</button> Applies to in-sandbox edits until this turn ends.</p>{/if}
     {#if note}<p>{@render note()}</p>{/if}
   </div>
+{:else if given}
+  <Given {tool} at={handed!} act={reveal?.()} onview={view!} onopen={(path, url, a) => (a.temp || /^(\/|[a-z]:)/i.test(path) ? reveal?.()?.run({ url, name: a.name, type: "", file: a.name, path }) : openFile(path))} />
 {:else}
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
@@ -260,6 +267,7 @@
 <style>
   .file { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.file { color: var(--ink-hi); font: 12px/19px var(--mono); }
+  .saw { display: block; align-self: flex-start; max-width: 100%; padding: 0; cursor: zoom-in; }
   button.file:hover { text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .cards { display: flex; flex-direction: column; gap: 7px; }
   .head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 23px; margin: -2px 0; text-align: left; }

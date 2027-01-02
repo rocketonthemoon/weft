@@ -1344,6 +1344,9 @@ type rootFileCloser struct {
 }
 
 func (r rootFileCloser) Read(p []byte) (int, error) { return r.f.Read(p) }
+func (r rootFileCloser) Seek(offset int64, whence int) (int64, error) {
+	return r.f.Seek(offset, whence)
+}
 func (r rootFileCloser) Close() error {
 	e1 := r.f.Close()
 	e2 := r.root.Close()

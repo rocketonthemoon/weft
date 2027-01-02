@@ -122,6 +122,7 @@ func New(cfg Config) (*Server, error) {
 	s.exportRoutes()
 	s.searchRoutes()
 	s.imageRoutes()
+	s.handedRoute()
 	s.historyRoutes()
 	s.checkRoutes()
 	s.scheduleRoutes()

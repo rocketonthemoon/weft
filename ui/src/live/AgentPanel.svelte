@@ -23,6 +23,7 @@
   import { behind, how, runs, type Work } from "./behind.ts";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
+  import type { View } from "./given.ts";
   import type { Git } from "./git.svelte.ts";
   import type { WebTab } from "./webs.svelte.ts";
 
@@ -63,6 +64,7 @@
   }
 
   const openFile = getContext<(path: string, line?: number) => void>("file");
+  const view = getContext<((v: View) => void) | undefined>("view");
   let menu = $state<"" | "new" | "list" | "more">("");
   let openThought = $state<Record<number, boolean>>({});
   let opened = $state<Record<string, boolean>>({}); // the steps whose command and output show
@@ -569,7 +571,7 @@
               <ul class="sent-pics" aria-label="Attached pictures">
                 {#each e.images as p, i (i)}
                   <li title={[p.name || `Image ${i + 1}`, p.page].filter(Boolean).join("\n")}>
-                    <span class="sent-thumb"><img src={src(p)} alt={p.name || "Went with this message"} /></span>
+                    <button class="sent-thumb" aria-label="Open {p.name || `image ${i + 1}`}" onclick={(k) => view?.({ url: src(p), name: p.name || `Image ${i + 1}`, type: p.mime, from: k.currentTarget.getBoundingClientRect() })}><img src={src(p)} alt={p.name || "Went with this message"} /></button>
                     <span class="sent-meta">
                       <strong>{#if e.images.length > 1}<b>{i + 1}</b>{/if}<span>{p.name || `Image ${i + 1}`}</span></strong>
                       {#if p.page}<small>{p.page}</small>{/if}
@@ -596,7 +598,7 @@
           </div>
         {:else if e.type === "text"}
           <Says text={e.text ?? ""} {onplan} {onpropose} />
-          {#each e.images ?? [] as p, i (i)}<img src={src(p)} alt="From the agent" />{/each}
+          {#each e.images ?? [] as p, i (i)}<button class="shown" aria-label="Open the picture" title="Open the picture" onclick={(k) => view?.({ url: src(p), name: "From the agent", type: p.mime, from: k.currentTarget.getBoundingClientRect() })}><img src={src(p)} alt="From the agent" /></button>{/each}
         {:else if e.type === "thought"}
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
             {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
@@ -610,7 +612,7 @@
           {#if e.text && e.compact?.is === "done" && thoughtOpen(e.id)}<div class="thinking"><Says text={e.text} /></div>{/if}
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${e.id}&idx=${i}`} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
           {@const idea = gives(e.tool)}
           {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
         {:else}<p class="note">{e.text}</p>{/if}
@@ -975,7 +977,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .sent-pics { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
   .sent-pics li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px; background: var(--raised); }
-  .sent-thumb { display: grid; place-items: center; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
+  .shown { display: block; align-self: flex-start; max-width: 100%; padding: 0; cursor: zoom-in; }
+  .shown img { display: block; }
+  .sent-thumb { display: grid; place-items: center; padding: 0; cursor: zoom-in; flex: none; width: 64px; height: 40px; overflow: hidden; background: var(--canvas, var(--table)); }
   .sent-thumb img { display: block; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: cover; object-position: 0 50%; }
   .sent-meta { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .sent-meta strong { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-hi); }
