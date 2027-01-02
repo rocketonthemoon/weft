@@ -78,6 +78,37 @@ test("Alt alone goes to the menus, and the arrows go through them", onWindows, a
   assert.notEqual(await focused(), "File");
 });
 
+test("the menus leave the person where they were, as what they do is for there", onWindows, async () => {
+  const text = win.locator(".home textarea");
+  const inText = () => text.evaluate((e) => e === document.activeElement);
+  const edit = (what) => weft.evaluate(({ Menu, BrowserWindow }, w) => { const m = Menu.getApplicationMenu().items.find((i) => i.role === "editmenu").submenu, b = BrowserWindow.getAllWindows()[0]; if (w === "shut") m.closePopup(); else m.items.find((i) => i.role === w).click({}, b, b.webContents); }, what);
+  const open = () => until(async () => (await item("Edit").getAttribute("aria-expanded")) === "true", "the Edit menu is open");
+  const shut = async () => { await edit("shut"); await until(async () => (await item("Edit").getAttribute("aria-expanded")) === "false", "the Edit menu is shut"); };
+  await text.fill("some words");
+  await item("Edit").click();
+  await open();
+  assert.equal(await inText(), true, "a click on a menu");
+  await shut();
+  await edit("selectall");
+  await until(() => text.evaluate((e) => e.selectionStart === 0 && e.selectionEnd === e.value.length), "Select All chooses the text");
+  for (const key of ["Alt", "ArrowRight", "Enter"]) await win.keyboard.press(key);
+  await open();
+  assert.equal(await inText(), true, "a menu with the keys");
+  await shut();
+  for (const key of ["Alt", "Alt"]) await win.keyboard.press(key);
+  assert.equal(await inText(), true, "Alt goes back as well");
+  // Held, or with the mouse, Alt is for something else.
+  await win.keyboard.down("Alt");
+  await win.waitForTimeout(600);
+  await win.keyboard.up("Alt");
+  assert.equal(await inText(), true, "Alt was held");
+  await win.keyboard.down("Alt");
+  await win.mouse.move(600, 400);
+  await win.keyboard.up("Alt");
+  assert.equal(await inText(), true, "Alt with the mouse");
+  await text.fill("");
+});
+
 test("nothing in the title lies over something else, at each text size and in a large window", onWindows, async () => {
   // The home button stands before the menus once a project is open, and its name can be long.
   await win.evaluate(() => { document.querySelector(".menu-of").classList.add("beside"); document.querySelector("h1").textContent = "a-project-with-quite-a-long-name ".repeat(8); });
@@ -111,4 +142,9 @@ test("the window is moved by its title, but not by what can be clicked there", o
   const region = (s) => win.locator(s).first().evaluate((e) => getComputedStyle(e).webkitAppRegion || getComputedStyle(e).getPropertyValue("-webkit-app-region") || getComputedStyle(e).getPropertyValue("app-region"));
   assert.equal(await region("header"), "drag");
   for (const s of [".menus button", ".panes button"]) assert.equal(await region(s), "no-drag");
+  // The list of commands opens over the title, and a click there is for the list.
+  await weft.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find((m) => m.label === "View").submenu.items.find((i) => i.label === "All Commands…").click());
+  await win.locator(".picker").waitFor();
+  assert.equal(await region(".picker"), "no-drag");
+  await win.keyboard.press("Escape");
 });

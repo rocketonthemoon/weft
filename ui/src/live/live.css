@@ -56,3 +56,5 @@ option { background: var(--over); }
 ::placeholder { color: var(--ink-3); opacity: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sizing iframe { pointer-events: none; }
+/* The title moves the window, also through what lies over it. So what opens there says that it is for clicks. */
+dialog, [popover], .picker, .behind, .menu, .ways, .note { -webkit-app-region: no-drag; }
