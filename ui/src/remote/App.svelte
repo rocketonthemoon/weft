@@ -2289,7 +2289,7 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     color: var(--ink-2);
     font-size: 14px;
@@ -2298,7 +2298,7 @@
   .home-shell {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);
@@ -2903,7 +2903,7 @@
     position: relative;
     z-index: 1;
     width: min(304px, 84vw);
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--panel);
     border-right: 1px solid var(--line-2);
     display: flex;

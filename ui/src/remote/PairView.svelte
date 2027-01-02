@@ -287,7 +287,7 @@
   .pair-shell {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--bg);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);

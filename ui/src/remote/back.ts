@@ -4,9 +4,11 @@
 
 interface Layer {
   close: () => void;
-  /** It stands beside the thread, and has the focus only now and then: Escape closes it from anywhere. */
-  beside: () => boolean;
-  /** Back closes it just now. */
+  /** Escape closes it, also if the focus is elsewhere or went away with what had it. */
+  anywhere: () => boolean;
+  /** What it is in the page. Once that slides away, nobody can use it, and a key is for what lies under it. */
+  node?: HTMLElement;
+  /** Back or Escape closes it just now. */
   closing?: number;
 }
 
@@ -37,8 +39,8 @@ function even() {
 }
 
 /** `close` is what Back does, as long as the layer is there. Gives back what takes it away. */
-export function layer(close: () => void, beside = () => false): () => void {
-  const me: Layer = { close, beside };
+export function layer(close: () => void, anywhere = () => false, node?: HTMLElement): () => void {
+  const me: Layer = { close, anywhere, node };
   layers.push(me);
   settle();
   return () => {
@@ -56,6 +58,11 @@ export function closes(_node: HTMLElement, close: () => void) {
   return { update: (next: () => void) => void (now = next), destroy: layer(() => now()) };
 }
 
+function shut(l: Layer) {
+  l.closing = window.setTimeout(() => { l.closing = undefined; settle(); }, 1000); // it stays after all
+  l.close();
+}
+
 function onPop(e: PopStateEvent) {
   const was = depth;
   depth = at(e.state);
@@ -68,19 +75,17 @@ function onPop(e: PopStateEvent) {
   // Forward goes nowhere: what was closed is not kept. settle() goes back to where the person is.
   // One step back closes one thing, also if what opened last has no entry yet.
   const open = layers.filter((l) => !l.closing);
-  for (const l of open.slice(Math.max(0, open.length - Math.max(0, was - depth))).reverse()) {
-    l.closing = window.setTimeout(() => { l.closing = undefined; settle(); }, 1000); // it stays after all
-    l.close();
-  }
+  for (const l of open.slice(Math.max(0, open.length - Math.max(0, was - depth))).reverse()) shut(l);
   swiped = false;
   settle(50);
 }
 
 function onKey(e: KeyboardEvent) {
-  const top = layers.at(-1);
-  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !top?.beside()) return;
+  const top = layers.findLast((l) => !l.closing && !l.node?.inert); // a second press closes the next one, also while the first still leaves
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !top?.anywhere()) return;
   e.preventDefault();
-  top.close();
+  shut(top);
+  settle();
 }
 
 /** Once, when the app begins. */

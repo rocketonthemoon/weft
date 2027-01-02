@@ -3682,8 +3682,140 @@
                 </svg>
               </button>
             {/if}
+            {#if showModelMenu || showGuardMenu}
+              <button
+                class="plus-backdrop"
+                type="button"
+                tabindex="-1"
+                aria-label="Close menu"
+                onclick={() => {
+                  if (showModelMenu) closeModelMenu(true);
+                  if (showGuardMenu) closeGuardMenu(true);
+                }}
+              ></button>
+            {/if}
+
+            <div class="set-models">
+              <button
+                bind:this={modelBtnEl}
+                class="set-opt"
+                class:warn={modelUnpicked}
+                type="button"
+                aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={showModelMenu}
+                disabled={optionBusy}
+                onclick={toggleModelMenu}
+              >
+                <span class="set-opt-label">{modelChipLabel}</span>
+                {#if effortChipLabel}
+                  <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
+                {/if}
+                <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
+              </button>
+
+              {#if showModelMenu}
+                <div
+                  bind:this={modelMenuEl}
+                  use:closes={() => closeModelMenu(true)}
+                  class="pop-menu model-pop"
+                  role="menu"
+                  tabindex="-1"
+                  aria-label={modelOption?.name || "Model"}
+                  onkeydown={(e) => handlePopMenuKey(e, modelMenuEl, closeModelMenu)}
+                >
+                  {#if modelOption}
+                    <p class="pop-hdr">{modelOption.name}</p>
+                    {#each modelOption.values as v (v.value)}
+                      {@const active = !modelUnpicked && v.value === modelOption.value}
+                      <button
+                        class="pop-item"
+                        class:checked={active}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        disabled={optionBusy}
+                        onclick={() => {
+                          closeModelMenu(true);
+                          void pickOptionValue(modelOption.id, v.value);
+                        }}
+                      >
+                        <span class="pop-text">
+                          <span class="pop-name">{cleanOptName(v.name)}</span>
+                          {#if v.about}<span class="pop-about">{v.about}</span>{/if}
+                        </span>
+                        <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                      </button>
+                    {/each}
+                  {/if}
+
+                  {#if effortOption && effortOption.values.length > 0}
+                    <p class="pop-hdr pop-hdr-sep">{effortOption.name}</p>
+                    {#each effortOption.values as ev (ev.value)}
+                      {@const active = ev.value === effortOption.value}
+                      <button
+                        class="pop-item"
+                        class:checked={active}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        disabled={optionBusy}
+                        onclick={() => {
+                          closeModelMenu(true);
+                          void pickOptionValue(effortOption.id, ev.value);
+                        }}
+                      >
+                        <span class="pop-text">
+                          <span class="pop-name">{cleanOptName(ev.name)}</span>
+                          {#if ev.about}<span class="pop-about">{ev.about}</span>{/if}
+                        </span>
+                        <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
+                      </button>
+                    {/each}
+                  {/if}
+
+                  {#if !modelOption && !effortOption}
+                    {#if thread.status === "starting"}
+                      <p class="pop-empty">Loading models…</p>
+                    {:else if thread.met}
+                      <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
+                    {:else}
+                      <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
+                      <button
+                        class="pop-item"
+                        type="button"
+                        role="menuitem"
+                        disabled={loadModelsBusy || optionBusy}
+                        onclick={() => void loadModelsForThread()}
+                      >
+                        <i aria-hidden="true" class="codicon codicon-{loadModelsBusy ? 'loading codicon-modifier-spin' : 'sync'} pop-lead"></i>
+                        <span class="pop-text">
+                          <span class="pop-name">{loadModelsBusy ? "Loading models…" : "Load models"}</span>
+                        </span>
+                      </button>
+                    {/if}
+                  {/if}
+
+                  <button
+                    class="pop-item pop-last"
+                    type="button"
+                    role="menuitem"
+                    onclick={() => {
+                      showModelMenu = false;
+                      showAgentSheet = true;
+                    }}
+                  >
+                    <i aria-hidden="true" class="codicon codicon-hubot pop-lead"></i>
+                    <span class="pop-text">
+                      <span class="pop-name">Switch agent (new thread)…</span>
+                    </span>
+                  </button>
+                </div>
+              {/if}
+            </div>
           </div>
           <div class="composer-right">
+            {@render guardControl()}
             {#if isBusy && isComposerEmpty}
               <button
                 class="btn composer-stop-btn"
@@ -3707,142 +3839,6 @@
             {/if}
           </div>
         </div>
-      </div>
-
-      <div class="composer-set">
-        {#if showModelMenu || showGuardMenu}
-          <button
-            class="plus-backdrop"
-            type="button"
-            tabindex="-1"
-            aria-label="Close menu"
-            onclick={() => {
-              if (showModelMenu) closeModelMenu(true);
-              if (showGuardMenu) closeGuardMenu(true);
-            }}
-          ></button>
-        {/if}
-
-        <div class="set-models">
-          <button
-            bind:this={modelBtnEl}
-            class="set-opt"
-            class:warn={modelUnpicked}
-            type="button"
-            aria-label={effortChipLabel ? `Model and effort: ${modelChipLabel}, ${effortChipLabel}` : `Model: ${modelChipLabel}`}
-            aria-haspopup="menu"
-            aria-expanded={showModelMenu}
-            disabled={optionBusy}
-            onclick={toggleModelMenu}
-          >
-            <span class="set-opt-label">{modelChipLabel}</span>
-            {#if effortChipLabel}
-              <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
-            {/if}
-            <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
-          </button>
-
-          {#if showModelMenu}
-            <div
-              bind:this={modelMenuEl}
-              use:closes={() => closeModelMenu(true)}
-              class="pop-menu model-pop"
-              role="menu"
-              tabindex="-1"
-              aria-label={modelOption?.name || "Model"}
-              onkeydown={(e) => handlePopMenuKey(e, modelMenuEl, closeModelMenu)}
-            >
-              {#if modelOption}
-                <p class="pop-hdr">{modelOption.name}</p>
-                {#each modelOption.values as v (v.value)}
-                  {@const active = !modelUnpicked && v.value === modelOption.value}
-                  <button
-                    class="pop-item"
-                    class:checked={active}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    disabled={optionBusy}
-                    onclick={() => {
-                      closeModelMenu(true);
-                      void pickOptionValue(modelOption.id, v.value);
-                    }}
-                  >
-                    <span class="pop-text">
-                      <span class="pop-name">{cleanOptName(v.name)}</span>
-                      {#if v.about}<span class="pop-about">{v.about}</span>{/if}
-                    </span>
-                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
-                  </button>
-                {/each}
-              {/if}
-
-              {#if effortOption && effortOption.values.length > 0}
-                <p class="pop-hdr pop-hdr-sep">{effortOption.name}</p>
-                {#each effortOption.values as ev (ev.value)}
-                  {@const active = ev.value === effortOption.value}
-                  <button
-                    class="pop-item"
-                    class:checked={active}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    disabled={optionBusy}
-                    onclick={() => {
-                      closeModelMenu(true);
-                      void pickOptionValue(effortOption.id, ev.value);
-                    }}
-                  >
-                    <span class="pop-text">
-                      <span class="pop-name">{cleanOptName(ev.name)}</span>
-                      {#if ev.about}<span class="pop-about">{ev.about}</span>{/if}
-                    </span>
-                    <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
-                  </button>
-                {/each}
-              {/if}
-
-              {#if !modelOption && !effortOption}
-                {#if thread.status === "starting"}
-                  <p class="pop-empty">Loading models…</p>
-                {:else if thread.met}
-                  <p class="pop-empty">No model options reported by {activeAgentLabel}.</p>
-                {:else}
-                  <p class="pop-empty">{activeAgentLabel} hasn't started for this thread yet. Models load after your first reply here.</p>
-                  <button
-                    class="pop-item"
-                    type="button"
-                    role="menuitem"
-                    disabled={loadModelsBusy || optionBusy}
-                    onclick={() => void loadModelsForThread()}
-                  >
-                    <i aria-hidden="true" class="codicon codicon-{loadModelsBusy ? 'loading codicon-modifier-spin' : 'sync'} pop-lead"></i>
-                    <span class="pop-text">
-                      <span class="pop-name">{loadModelsBusy ? "Loading models…" : "Load models"}</span>
-                    </span>
-                  </button>
-                {/if}
-              {/if}
-
-              <button
-                class="pop-item pop-last"
-                type="button"
-                role="menuitem"
-                onclick={() => {
-                  showModelMenu = false;
-                  showAgentSheet = true;
-                }}
-              >
-                <i aria-hidden="true" class="codicon codicon-hubot pop-lead"></i>
-                <span class="pop-text">
-                  <span class="pop-name">Switch agent (new thread)…</span>
-                </span>
-              </button>
-            </div>
-          {/if}
-        </div>
-
-        {@render guardControl()}
       </div>
     </form>
   {:else}
@@ -4771,7 +4767,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     background: var(--panel);
     padding-top: var(--safe-t);
     padding-right: var(--safe-r);
@@ -5252,7 +5248,7 @@
     position: fixed;
     inset: 0;
     width: 100vw;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     max-width: none;
     max-height: none;
     margin: 0;
@@ -6228,14 +6224,6 @@
     }
   }
 
-  .composer-set {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding-top: 6px;
-  }
-
   .set-models {
     display: flex;
     align-items: center;
@@ -6301,8 +6289,11 @@
     white-space: nowrap;
   }
 
+  /* Where there is little room, the model's name stays longest. */
   .set-opt-eff {
-    flex: none;
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
     color: var(--ink-3);
     font-weight: 400;
     white-space: nowrap;
@@ -6324,7 +6315,7 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     width: min(310px, calc(100vw - 16px));
-    max-height: calc(100dvh - 200px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 200px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-block: 4px;
@@ -6339,11 +6330,15 @@
   }
 
   .model-pop {
-    left: 8px;
+    left: -1px;
   }
 
   .guard-pop {
     right: 8px;
+  }
+
+  .composer-box .guard-pop {
+    right: -1px;
   }
 
   .pop-hdr {
@@ -6689,7 +6684,7 @@
     bottom: calc(100% + 6px);
     z-index: 31;
     min-width: 224px;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -6707,7 +6702,7 @@
     right: 0;
     bottom: calc(100% + 6px);
     z-index: 31;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -6828,7 +6823,7 @@
     right: 0;
     bottom: calc(100% + 6px);
     z-index: 31;
-    max-height: calc(100dvh - 160px - var(--safe-t) - var(--safe-b));
+    max-height: calc(var(--app-h, 100dvh) - 160px - var(--safe-t) - var(--safe-b));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 4px 0;
@@ -7317,7 +7312,7 @@
   .plus-menu,
   .slash-menu,
   .at-menu {
-    max-height: min(440px, calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
+    max-height: min(440px, calc(var(--app-h, 100dvh) - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
   }
 
   @media (max-height: 560px) {
@@ -7392,8 +7387,9 @@
   }
 
   @media (min-width: 800px) {
-    .model-pop { left: max(8px, calc((100% - 784px) / 2)); }
     .guard-pop { right: max(8px, calc((100% - 784px) / 2)); }
+    .model-pop { left: auto; } /* where its button is */
+    .composer-box .guard-pop { right: 52px; } /* beside the button to send */
     .stream { scrollbar-gutter: stable both-edges; } /* the column stays where it is when the bar comes */
     .composer-err, .attach-err, .attach-strip, .file-strip, .queue { margin-right: max(8px, calc((100% - 784px) / 2)); margin-left: max(8px, calc((100% - 784px) / 2)); }
     .stream { padding-right: max(0px, calc((100% - 784px) / 2 - 9px)); padding-left: max(11px, calc((100% - 760px) / 2 - 9px)); } /* 9px is the bar */

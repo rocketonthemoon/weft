@@ -53,7 +53,7 @@
   let offBack: (() => void) | undefined;
   $effect(() => {
     if (!nested) return;
-    offBack = layer(() => onback?.(), () => beside);
+    offBack = layer(() => onback?.(), () => true, sheet);
     return () => offBack?.();
   });
 
@@ -102,7 +102,7 @@
       node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
       node.querySelector<HTMLElement>("button:not(:disabled)");
     first?.focus();
-    const off = layer(() => (onback ?? onclose)(), () => beside);
+    const off = layer(() => (onback ?? onclose)(), () => true, node);
     return () => {
       offBack?.();
       off();
@@ -134,13 +134,6 @@
   oncancel={(e) => {
     e.preventDefault();
     (onback ?? onclose)();
-  }}
-  onkeydown={(e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      (onback ?? onclose)();
-    }
   }}
 >
   <div class="sheet-body">
@@ -186,8 +179,8 @@
     overflow: hidden;
   }
 
-  .mid { inset: 0; max-width: 480px; max-height: min(88dvh, 720px); margin: auto; border-bottom: 1px solid var(--line-2); }
-  .side { inset: 0 0 0 auto; width: var(--beside); max-width: none; height: 100dvh; max-height: none; margin: 0; border-width: 0 0 0 1px; }
+  .mid { inset: 0 0 calc(100dvh - var(--app-h, 100dvh)) 0; max-width: 480px; max-height: min(var(--app-h, 100dvh) * 0.88, 720px); margin: auto; border-bottom: 1px solid var(--line-2); }
+  .side { inset: 0 0 0 auto; width: var(--beside); max-width: none; height: var(--app-h, 100dvh); max-height: none; margin: 0; border-width: 0 0 0 1px; }
   .side .sheet-body { height: 100%; max-height: none; padding-top: var(--safe-t); }
   .side .sheet-head { min-height: 54px; border-bottom: 1px solid var(--line); }
 
