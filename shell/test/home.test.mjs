@@ -162,6 +162,10 @@ test("a view's own button, the menu and the title bar shut and open the panes", 
   assert.equal(await win.locator(".weft > aside").isVisible(), true);
   await menu("Left Pane");
   await until(async () => !(await win.locator(".weft > aside").isVisible()), "the menu shuts the left pane");
+  // The title has one line there, not that of the edge and that of nav side by side. On Windows it has none.
+  const lined = (part) => win.locator(`.weft > ${part}`).evaluate((e) => getComputedStyle(e, "::before").display !== "none");
+  assert.equal(await lined(".edge.up"), false);
+  assert.equal(await lined("nav"), process.platform === "linux");
   await button("Left pane").click();
   assert.equal(await win.locator(".weft > aside").isVisible(), true);
   await menu("Right Pane");

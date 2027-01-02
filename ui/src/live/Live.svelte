@@ -3121,7 +3121,7 @@
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave use:strips bind:this={cloth} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
   <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -3475,7 +3475,9 @@
   .edge.up::before, .right::before, nav::before { content: ""; position: absolute; top: 0; left: 0; width: 13px; height: 36px; background: var(--seam-down); pointer-events: none; }
   .right::before { top: -36px; }
   nav::before { top: -36px; left: 42px; }
-  .mac nav::before, .mac .edge.bare::before { display: none; } /* there the window has its own buttons */
+  .edge.bare::before { display: none; } /* with the left pane shut, the line of nav is already there, 2 px beside it */
+  .mac nav::before { display: none; } /* there the window has its own buttons */
+  .win :is(nav, .edge.up, .right)::before { display: none; } /* there the title lies under a menu bar, where the lines end in nothing */
   .edge.joint::after { content: ""; position: absolute; left: 3px; right: 0; bottom: calc(13px + var(--down)); height: 13px; background: var(--seam-across); animation: joins 0.1s 0.14s backwards; }
   @keyframes joins { from { opacity: 0; } }
   .edge:not(.up).joint::after { left: 0; right: 3px; }
