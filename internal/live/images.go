@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
 
 const (
@@ -107,7 +108,7 @@ func (s *Server) imageRoutes() {
 			return
 		}
 		defer func() { _ = root.Close() }()
-		f, err := root.Open(filepath.FromSlash(name))
+		f, err := safe.Open(root, filepath.FromSlash(name))
 		if err != nil {
 			http.NotFound(w, r)
 			return

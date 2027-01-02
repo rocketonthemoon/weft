@@ -512,6 +512,33 @@ test("a form that the agent asks is answered on the phone, and a new right reach
   await idle();
 }));
 
+test("the phone shows all that a yes would allow, and leaves what it can't show to the computer", () => withPhone("prompt", async (phone) => {
+  await idle();
+  const thread = phone.locator(".row-title").first(), card = phone.locator(".gate-card").last();
+  const shoot = async (name) => { if (process.env.WEFT_SHOTS) await phone.screenshot({ path: `${process.env.WEFT_SHOTS}/${name}.png`, scale: "device" }); };
+  await say("pretend npm test");
+  await card.or(thread).first().waitFor();
+  if (!(await card.count())) await thread.click();
+  await card.getByText("npm test", { exact: true }).waitFor();
+  await card.getByText(/^With/).getByText(/NODE_OPTIONS.*--require \.\/x\.js/).waitFor();
+  await card.getByText(/^In/).getByText(/elsewhere/).waitFor();
+  await card.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await shoot("phone-environment");
+  await card.getByRole("button", { name: "Reject", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await idle();
+
+  await say("pretend DB_TOKEN= ./evil.sh");
+  await card.getByText("DB_TOKEN= [REDACTED]", { exact: true }).waitFor();
+  await card.getByText(/Allow it on your computer/).waitFor();
+  assert.equal(await card.getByRole("button", { name: /^Allow/ }).count(), 0);
+  await shoot("phone-hidden");
+  await win.locator(".cards.asks").getByText("./evil.sh").first().waitFor();
+  await card.getByRole("button", { name: "Reject", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await idle();
+}));
+
 test("holding a message that waits on the phone shows what can be done with it", () => withPhone("prompt", async (phone) => {
   await idle();
   await say("wait");

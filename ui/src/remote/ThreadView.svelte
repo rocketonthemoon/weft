@@ -1934,19 +1934,10 @@
     return "May it do this?";
   }
 
+  /** What can be answered here. Only the kind of a choice says what it does, never its name. */
   function safeChoices(gate: RemoteGate) {
-    const raw = (gate.choices ?? []).filter(
-      (c) =>
-        c.kind !== "allow_always" &&
-        c.kind !== "allow_all" &&
-        c.kind !== "reject_always" &&
-        !String(c.id).includes("always") &&
-        !/allow\s+always/i.test(c.name),
-    );
-    const reject = raw.find((c) => c.kind.startsWith("reject") || /reject|deny/i.test(c.name));
-    const once = raw.filter((c) => c.kind === "allow_once");
-    const named = raw.find((c) => c !== reject && /allow|proceed/i.test(c.name));
-    return { rejectChoice: reject, allowChoices: once.length ? once : named ? [named] : [] }; // only what the computer offers can be answered
+    const all = gate.choices ?? [];
+    return { rejectChoice: all.find((c) => c.kind === "reject_once"), allowChoices: all.filter((c) => c.kind === "allow_once") };
   }
 
   function questionOptions(gate: RemoteGate): { id: string; label: string; nonce?: string }[] {
@@ -2418,6 +2409,7 @@
 
   function inlineDiffPreview(
     hunks?: { oldLine?: number; newLine?: number; lines?: { op: string; text: string }[] }[],
+    maxPreview = 10,
   ): { lines: InlineDiffLine[]; total: number; hidden: number } {
     const all: InlineDiffLine[] = [];
     const list = hunks ?? [];
@@ -2436,7 +2428,6 @@
         all.push({ kind, op, text: ln.text || " " });
       }
     }
-    const maxPreview = 10;
     const lines = all.slice(0, maxPreview);
     const hidden = all.slice(maxPreview).filter((l) => l.kind !== "hunk").length;
     return { lines, total: all.filter((l) => l.kind !== "hunk").length, hidden };
@@ -3039,12 +3030,20 @@
           {#if gate.text}
             <div class="gate-shows"><Says text={gate.text} /></div>
           {/if}
-          {#if gate.command || gate.path || (!gate.text && (gate.words || gate.title))}
+          {#each gate.diffs ?? [] as d, i (i)}
+            <div class="gate-diff mono">
+              <p><span>{d.path}</span>{#if d.plus}<span class="idiff-add">+{d.plus}</span>{/if}{#if d.minus}<span class="idiff-del">−{d.minus}</span>{/if}</p>
+              {#each inlineDiffPreview(d.hunks, Infinity).lines as ln, li (li)}
+                <span class="idiff-line {ln.kind}"><span class="idiff-op">{ln.op}</span><span class="idiff-txt">{ln.text}</span></span>
+              {/each}
+            </div>
+          {/each}
+          {#if gate.command || (!gate.diffs?.length && (gate.path || (!gate.text && (gate.words || gate.title))))}
             <div class="gate-target mono">
               {#if gate.command}
                 <pre>{gate.command}</pre>
               {:else if gate.path}
-                <pre>{gate.path}</pre>
+                <pre>{(gate.paths ?? [gate.path]).join("\n")}</pre>
               {:else}
                 <pre>{gate.words || gate.title}</pre>
               {/if}
@@ -3056,6 +3055,9 @@
           {/if}
           {#if gate.dir}
             <p class="gate-meta">In <code class="mono">{gate.dir}</code></p>
+          {/if}
+          {#if gate.more}
+            <p class="gate-meta">With <code class="mono">{gate.more}</code></p>
           {/if}
           {#if gate.why}
             <p class="gate-meta"><Linked text={gate.why} /></p>
@@ -3069,7 +3071,7 @@
                 disabled={!canApprove || busy}
                 onclick={() => handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
               >
-                {gate.text ? rejectChoice.name : "Reject"}
+                {rejectChoice.name}
               </button>
             {/if}
             {#each allowChoices as allowChoice (allowChoice.id)}
@@ -3079,11 +3081,13 @@
                 disabled={!canApprove || busy}
                 onclick={() => handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
               >
-                {gate.text || allowChoices.length > 1 ? allowChoice.name : "Allow once"}
+                {allowChoice.name === "Allow" ? "Allow once" : allowChoice.name}
               </button>
             {/each}
           </div>
-          {#if !rejectChoice && !allowChoices.length}<p class="gate-ro">Answer this on your computer.</p>{/if}
+          {#if gate.hidden}
+            <p class="gate-ro">A part of this can't be shown here: it may hold a secret, or is too long. Allow it on your computer.</p>
+          {:else if !rejectChoice && !allowChoices.length}<p class="gate-ro">Answer this on your computer.</p>{/if}
 
           {#if !canApprove}
             <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
@@ -3931,7 +3935,7 @@
         {/if}
         <i aria-hidden="true" class="codicon codicon-chevron-right chev"></i>
       </button>
-      {@render diffsOf(t)}
+      {#if !gates.some((g) => g.entryId === entry.id && g.diffs?.length)}{@render diffsOf(t)}{/if}
     </div>
   {/if}
 {/snippet}
@@ -5644,8 +5648,12 @@
     border-radius: 2px;
     padding: 10px 12px;
     overflow-x: auto;
-    max-height: 200px;
   }
+  /* All of it stands there, above the buttons: nothing that one allows is out of sight. */
+  .gate-diff { margin: 8px 0; border: 1px solid var(--edge-2); background: var(--well); font-size: 12px; line-height: 18px; }
+  .gate-diff p { display: flex; gap: 8px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--edge-2); color: var(--ink-hi); }
+  .gate-diff p > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .gate-diff .idiff-txt { min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
 
   .gate-target pre {
     margin: 0;

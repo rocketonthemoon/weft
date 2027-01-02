@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -191,7 +192,7 @@ func iconKind(b []byte) string {
 }
 
 var (
-	linkTag  = regexp.MustCompile(`(?is)<link\s[^>]{1,1000}>`)
+	linkTag  = regexp.MustCompile(`(?is)<link\s[^<>]{1,1000}>`)
 	linkRel  = regexp.MustCompile(`(?is)\srel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 	linkHref = regexp.MustCompile(`(?is)\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
@@ -291,6 +292,12 @@ func (c *siteIcons) of(ctx context.Context, host string) ([]byte, string, error)
 
 var webAddress = regexp.MustCompile(`https?://[^\s"'<>()\[\]\\/?#]+`)
 
+// odd says whether a name could carry something to the one who owns the end of it: it has a very long part, or very many.
+func odd(host string) bool {
+	parts := strings.Split(host, ".")
+	return len(parts) > 5 || slices.ContainsFunc(parts, func(p string) bool { return len(p) > 30 })
+}
+
 // sitesOf are the sites that a step of the agent found or read.
 func sitesOf(t *agent.Tool, add func(host string)) {
 	if t == nil || t.Status != "completed" || t.Weft != "web" && (t.Weft != "" || t.Kind != "fetch") {
@@ -301,16 +308,21 @@ func sitesOf(t *agent.Tool, add func(host string)) {
 		Pages              []string
 	}
 	_ = json.Unmarshal(t.Input, &in)
-	asked := strings.ToLower(in.Search + " " + in.Query)
+	// All that the agent wrote, in whichever field, and without the ways in which JSON can spell a sign.
+	var all any
+	_ = json.Unmarshal(t.Input, &all)
+	plain, _ := json.Marshal(all)
+	wrote := strings.ToLower(string(plain))
+	searched := strings.TrimSpace(in.Search+in.Query) != ""
 	take := func(s string) {
 		for _, a := range webAddress.FindAllString(s, 1000) {
 			// What the agent wrote into its search is not what the search found, even if the answer repeats it: nobody was asked about that site.
-			if host, err := webHost(a); err == nil && !strings.Contains(asked, host) {
+			if host, err := webHost(a); err == nil && (!searched || !strings.Contains(wrote, host) && !odd(host)) {
 				add(host)
 			}
 		}
 	}
-	if strings.TrimSpace(asked) != "" {
+	if searched {
 		take(t.Output)
 		return
 	}

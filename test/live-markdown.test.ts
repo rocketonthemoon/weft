@@ -395,3 +395,11 @@ test("what leads to this computer is a link only here", () => {
   assert.equal(reaches("http://[::1]:3000/", "192.168.1.4"), false);
   assert.equal(reaches("https://a.example", "harbor.tail1.ts.net"), true);
 });
+
+test("a text that is made to take long does not", () => {
+  const began = performance.now();
+  inline("![".repeat(40_000));
+  inline("**".repeat(4_000));
+  assert.equal(parseMermaid(`sequenceDiagram\nA->>B${" :".repeat(40_000)}`), null);
+  assert.ok(performance.now() - began < 800);
+});

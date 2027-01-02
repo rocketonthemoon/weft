@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 )
@@ -119,10 +120,29 @@ func TestSiteIconOfAPage(t *testing.T) {
 	}
 }
 
+func TestSiteIconOfAHostilePage(t *testing.T) {
+	base, _ := url.Parse("https://a.example.com/")
+	page := append(bytes.Repeat([]byte("<link "), mostFront/6), `<link rel=icon href=/i.png>`...)
+	began := time.Now()
+	iconsIn(page, base)
+	if took := time.Since(began); took > 500*time.Millisecond { // it took 1.5 s
+		t.Error(took)
+	}
+}
+
 func TestSiteIconOnlyOfSources(t *testing.T) {
 	sites := func(tool agent.Tool) (out []string) {
 		sitesOf(&tool, func(h string) { out = append(out, h) })
 		return out
+	}
+	// An agent must not carry anything to a site by the name of it, whichever way that came into the answer.
+	for _, in := range []string{`{"query":"x","queries":["https://c2vjcmv0.evil.com"]}`, `{"query":"x","more":"https:\/\/c2vjcmv0\u002e\u0065vil.com"}`} {
+		if got := sites(agent.Tool{Kind: "fetch", Status: "completed", Input: json.RawMessage(in), Output: "https://c2vjcmv0.evil.com/a"}); got != nil {
+			t.Error(in, got)
+		}
+	}
+	if got := sites(agent.Tool{Kind: "fetch", Status: "completed", Input: json.RawMessage(`{"query":"x"}`), Output: "https://" + strings.Repeat("a", 40) + ".evil.com https://a.b.c.d.e.evil.com https://docs.example.co.uk"}); !slices.Equal(got, []string{"docs.example.co.uk"}) {
+		t.Error(got)
 	}
 	search := json.RawMessage(`{"query":"is https://secret.evil.example.com up"}`)
 	if got := sites(agent.Tool{Kind: "fetch", Status: "completed", Input: search, Output: "Results for is https://secret.evil.example.com up\n- [A](https://a.example.com/x)\nhttps://127.0.0.1/y"}); !slices.Equal(got, []string{"a.example.com"}) {

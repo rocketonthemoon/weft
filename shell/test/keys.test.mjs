@@ -125,15 +125,18 @@ test("Ctrl+J opens the terminal ready to type, and shuts it", async () => {
 });
 
 test("the menus of the agent work like all others", async () => {
-  // The threads stand beside the agent and stay there. Escape goes back to the message, and their button puts them away.
   await button("Threads").focus();
   await press("Enter");
-  await until(() => win.evaluate(() => !!document.activeElement.closest(".right .column")), "the threads have the keyboard");
+  await until(() => win.evaluate(() => !!document.activeElement.closest(".right .column, .agent .menu")), "the threads have the keyboard");
+  const beside = await win.locator(".right .column").count();
   await press("Escape");
-  await until(() => win.evaluate(() => !!document.activeElement.closest(".composer")), "the message has it");
-  await button("Threads").focus();
-  await press("Enter");
-  await until(async () => (await on()) === "Threads" && !(await win.locator(".right .column").count()), "the button has it back");
+  if (beside) {
+    // The threads stand beside the agent and stay there. Escape goes back to the message, and their button puts them away.
+    await until(() => win.evaluate(() => !!document.activeElement.closest(".composer")), "the message has it");
+    await button("Threads").focus();
+    await press("Enter");
+  } // In a narrow window, such as on a small test machine, they are a menu like all others.
+  await until(async () => (await on()) === "Threads" && !(await win.locator(".right .column, .agent .menu").count()), "the button has it back");
   await button("More").focus();
   await press("Enter");
   await until(() => win.evaluate(() => !!document.activeElement.closest(".menu")), "More has the keyboard");

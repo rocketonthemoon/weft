@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { LIST, openThreads, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
@@ -77,6 +77,19 @@ before(async () => {
   await win.locator("iframe").first().waitFor();
   await until(async () => (await page()).evaluate(() => !!document.querySelector(".far")), "the page is there");
   await win.locator("iframe").nth(1).waitFor(); // the page that it links to
+});
+// A test that fails says what weft showed then: the next ones start from there.
+afterEach(async (t) => {
+  if (t.passed) return;
+  const shown = await win.evaluate(() => ({
+    size: [innerWidth, innerHeight],
+    top: document.querySelector("header")?.innerText,
+    right: document.querySelector(".weft > .right")?.innerText.slice(-600) ?? "no right pane",
+    chosen: [...document.querySelectorAll('[aria-selected="true"], [aria-pressed="true"]')].map((e) => e.getAttribute("aria-label") || e.textContent),
+    dialogs: [...document.querySelectorAll("dialog[open], [role=dialog]")].map((e) => e.innerText.slice(0, 200)),
+    keyboard: document.activeElement?.outerHTML.slice(0, 200),
+  })).catch((e) => e.message);
+  console.log(`weft showed ${JSON.stringify(shown)}`);
 });
 after(async () => {
   await shut(weft, path.join(tmp, "state"));

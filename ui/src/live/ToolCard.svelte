@@ -155,6 +155,8 @@
       still();
     };
   });
+  /** A name with the characters in it that can't be seen, or that turn the others around. */
+  const seen = (name: string) => name.replace(/[\p{Cc}\p{Cf}\u2028\u2029\u115f\u1160\u3164\uffa0]/gu, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 </script>
 
 {#snippet box(what: string, text: string)}
@@ -217,7 +219,7 @@
     <div class="who"><State is="asks" /><h3>{by} asks you</h3></div>
     {#if may || tool.choices.some((c) => c.kind.startsWith("reject"))}<span class="may">{may ?? { execute: "May it run this command?", ...(tool.command ? { other: "May it run this command?" } : {}), edit: "May it change this file?", delete: "May it delete this?", move: "May it move this?", fetch: "May it read this page?", ...(plan ? { switch_mode: "May it begin with this plan?" } : {}) }[tool.kind] ?? "May it do this?"}</span>{:else}<span class="may"></span>{/if}
     {#each tool.diffs ?? [] as d, i (i)}
-      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{d.path}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
+      <div class="card"><button class="head" title={d.path} disabled><i aria-hidden="true" class="codicon codicon-edit"></i><span class="name mono whole">{seen(d.path)}</span><span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}</button>
         <!-- The lines of a design are long, so here are only those that change. -->
         <div class="more">{#each d.hunks as h, j (j)}<DiffLines hunk={isDesign(d.path) ? { ...h, lines: h.lines.filter((l) => l.op.trim()) } : h} wrap={isDesign(d.path)} />{/each}</div></div>
     {:else}

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +110,7 @@ type Manager struct {
 	pending     map[string]*pendingRequest
 	clients     map[*wsClient]struct{}
 	revokeGen   map[string]uint64
+	prunedAt    time.Time // when old nonces were last deleted
 	idempotency map[string]*idempotencyEntry
 	pairIPRate  map[string]ipRateWindow
 	lastTouch   map[string]int64
@@ -1292,7 +1294,9 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.pairing == nil {
 		m.mu.Unlock()
-		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
+		if m.allowPairIPAttempt(r.RemoteAddr) { // else anybody in the tailnet could fill the disk with this
+			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
+		}
 		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on your computer.")
 		return
 	}
@@ -1456,9 +1460,19 @@ func (m *Manager) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (m *Manager) mintGateNonces(ctx context.Context, deviceID string, gates []GateView) ([]GateView, error) {
+func (m *Manager) mintGateNonces(ctx context.Context, dev store.RemoteDevice, gates []GateView) ([]GateView, error) {
+	deviceID, answers := dev.ID, ScopeAllows(dev.Scope, ScopeApprove) // one that only reads needs no nonce
 	out := make([]GateView, 0, len(gates))
 	now := m.now()
+	m.mu.Lock()
+	old := now.Sub(m.prunedAt) >= time.Hour
+	if old {
+		m.prunedAt = now
+	}
+	m.mu.Unlock()
+	if old && m.cfg.Store != nil {
+		_ = m.cfg.Store.PruneRemoteNonces(ctx, now.Add(-time.Hour).UnixMilli())
+	}
 	exp := now.Add(NonceTTL).UnixMilli()
 	for _, g := range gates {
 		if g.Forbidden {
@@ -1470,6 +1484,10 @@ func (m *Manager) mintGateNonces(ctx context.Context, deviceID string, gates []G
 		choices := make([]GateChoice, 0, len(g.Choices))
 		for _, c := range g.Choices {
 			if IsChoiceForbidden(c.Kind) || IsChoiceForbidden(c.ID) {
+				continue
+			}
+			if !answers {
+				choices = append(choices, c)
 				continue
 			}
 			nonce, _, err := GenerateToken()
@@ -1526,7 +1544,7 @@ func (m *Manager) handleState(w http.ResponseWriter, r *http.Request) {
 		st.PendingGates[i].Command, _ = RedactText(st.PendingGates[i].Command, redact)
 		st.PendingGates[i].Action, _ = RedactText(st.PendingGates[i].Action, redact)
 	}
-	st.PendingGates, err = m.mintGateNonces(r.Context(), dev.ID, st.PendingGates)
+	st.PendingGates, err = m.mintGateNonces(r.Context(), dev, st.PendingGates)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
 		return
@@ -1587,7 +1605,7 @@ func (m *Manager) handleThread(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	detail.Gates, err = m.mintGateNonces(r.Context(), dev.ID, detail.Gates)
+	detail.Gates, err = m.mintGateNonces(r.Context(), dev, detail.Gates)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Failed to mint nonces.")
 		return
@@ -1750,6 +1768,12 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 	if gate.WordsSHA256 != rec.WordsSHA256 {
 		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "prompt hash mismatch (TOCTOU)")
 		writeErr(w, http.StatusConflict, "The pending request changed before your answer arrived.")
+		return
+	}
+
+	if !slices.ContainsFunc(gate.Choices, func(c GateChoice) bool { return c.ID == rec.ChoiceID }) {
+		m.audit.Record(r.Context(), dev.Label, "gate/answer", rec.ThreadID, "denied", "not offered here")
+		writeErr(w, http.StatusConflict, "This can only be answered on your computer.")
 		return
 	}
 
@@ -2220,10 +2244,11 @@ func sniffPrefix(r io.Reader, n int) ([]byte, error) {
 }
 
 func (m *Manager) handleFileRaw(w http.ResponseWriter, r *http.Request) {
-	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
 		return
 	}
+	w = m.guard(w, dev)
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 	rawPath := r.URL.Query().Get("path")
 	download := r.URL.Query().Get("download") == "1"
@@ -2367,10 +2392,11 @@ func (m *Manager) sendFile(w http.ResponseWriter, of OpenedFile, head []byte, te
 }
 
 func (m *Manager) handleFileDoc(w http.ResponseWriter, r *http.Request) {
-	_, ok := m.authDevice(w, r, ScopeRead, false, false)
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
 	if !ok {
 		return
 	}
+	w = m.guard(w, dev)
 	threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 	rawPath := r.URL.Query().Get("path")
 	download := r.URL.Query().Get("download") == "1"

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rocketonthemoon/weft/internal/store"
 )
 
 // FileAbout is what a card says of a file before anybody opens it.
@@ -28,6 +30,31 @@ func (p patient) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 func (p patient) Write(b []byte) (int, error) {
 	_ = http.NewResponseController(p.ResponseWriter).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 	return p.ResponseWriter.Write(b)
+}
+
+// guarded ends what is being sent to a device once its access is taken back, or all remote access is locked.
+type guarded struct {
+	http.ResponseWriter
+	m   *Manager
+	dev string
+	gen uint64
+}
+
+func (m *Manager) guard(w http.ResponseWriter, dev store.RemoteDevice) http.ResponseWriter {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return guarded{w, m, dev.ID, m.revokeGen[dev.ID]}
+}
+
+func (g guarded) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+func (g guarded) Write(b []byte) (int, error) {
+	g.m.mu.Lock()
+	over := g.m.locked || g.m.revokeGen[g.dev] != g.gen
+	g.m.mu.Unlock()
+	if over {
+		return 0, ErrForbiddenAction
+	}
+	return g.ResponseWriter.Write(b)
 }
 
 // MediaType names a picture or a film by its first bytes, or is "" for what is not shown.
@@ -125,7 +152,8 @@ func WriteHandedErr(w http.ResponseWriter, err error) {
 }
 
 func (m *Manager) handleThreadFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := m.authDevice(w, r, ScopeRead, false, false); !ok {
+	dev, ok := m.authDevice(w, r, ScopeRead, false, false)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -145,5 +173,5 @@ func (m *Manager) handleThreadFile(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	redact := m.prefs.RedactSecrets
 	m.mu.Unlock()
-	ServeHanded(w, r, of, redact)
+	ServeHanded(m.guard(w, dev), r, of, redact)
 }

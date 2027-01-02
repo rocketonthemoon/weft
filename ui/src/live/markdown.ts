@@ -95,6 +95,7 @@ function words(s: string, re = inText): Linked[] {
 export const linked = (s: string) => words(s, inAny);
 
 export function inline(s: string): Inline[] {
+  if (s.length > 10_000) return words(s); // nobody writes that, and to look for signs in it takes very long
   const out: Inline[] = [];
   const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(\s*(?:<([^>\s]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
   let at = 0;
@@ -354,7 +355,7 @@ function measureLabel(label: string, shape: MermaidNodeShape): { w: number; h: n
 /** Pure, zero-dependency parser for safe inline SVG rendering of common Mermaid diagrams. Never returns HTML. */
 export function parseMermaid(source: string): MermaidDiagram | null {
   const lines = source.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("%%"));
-  if (!lines.length) return null;
+  if (!lines.length || lines.some((l) => l.length > 1000)) return null;
   const head = lines[0];
 
   if (/^sequenceDiagram\b/i.test(head)) {

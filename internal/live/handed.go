@@ -10,6 +10,7 @@ import (
 
 	"github.com/rocketonthemoon/weft/internal/agent"
 	"github.com/rocketonthemoon/weft/internal/remote"
+	"github.com/rocketonthemoon/weft/internal/safe"
 )
 
 // openHanded opens a file that an agent handed over. Only the step says which file it is. It lies in the project, in the
@@ -63,7 +64,7 @@ func (s *Server) openHanded(ctx context.Context, ss *session, threadID string, e
 		if err != nil {
 			continue
 		}
-		f, err := root.Open(rel)
+		f, err := safe.Open(root, rel)
 		if err != nil {
 			_ = root.Close()
 			return remote.OpenedFile{}, err
