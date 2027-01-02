@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.6.3 — January 2027
+
+### Agents
+- **Sources (`#342`):** A web search says what it searched for, and the answer shows its sources with the logo of each site. Your computer gets the logos from the sites themselves.
+- **Pictures and films (`#342`):** What an agent hands over opens in weft's own viewer and player: in a tab on the desktop, from below on a phone, and beside the thread on a wide page.
+- **Threads in one list (`#342`):** They stand beside the agent, with a search.
+- **Links (`#342`):** Links in messages, answers, questions and output can be opened. The desktop opens them in your own browser.
+- **Steps (`#341`):** A step says what the command is for, and one that was refused reads "Did not run".
+
+### Phone
+- **Questions with choices (`#341`):** An agent's form can be answered on the phone.
+- **What runs (`#341`):** Subagents show how many still run and what each one does, with a way to stop it. Commands in the background have a list of their own.
+- **Any screen (`#341`):** From 900 pixels the page is laid out for a computer, with the threads at the left and steps, changes and files beside the thread.
+- The message box stays above the keyboard (`#342`), and the button for the model shows its whole name (`#343`).
+
+### Security
+- **Approvals from a phone (`#342`):** What the phone can't show, it can't allow. A question shows the whole command, its environment, every path and every changed line. With a part hidden, it can only be rejected there.
+- **Paired phones (`#342`):** A phone can only choose modes known to be safe and only answer with what was offered. Secrets in titles and goals of threads are hidden. Locking or revoking a phone ends its running downloads.
+- **What an agent writes (`#342`):** Hidden characters are made visible, and crafted text no longer freezes the window. The web tab looks up a site's address each time.
+
+### Windows
+- **One bar at the top (`#339`):** The menus, the project's name and the window's buttons share one dark bar. The menus open with a click, or with `Alt`.
+
+### Fixed
+- Panes, lists and the thread keep their place and glide, on the desktop and the phone (`#342`).
+- Approvals and forms keep their content and buttons in sight in a small window (`#342`).
+- A model you chose stays chosen when the right pane is closed (`#341`).
+- A computer that does not answer is no longer shown as locked or not paired (`#341`).
+
 ## v0.6.2 — January 2027
 
 ### See what your agent does

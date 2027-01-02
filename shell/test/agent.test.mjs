@@ -446,6 +446,22 @@ test("the phone shows how far subagents are, and has a way back to the newest me
   if (!(await line.count())) await thread.click();
   await line.waitFor();
   await win.locator(".thread").getByRole("button", { name: "Started 2 subagents · 2 still running" }).waitFor();
+  // On the button under the text, the name of the model and how hard it thinks both stay whole, with the ring of the memory beside them.
+  const ring = phone.locator(".composer-left svg circle.in");
+  await ring.waitFor();
+  for (const width of [390, 360]) {
+    await phone.setViewportSize({ width, height: 844 });
+    const over = await phone.locator(".set-models .set-opt").evaluate((b) => {
+      b.querySelector(".set-opt-eff")?.remove();
+      const name = b.querySelector(".set-opt-label"), effort = name.cloneNode();
+      effort.classList.replace("set-opt-label", "set-opt-eff");
+      name.textContent = "Sonnet 5.6"; effort.textContent = "Default"; name.after(effort);
+      return [name, effort].map((n) => n.scrollWidth - n.clientWidth);
+    });
+    if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, `phone-button-${width}.png`) });
+    assert.deepEqual(over, [0, 0], `cut off at ${width}`);
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
   const end = phone.getByRole("button", { name: "Go to the newest message" }), stream = phone.locator("main.stream");
   assert.equal(await end.count(), 0, "at the end there is nowhere to go");
   await stream.hover();
@@ -1035,8 +1051,11 @@ test("with several agents, none is first until the person says so", async () => 
 test("a start that fails goes to the agent with its output", async () => {
   await say('say ```weft-run\\n[{"name":"Site","command":"echo missing thing && exit 3"}]\\n```');
   await win.getByRole("button", { name: "Look at these commands" }).click();
-  await win.locator(".card").getByRole("button", { name: "Run", exact: true }).click();
-  await win.getByRole("button", { name: "Let the agent fix it" }).click();
+  // weft takes no click on a card that has just moved under the pointer. Then one clicks again, as a person does.
+  const run = win.locator(".card").getByRole("button", { name: "Run", exact: true }), fix = win.getByRole("button", { name: "Let the agent fix it" });
+  await run.click();
+  await until(async () => { if (await fix.count()) return true; await run.click({ timeout: 1000 }).catch(() => {}); return false; }, "the start that fails is told");
+  await fix.click();
   const request = win.locator(".request", { hasText: "does not start" });
   await request.waitFor();
   await request.getByRole("button", { name: "Details" }).click();
