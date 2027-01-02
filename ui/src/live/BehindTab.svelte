@@ -3,7 +3,8 @@
   import { tick, untrack } from "svelte";
   import type { Agents } from "./agents.svelte.ts";
   import type { Entry } from "./agentTypes.ts";
-  import { how } from "./behind.ts";
+  import Coded from "./Coded.svelte";
+  import { how, nameOfTask } from "./behind.ts";
   import Says from "./Says.svelte";
   import State from "./State.svelte";
   import ToolCard from "./ToolCard.svelte";
@@ -14,7 +15,7 @@
   const going = $derived(is === "working");
   const by = $derived(agents.thread ? agents.nameOf(agents.thread) : "the agent");
   const command = $derived(e.sub ? "" : e.tool!.command || e.tool!.title);
-  const name = $derived(e.sub ? e.tool!.title : command.split("\n")[0]);
+  const name = $derived(nameOfTask(e));
 
   let now = $state(Date.now());
   $effect(() => {
@@ -78,10 +79,10 @@
 </script>
 
 <section aria-label={e.sub ? `Subagent ${name}` : `Command ${name}`}>
-  <div class="top"><State is={({ working: "working", asks: "asks", done: "done", failed: "failed", stopped: "loose" } as const)[is]} /><h2 class:mono={!e.sub} title={name}>{name}</h2><small class:bad={is === "failed"}>{says}</small>
+  <div class="top"><State is={({ working: "working", asks: "asks", done: "done", failed: "failed", stopped: "loose" } as const)[is]} /><h2 class:mono={!e.sub && !e.tool!.about} title={name}>{name}</h2><small class:bad={is === "failed"}>{says}</small>
     {#if going && e.sub?.canStop}<button class="stop" disabled={stopping} onclick={stop}>{stopping ? "Stopping" : "Stop"}</button>{/if}</div>
   {#if !e.sub}
-    <div class="cmd"><code>{command}</code><button class="icon" aria-label="Copy the command" title="Copy the command" onclick={() => copy(command)}><i aria-hidden="true" class="codicon codicon-copy"></i></button>{#if lines.length}<button class="icon" aria-label="Copy the output" title="Copy the output" onclick={() => copy(text)}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}</div>
+    <div class="cmd"><Coded text={command} /><button class="icon" aria-label="Copy the command" title="Copy the command" onclick={() => copy(command)}><i aria-hidden="true" class="codicon codicon-copy"></i></button>{#if lines.length}<button class="icon" aria-label="Copy the output" title="Copy the output" onclick={() => copy(text)}><i aria-hidden="true" class="codicon codicon-file-text"></i></button>{/if}</div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="out" role="region" aria-label="What it prints" tabindex="0" bind:this={box} onscroll={() => (atEnd = box!.scrollTop + box!.clientHeight > box!.scrollHeight - 24)}>
       {#if cut}<p class="none">Only the end shows. The rest is longer than weft keeps.</p>{/if}
@@ -117,7 +118,7 @@
   .stop:hover:enabled { border-color: var(--ink-hi); background: var(--hover); }
   .stop:disabled { color: var(--off); }
   .cmd { display: flex; align-items: flex-start; flex: none; gap: 2px; max-height: 120px; margin: 0 18px 12px; padding: 6px 6px 6px 12px; overflow: auto; background: var(--well); }
-  .cmd code { flex: 1; min-width: 0; padding: 3px 0; color: var(--ink-hi); font: 13px/19px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+  .cmd :global(code) { flex: 1; min-width: 0; padding: 3px 0; color: var(--ink-hi); font: 13px/19px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
   .icon { display: grid; flex: none; place-items: center; width: 25px; height: 25px; border-radius: 2px; color: var(--ink-3); }
   .icon:hover { background: var(--hover-2); color: var(--ink-hi); }
   .out, .talk { flex: 1; min-height: 0; padding: 0 18px 18px; overflow: auto; }

@@ -339,8 +339,11 @@ func (m *Manager) askPerson(ctx context.Context, t *thread, e *Entry) (id string
 	delete(t.asked, e.ID)
 	for _, o := range e.Tool.Choices {
 		if o.ID == id && strings.HasPrefix(o.Kind, "reject") {
-			e.Tool.Status = "rejected"
+			e.Tool.Status, e.Tool.Never = "rejected", true
 		}
+	}
+	if id == "" {
+		e.Tool.Never = true
 	}
 	e.Tool.Choices, e.Tool.Always = nil, ""
 	if len(t.asked) == 0 && t.head.Status == Asking {

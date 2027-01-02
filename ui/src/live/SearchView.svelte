@@ -147,7 +147,7 @@
   .field { display: flex; align-items: center; gap: 0; height: 28px; padding-right: 1px; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); }
   .field:focus-within { border-color: var(--ink-hi); }
   input { flex: 1; min-width: 0; height: 24px; padding: 0 5px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; user-select: text; }
-  .icon { display: grid; place-items: center; width: 20px; height: 22px; flex: none; border-radius: 2px; }
+  .icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   .icon.active { background: var(--blue); color: var(--on); }
   button:disabled { opacity: 0.4; cursor: default; }

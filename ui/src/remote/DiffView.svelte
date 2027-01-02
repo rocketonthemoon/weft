@@ -21,6 +21,7 @@
     threadId,
     threadTitle,
     initialFile = "",
+    beside = false,
     allowScreenshots,
     conn = "live",
     onback,
@@ -32,6 +33,8 @@
     threadId: string;
     threadTitle: string;
     initialFile?: string;
+    /** It stands beside the thread, not in its place. */
+    beside?: boolean;
     allowScreenshots: boolean;
     conn?: ConnState;
     onback: () => void;
@@ -154,9 +157,9 @@
         return;
       }
       if (err instanceof ApiError && err.status === 403) {
-        shotNote = "Screenshots are disabled on this computer. Enable them in Remote in Settings.";
+        shotNote = "Screenshots are disabled on your computer. Enable them in Settings › Remote.";
       } else if (err instanceof ApiError && err.status === 409) {
-        shotNote = "The weft desktop window is closed or hidden. Open it on this computer to capture a screenshot.";
+        shotNote = "The weft desktop window is closed or hidden. Open it on your computer to capture a screenshot.";
       } else {
         shotError = err instanceof Error ? err.message : "Could not capture screenshot.";
       }
@@ -176,25 +179,32 @@
 
 <div class="diff-view">
   <header class="top-bar">
-    <button class="icon-btn" type="button" aria-label="Back to thread" onclick={onback}>
-      <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
-    </button>
-    <div class="title-wrap">
-      <h1 title={threadTitle || "Thread"}>{threadTitle || "Thread"}</h1>
+    {#if !beside}
+      <button class="icon-btn" type="button" aria-label="Back to thread" onclick={onback}>
+        <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+      </button>
+    {/if}
+    <div class="title-wrap" class:beside>
+      <h1 title={threadTitle || "Thread"}>{beside ? "Changes" : threadTitle || "Thread"}</h1>
       {#if files.length}<p class="subtitle">{files.length} {files.length === 1 ? "file" : "files"} {@render counts(plus, minus)}</p>{/if}
     </div>
     {#if tab === "changes"}
       {#if files.length > 1}
-        <button class="icon-btn" type="button" aria-label="Go to a file" onclick={() => (choosing = true)}>
+        <button class="icon-btn" type="button" aria-label="Go to a file" title="Go to a file" onclick={() => (choosing = true)}>
           <i aria-hidden="true" class="codicon codicon-list-unordered"></i>
         </button>
       {/if}
-      <button class="icon-btn" type="button" aria-label="More" onclick={() => (more = true)}>
+      <button class="icon-btn" type="button" aria-label="More" title="More" onclick={() => (more = true)}>
         <i aria-hidden="true" class="codicon codicon-ellipsis"></i>
       </button>
     {:else}
-      <button class="icon-btn" type="button" aria-label="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
+      <button class="icon-btn" type="button" aria-label="Capture screenshot" title="Capture screenshot" onclick={fetchShot} disabled={shotLoading || !allowScreenshots}>
         <i aria-hidden="true" class="codicon codicon-device-camera"></i>
+      </button>
+    {/if}
+    {#if beside}
+      <button class="icon-btn" type="button" aria-label="Close" title="Close (Esc)" onclick={onback}>
+        <i aria-hidden="true" class="codicon codicon-close"></i>
       </button>
     {/if}
   </header>
@@ -287,11 +297,11 @@
         {#if !allowScreenshots && !shotUrl && !shotNote}
           <div class="notice">
             <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-            <span>Screenshots may be disabled on this computer. Enable them in Remote in Settings to capture the desktop window.</span>
+            <span>Screenshots are turned off on your computer. Turn them on there, in Settings › Remote.</span>
           </div>
         {/if}
 
-        <div class="shot-actions">
+        {#if allowScreenshots || shotUrl}<div class="shot-actions">
           <button class="btn btn-primary" type="button" onclick={fetchShot} disabled={shotLoading}>
             {#if shotLoading}
               <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -307,7 +317,7 @@
               <span>{shotZoom ? "Fit" : "Actual size"}</span>
             </button>
           {/if}
-        </div>
+        </div>{/if}
 
         {#if shotNote}
           <div class="notice" role="status">
@@ -396,6 +406,8 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
+
+  .title-wrap.beside { padding-left: 10px; }
 
   .title-wrap {
     flex: 1;
@@ -624,6 +636,7 @@
   .tok-str { color: #b7cca0; }
   .tok-num { color: #e0be9a; }
   .tok-com { color: #969693; }
+  .pline.add .tok-com, .pline.del .tok-com { color: #adada9; }
   .tok-type { color: #a5c6d4; }
 
   .pick {

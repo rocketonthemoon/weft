@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Where the person was in a thread that Changes took the place of. */
+  const places = new Map<string, number>();
+</script>
+
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
   import { setContext, untrack, tick } from "svelte";
@@ -7,7 +12,7 @@
   import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
-  import { gave, helps, input, now, requests, rows, step, together } from "../live/steps.ts";
+  import { gave, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -44,6 +49,12 @@
   } from "./api.ts";
   import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
+  import { fade } from "svelte/transition";
+  import { closes } from "./back.ts";
+  import { wide } from "./move.ts";
+  import WorkSheet from "./WorkSheet.svelte";
+  import ElicitationForm from "../live/ElicitationForm.svelte";
+  import StepSheet from "./StepSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageSheet from "./UsageSheet.svelte";
 
@@ -86,6 +97,8 @@
     allowScreenshots = false,
     conn = "live",
     threadError = "",
+    loading = false,
+    gone = false,
     draft = "",
     attachments = [],
     files = [],
@@ -97,13 +110,17 @@
     onAppendFiles,
     onRotateIdempotencyKey,
     onback,
-    ondiffs,
+    ondiffs: openDiffs,
+    oncloseDiffs,
+    news = 0,
+    newsAsks = false,
     onopenDrawer,
     onopenProjects,
     onnewThreadWithAgent,
     onlockRequest,
     onthreadUpdated,
     drawerOpen = false,
+    threadsShown = false,
     onrefresh,
     onlocked,
     onunauthorized,
@@ -122,6 +139,9 @@
     allowScreenshots?: boolean;
     conn?: ConnState;
     threadError?: string;
+    loading?: boolean;
+    /** It is not there any more. What was written can still be copied. */
+    gone?: boolean;
     draft?: string;
     attachments?: PendingAttachment[];
     files?: string[];
@@ -134,12 +154,18 @@
     onRotateIdempotencyKey?: (threadId: string) => void;
     onback: () => void;
     ondiffs: (filePath?: string) => void;
+    oncloseDiffs?: () => void;
+    /** How many notifications wait in the menu, and whether one of them asks. */
+    news?: number;
+    newsAsks?: boolean;
     onopenDrawer?: () => void;
     onopenProjects?: () => void;
     onnewThreadWithAgent?: (agentId: string) => void;
     onlockRequest?: () => void;
     onthreadUpdated?: (next: RemoteThreadSummary) => void;
     drawerOpen?: boolean;
+    /** The list of threads stands beside it. */
+    threadsShown?: boolean;
     onrefresh: () => void;
     onlocked: () => void;
     onunauthorized?: () => void;
@@ -514,16 +540,6 @@
     }
   }
 
-  async function copyPart(key: string, text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      copiedPart = key;
-      window.clearTimeout(copyPartTimer);
-      copyPartTimer = window.setTimeout(() => (copiedPart = ""), 1600);
-    } catch {
-      // clipboard unavailable
-    }
-  }
 
   function openLightbox(url: string, name: string, fallbackPath?: string) {
     lightboxZoom = false;
@@ -580,7 +596,8 @@
       },
     };
   }
-  let openTools = $state<Record<string, boolean>>({}); // steps, and the lines that hold several of them
+  /** What is open of the agent's steps: all those of a line in the thread, one of them (at), or one that is a line by itself. */
+  let steps = $state<{ line?: string; at?: number } | null>(null);
   // The same lines as in weft's window: several steps are one, and a turn ends with how long it took.
   const shown = $derived(rows(entries as unknown as Entry[]));
   /** The answer that a turn ended with: what was said last before its end. */
@@ -593,9 +610,6 @@
     }
     return undefined;
   }
-  let copiedPart = $state("");
-  let copyPartTimer: number | undefined;
-  let openThoughts = $state<Record<string, boolean>>({});
   let submittingGate = $state<Record<string, boolean>>({});
   let gateNotice = $state<Record<string, { text: string; isError: boolean }>>({});
   let gateSelected = $state<Record<string, string[]>>({});
@@ -618,24 +632,63 @@
   let sendError = $state("");
   let sendFailed = $state(false);
   let stopping = $state(false);
-  let subagentsOpen = $state(false);
+  let workOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
   let lastGateCount = 0;
   let streamNearBottom = $state(true);
+  let askInView = $state(false); // who reads the question need not be led to it
+  function lookForAsk() {
+    const view = streamEl?.getBoundingClientRect();
+    askInView = !!view && [...streamEl!.querySelectorAll(".gate-card")].some((n) => { const b = n.getBoundingClientRect(); return b.top < view.bottom - 60 && b.bottom > view.top + 60; });
+  }
+
+  /** The thread stays at its end as it grows, until the person scrolls up. What came in since is no sign of that. */
+  let follows = true;
+  let wasTop = 0;
+  // Back from Changes, which took its place, it is where the person was.
+  const place = untrack(() => (every.length ? places.get(thread.id) : undefined));
+  if (place === undefined) places.delete(untrack(() => thread.id));
+  else {
+    follows = false;
+    lastCount = untrack(() => every.length + gates.length);
+    lastGateCount = untrack(() => gates.length);
+  }
+  $effect(() => {
+    if (!streamEl || place === undefined) return;
+    streamEl.scrollTop = wasTop = place;
+    untrack(updateStreamNearBottom);
+  });
 
   function updateStreamNearBottom() {
     if (!streamEl) return;
-    streamNearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
+    const below = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight;
+    if (below < 24) follows = true;
+    else if (streamEl.scrollTop < wasTop - 1) follows = false;
+    wasTop = streamEl.scrollTop;
+    if (follows) places.delete(thread.id);
+    else places.set(thread.id, wasTop);
+    lookForAsk();
+    streamNearBottom = follows || below < 180; // on its way there it counts as there
   }
 
   function scrollStreamToBottom(smooth = false) {
     if (!streamEl) return;
-    if (smooth) {
+    if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
     } else {
+      const card = [...streamEl.querySelectorAll<HTMLElement>(".gate-card")].at(-1);
+      const top = card ? card.getBoundingClientRect().top - streamEl.getBoundingClientRect().top + streamEl.scrollTop : 0;
+      if (card && streamEl.scrollHeight - top > streamEl.clientHeight) {
+        // A question that is higher than the screen is read from its beginning.
+        streamEl.scrollTop = wasTop = top - 12;
+        follows = streamNearBottom = false;
+        lookForAsk();
+        return;
+      }
       streamEl.scrollTop = streamEl.scrollHeight;
     }
+    follows = true;
     streamNearBottom = true;
   }
 
@@ -643,6 +696,8 @@
   const isWorking = $derived(
     thread.status === "working" || thread.status === "checking",
   );
+  /** It can be stopped, and a message waits for it: also while it asks. */
+  const isBusy = $derived(isWorking || thread.status === "asking");
   const queueReady = $derived(
     thread.status !== "starting" && thread.status !== "signin",
   );
@@ -659,7 +714,7 @@
     if (queuedMessages.length <= 1) queueExpanded = false;
   });
   const canSend = $derived(
-    canPrompt && !sending && !attachBusy && !isComposerEmpty,
+    canPrompt && !gone && !sending && !attachBusy && !isComposerEmpty,
   );
   const lastEntry = $derived(entries.at(-1));
   const quickChoices = $derived(
@@ -707,10 +762,10 @@
     return `${it.did} ${it.what.split("\n")[0]}`.trim();
   });
 
-  /** The step that runs has a line of its own, which says so. Among folded steps it has none. */
+  /** The step that runs has a line of its own, which says so. Among folded steps it has none, but what starts subagents counts them. */
   const stepShown = $derived.by(() => {
     const going = now(entries as unknown as Entry[]);
-    return !!going && shown.some((r) => r === going);
+    return entries.at(-1)?.compact?.is === "running" || (!!going && (!!going.sub || shown.some((r) => r === going)));
   });
   const liveStep = $derived(activeTool || thread.focus || thread.step || "Working…");
 
@@ -719,7 +774,7 @@
       working: "Working",
       starting: "Starting",
       checking: "Checking",
-      asking: "Waiting",
+      asking: "Asking",
       signin: "Sign-in",
       broken: "Broken",
       idle: "Idle",
@@ -727,27 +782,65 @@
   );
 
   // The same list as in weft's window: subagents, commands in the background, and agents that this one gave work to.
-  const work = $derived.by(() => {
+  const workAll = $derived.by(() => {
     const helpers = children.map(
       (c) => ({ ...c, title: c.title || "", status: (c.pendingGates ?? 0) > 0 ? "asking" : c.status, scope: undefined }) as unknown as Thread,
     );
-    const list = behind(every as unknown as Entry[], helpers, (x) => agentLabel(x.agent) || "Subagent");
-    return list.some((w) => w.thread || runs(w)) ? list : [];
+    return behind(every as unknown as Entry[], helpers, (x) => agentLabel(x.agent) || "Subagent");
   });
+  const work = $derived(workAll.some((w) => w.thread || runs(w)) ? workAll : []);
   const workGoing = $derived(work.filter(runs));
   const workAsks = $derived(work.filter((w) => w.is === "asks").length);
-  const workStatus = $derived(workAsks ? "asking" : workGoing.length ? "working" : work.some((w) => w.is === "failed") ? "failed" : "idle");
-  const workShown = $derived(subagentsOpen ? [...workGoing, ...work.filter((w) => !runs(w))] : work.filter((w) => w.is === "asks"));
-  const workTime = (w: Work) => (!w.began ? "" : took(Math.max(0, w.ended ? w.ended - w.began : Math.floor((workNow - w.began) / 1000) * 1000)));
-  let workNow = $state(Date.now());
-  const workTicks = $derived(subagentsOpen && workGoing.some((w) => w.began));
-  $effect(() => {
-    if (!workTicks) return;
-    workNow = Date.now();
-    const id = setInterval(() => (workNow = Date.now()), 1000);
-    return () => clearInterval(id);
+  /** What a line that holds several steps says of them. Of a turn's end it is the time. */
+  /** Said to who hears the page instead of seeing it: what the agent asks, and that it was answered elsewhere. */
+  let heard = $state("");
+  let asking: string[] = [];
+  $effect.pre(() => {
+    const now = gates.map(gateKey);
+    untrack(() => {
+      const fresh = gates.find((g) => !asking.includes(gateKey(g))), ended = asking.filter((k) => !now.includes(k));
+      if (fresh) heard = `${activeAgentLabel} asks: ${isQuestionGate(fresh) ? fresh.question?.text || fresh.words || fresh.title : `${actionVerb(fresh)} ${fresh.command || fresh.path || fresh.words || ""}`}`;
+      else if (ended.length) {
+        heard = "Answered";
+        const card = document.activeElement?.closest(".gate-card");
+        if (card && !now.length) void tick().then(() => { if (document.activeElement === document.body) (finePointer() ? composerEl : streamEl)?.focus({ preventScroll: true }); });
+      }
+      asking = now;
+    });
   });
+  const finePointer = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const foldWords = (fold: Entry[]) => folded(fold, isWorking);
+  const endWords = (end: Entry) => `Worked for ${took(Math.max(0, (end.ended ?? 0) - (end.began ?? 0) - (end.waited ?? 0)))}`;
+  const asked = $derived(entries.findLast((e) => e.type === "user" && !e.midway));
+  const stepFold = $derived(steps?.line?.startsWith("fold ") ? shown.find((r): r is Fold => "fold" in r && `fold ${r.id}` === steps!.line) : undefined);
+  const stepTurn = $derived(steps?.line?.startsWith("turn ") ? entries.find((e) => `turn ${e.id}` === steps!.line) : undefined);
+  const stepList = $derived(stepFold?.fold ?? (stepTurn && turn(entries as unknown as Entry[], stepTurn.id)));
+  const stepOne = $derived(steps?.at === undefined ? undefined : every.find((e) => e.id === steps!.at));
+  /** What the thread opens takes the place of what stood beside it. */
+  function instead() {
+    if (wide.current) oncloseDiffs?.();
+    shut();
+  }
+  function shut() {
+    steps = null;
+    behindId = null;
+    workOpen = false;
+    endSheet = "";
+    closeDocSheet();
+  }
+  function ondiffs(path?: string) {
+    if (wide.current) shut();
+    openDiffs(path);
+  }
+  function openStep(e: RemoteEntry, line?: string) {
+    if (e.sub || e.tool?.back) behindId = e.id;
+    else steps = { line, at: e.id };
+  }
+  /** From the thread, or from what a subagent did, which then stays the way back. */
+  const openFrom = (e: RemoteEntry) => { if (behindId === null) instead(); openStep(e); };
   let behindId = $state<number | null>(null);
+  /** The person wants to know what came of it, and not how it began. */
+  let told = false;
   const behindOne = $derived(behindId === null ? undefined : every.find((e) => e.id === behindId));
 
   function openWork(w: Work) {
@@ -925,7 +1018,7 @@
       id: "full",
       name: "Full access",
       icon: "shield-alert",
-      about: "Desktop only — enable in weft on this computer.",
+      about: "Desktop only — enable in weft on your computer.",
       disabled: true,
     },
   ];
@@ -953,7 +1046,7 @@
   const allSlashCommands = $derived.by<SlashCommandItem[]>(() => {
     const builtins: SlashCommandItem[] = [
       { name: "usage", about: "Check plan limits & context", builtin: true },
-      { name: "diffs", about: "Open diffs & screenshot", builtin: true },
+      { name: "diffs", about: "Open changes and screenshot", builtin: true },
       { name: "files", about: "Attach a project file", builtin: true },
       ...(onnewThreadWithAgent
         ? [{ name: "new", about: "Start a new thread", builtin: true }]
@@ -1208,7 +1301,8 @@
   function selectSlashCommand(cmd: SlashCommandItem) {
     const targetId = thread.id;
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
-    const next = `/${cmd.name} `;
+    const next = `/${cmd.name} ${aside?.id === targetId ? aside.text : ""}`;
+    aside = null;
     onDraftChange?.(targetId, next);
     if (sendFailed) rotateComposerKeys(targetId);
     slashDismissed = true;
@@ -1218,12 +1312,25 @@
     });
   }
 
+  /** What was written when the commands were opened from the menu. It goes after the chosen one, or comes back. */
+  let aside: { id: string; text: string } | null = null;
+  $effect(() => {
+    const over = draft === "" || (slashDismissed && draft === "/");
+    if (!aside || (thread.id === aside.id && !over)) return;
+    untrack(() => {
+      const { id, text } = aside!;
+      aside = null;
+      if (text) onDraftChange?.(id, text);
+    });
+  });
+
   function openSlashPickerFromMenu() {
     const targetId = thread.id;
     closePlusMenu();
     slashDismissed = false;
     slashIndex = 0;
     if (!draft.startsWith("/")) {
+      aside = { id: targetId, text: draft };
       onDraftChange?.(targetId, "/");
       if (sendFailed) rotateComposerKeys(targetId);
     }
@@ -1251,8 +1358,7 @@
         stopping = false;
         optionBusy = false;
         loadModelsBusy = false;
-        openTools = {};
-        openThoughts = {};
+        steps = null;
         showPlusMenu = false;
         showModelMenu = false;
         showGuardMenu = false;
@@ -1274,11 +1380,13 @@
         queueExpanded = false;
         copiedEntryId = null;
         closeFilePicker();
-        subagentsOpen = false;
+        workOpen = false;
         behindId = null;
         lastCount = 0;
         lastGateCount = 0;
         streamNearBottom = true;
+        follows = true;
+        wasTop = 0;
       });
     }
     prevThreadId = id;
@@ -1296,24 +1404,29 @@
     }
   });
 
-  // Auto-scroll when a new gate arrives, or when new entries arrive near the bottom.
+  // Auto-scroll when a new gate arrives, or as the thread grows while the person is at its end.
   $effect(() => {
     const gateCount = gates.length;
-    const count = entries.length + gateCount;
+    const count = every.length + gateCount;
+    void entries, liveStep, isWorking, work.length; // text that grows, and the lines at the end
     if (streamEl) {
       if (gateCount > lastGateCount) {
         queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
-      } else if (count > lastCount) {
-        const nearBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 180;
-        if (lastCount === 0 || nearBottom) {
-          queueMicrotask(() => scrollStreamToBottom(false));
-        } else {
-          streamNearBottom = false;
-        }
+      } else if (follows || (lastCount === 0 && count)) {
+        queueMicrotask(() => scrollStreamToBottom(false));
+      } else {
+        queueMicrotask(updateStreamNearBottom);
       }
     }
     lastCount = count;
     lastGateCount = gateCount;
+  });
+  // The message box or the phone's keyboard takes room from it.
+  $effect(() => {
+    if (!streamEl || typeof ResizeObserver === "undefined") return;
+    const o = new ResizeObserver(() => follows && scrollStreamToBottom(false));
+    o.observe(streamEl);
+    return () => o.disconnect();
   });
 
   // Fallback auto-grow for browsers without CSS field-sizing: content.
@@ -1820,10 +1933,7 @@
     );
     const reject = raw.find((c) => c.kind.startsWith("reject") || /reject|deny/i.test(c.name));
     const allow = raw.find((c) => c.kind === "allow_once" || /allow\s*once|allow|proceed/i.test(c.name));
-    return {
-      rejectChoice: reject ?? { id: "reject_once", name: "Reject", kind: "reject_once", nonce: gate.nonce },
-      allowChoice: allow ?? { id: "allow_once", name: "Allow once", kind: "allow_once", nonce: gate.nonce },
-    };
+    return { rejectChoice: reject, allowChoice: allow }; // only what the computer offers can be answered
   }
 
   function questionOptions(gate: RemoteGate): { id: string; label: string; nonce?: string }[] {
@@ -1846,7 +1956,7 @@
 
   async function handleAnswer(
     gate: RemoteGate,
-    payload: { nonce?: string; choice?: string; text?: string; selected?: string[] },
+    payload: { nonce?: string; choice?: string; text?: string; selected?: string[]; values?: Record<string, unknown> },
   ) {
     const targetId = thread.id;
     const key = gateKey(gate);
@@ -1865,6 +1975,7 @@
         choice: payload.choice,
         text: payload.text,
         selected: payload.selected,
+        values: payload.values,
       });
       if (thread.id === targetId) {
         const { [key]: _sel, ...restSel } = gateSelected;
@@ -1885,7 +1996,7 @@
       }
       if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.status === 410)) {
         if (thread.id === targetId) {
-          gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+          gateNotice = { ...gateNotice, [key]: { text: /expired|already used/i.test(err.message) ? "Not sent: the question was renewed meanwhile. Answer once more." : err.message, isError: true } };
         }
         onrefresh();
       } else if (thread.id === targetId) {
@@ -2071,6 +2182,7 @@
   // What can be done with a message that waits: a tap on it or a hold opens the menu.
   let queueMenu = $state(0);
   let queueMenuEl = $state<HTMLElement>();
+  const menuOf = $derived(queuedMessages.find((q) => q.id === queueMenu));
   let queueNote = $state<{ id: number; text: string } | null>(null);
   let queueNoteTimer = 0;
   const canCopy = typeof navigator !== "undefined" && !!navigator.clipboard;
@@ -2262,7 +2374,7 @@
       slashDismissed = true;
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches) { // a phone's keyboard has no Shift+Enter: there the arrow sends
       e.preventDefault();
       if (canSend) {
         const form = (e.currentTarget as HTMLTextAreaElement).form;
@@ -2271,9 +2383,7 @@
     }
   }
 
-  function toggleTool(id: string) {
-    openTools = { ...openTools, [id]: !openTools[id] };
-  }
+  const touches = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   interface InlineDiffLine {
     kind: "add" | "del" | "ctx" | "hunk";
@@ -2481,11 +2591,6 @@
     }
   }
 
-  function toggleThought(id: string) {
-    openThoughts = { ...openThoughts, [id]: !openThoughts[id] };
-  }
-
-
   const toolKindIcons: Record<string, string> = {
     read: "eye",
     search: "search",
@@ -2540,9 +2645,12 @@
   style:--composer-h={composerHeightPx ? `${composerHeightPx}px` : undefined}
 >
   <header class="top-bar">
-    {#if onopenDrawer}
-      <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
+    {#if threadsShown}
+      <span class="no-menu"></span>
+    {:else if onopenDrawer}
+      <button class="icon-btn bell" type="button" aria-label={news ? `Open menu, ${news} new` : "Open menu"} title="Menu" onclick={onopenDrawer}>
         <i aria-hidden="true" class="codicon codicon-menu"></i>
+        {#if news}<span class="bell-n" class:asks={newsAsks} aria-hidden="true">{news > 9 ? "9+" : news}</span>{/if}
       </button>
     {:else}
       <button class="icon-btn" type="button" aria-label="Back to threads" onclick={onback}>
@@ -2568,11 +2676,11 @@
       {onunauthorized}
     />
     <button
-      class="icon-btn"
+      class="icon-btn changes-btn"
       type="button"
       onclick={() => ondiffs()}
-      aria-label="Open diffs and screenshot"
-      title="Diffs & screenshot"
+      aria-label="Open changes and screenshot"
+      title="Changes and screenshot"
     >
       <i aria-hidden="true" class="codicon codicon-diff"></i>
     </button>
@@ -2603,7 +2711,7 @@
     </button>
   {/if}
 
-  <main class="stream" bind:this={streamEl} onscroll={updateStreamNearBottom}>
+  <main class="stream" tabindex="-1" bind:this={streamEl} onscroll={updateStreamNearBottom}>
     {#if threadError}
       <div class="thread-err-card" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -2614,48 +2722,42 @@
       </div>
     {:else if !entries.length && !gates.length}
       <div class="empty">
-        <p>No messages yet in this thread.</p>
+        <p>{loading ? "Loading…" : isStarting ? "" : "No messages yet in this thread."}</p>
       </div>
     {/if}
 
     {#each shown as row (row.id)}
       {#if "fold" in row}
-        {@const key = `fold ${row.id}`}
-        {@const runs = isWorking && !!now(row.fold)}
-        {@const did = runs ? row.fold.filter((x) => x !== now(row.fold)) : row.fold}
         <div class="on-thread">
-          <button class="fold-head" type="button" aria-expanded={!!openTools[key]} onclick={() => toggleTool(key)}>
-            <span class="fold-text">{together(did)}</span>
-            <i aria-hidden="true" class="codicon codicon-chevron-{openTools[key] ? 'down' : 'right'}"></i>
+          <button class="fold-head" type="button" aria-haspopup="dialog" onclick={() => (instead(), steps = { line: `fold ${row.id}` })}>
+            <span class="fold-text">{foldWords(row.fold)}</span>
+            <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
           </button>
-          {#if openTools[key]}
-            <div class="fold-steps">{#each row.fold as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "")}{/each}</div>
+          {#if allowScreenshots}
+            {@const saw = (row.fold as unknown as RemoteEntry[]).filter((x) => x.tool?.pictures)}
+            {#if saw.length}<div class="saw" role="group" aria-label="What the agent saw">{#each saw as x (x.id)}{@render stepImages(x, x.tool!.pictures!)}{/each}</div>{/if}
           {/if}
         </div>
       {:else if "end" in row}
-        {@const key = `end ${row.id}`}
-        {@const time = `Worked for ${took(Math.max(0, (row.end.ended ?? 0) - (row.end.began ?? 0) - (row.end.waited ?? 0)))}`}
+        {@const time = endWords(row.end)}
         {@const answer = answerOf(row.id)}
         <div class="on-thread turn-end">
           <div class="turn-line">
           {#if row.did.length}
-            <button class="fold-head" type="button" aria-expanded={!!openTools[key]} title="Every step of this turn" onclick={() => toggleTool(key)}>
+            <button class="fold-head" type="button" aria-haspopup="dialog" title="Every step of this turn" onclick={() => (instead(), steps = { line: `turn ${row.end.id}` })}>
               <span class="fold-text">{time}</span>
-              <i aria-hidden="true" class="codicon codicon-chevron-{openTools[key] ? 'down' : 'right'}"></i>
+              <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
             </button>
           {:else}
             <p class="fold-head">{time}</p>
           {/if}
           {#if answer}{@render copyAnswer(answer)}{/if}
           </div>
-          {#if row.did.length && openTools[key]}
-            <div class="fold-steps">{#each row.did as x (x.id)}{@render oneStep(x as unknown as RemoteEntry, "all ")}{/each}</div>
-          {/if}
         </div>
       {:else}
       {@const entry = row as unknown as RemoteEntry}
       {#if entry.auto === "woke"}
-        <p class="on-thread woke"><StatusDot status={/^Failed/.test(entry.text ?? "") ? "failed" : /^Stopped/.test(entry.text ?? "") ? "loose" : "idle"} label="" /><span>{entry.text}</span></p>
+        <p class="on-thread woke"><StatusDot status={/^Failed/.test(entry.text ?? "") ? "failed" : /^Stopped/.test(entry.text ?? "") ? "loose" : "idle"} label="" />{#if every.some((e) => e.id === entry.ends)}<button class="came" type="button" aria-haspopup="dialog" onclick={() => { instead(); told = true; behindId = entry.ends!; }}><span>{entry.text}</span><i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{:else}<span>{entry.text}</span>{/if}</p>
       {:else if entry.type === "user"}
         <article class="request">
           <span class="sr">You</span>
@@ -2708,7 +2810,7 @@
           </section>
         {/if}
       {:else if entry.type === "thought" || (entry.type === "tool" && entry.tool)}
-        {@render oneStep(entry, "")}
+        {@render oneStep(entry)}
       {:else if entry.type === "plan" && entry.plan?.length}
         <div class="on-thread plan-card">
           <div class="msg-label">Plan</div>
@@ -2748,6 +2850,12 @@
             {/each}
           </ul>
         </div>
+      {:else if entry.type === "compact"}
+        <div class="on-thread compact">
+          <button type="button" disabled={!entry.text || entry.compact?.is !== "done"} aria-haspopup="dialog" onclick={() => (instead(), steps = { at: entry.id })}>
+            <span class:sweep={entry.compact?.is === "running" && isWorking}>{compacted(entry as unknown as Entry, isWorking)}</span>
+          </button>
+        </div>
       {:else if entry.type === "note" || entry.type === "goal"}
         <div class="on-thread note-entry">
           <span class="msg-label">{entry.type === "goal" ? "Goal" : "Note"}</span>
@@ -2762,12 +2870,30 @@
       {@const gkey = gateKey(gate)}
       {@const busy = !!submittingGate[gkey]}
       {@const notice = gateNotice[gkey]}
-      {#if isQuestionGate(gate)}
+      {#if gate.form}
+        <section class="gate-card q-card" role="group" aria-label="{activeAgentLabel} asks: {gate.form.message}">
+          <div class="gate-head"><StatusDot status="asking" label="Question" /><h2>{activeAgentLabel} asks you</h2></div>
+          <ElicitationForm
+            inside
+            elicitation={gate.form}
+            by={activeAgentLabel}
+            pending
+            readonly={!canApprove || busy}
+            onanswer={(choice, values) => handleAnswer(gate, { nonce: gate.choices?.find((c) => c.id === choice)?.nonce, choice, values })}
+          />
+          {#if !canApprove}
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
+          {/if}
+          {#if notice?.text}
+            <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>{notice.text}</p>
+          {/if}
+        </section>
+      {:else if isQuestionGate(gate)}
         {@const q = gate.question}
         {@const opts = questionOptions(gate)}
         {@const selected = gateSelected[gkey] ?? []}
         {@const customText = gateText[gkey] ?? ""}
-        <section class="gate-card q-card" role="group" aria-label="Agent question">
+        <section class="gate-card q-card" role="group" aria-label="{activeAgentLabel} asks: {q?.text || gate.words || gate.title || 'Choose an answer'}">
           <div class="gate-head">
             <StatusDot status="asking" label="Question" />
             <h2>{activeAgentLabel} asks you</h2>
@@ -2858,7 +2984,7 @@
           </form>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice?.text}
             <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
@@ -2872,7 +2998,7 @@
           class="gate-card"
           class:outside={!!gate.outside}
           role="group"
-          aria-label="Approval required"
+          aria-label="{actionVerb(gate)} {gate.command || gate.path || gate.words || gate.title || ''}"
         >
           <div class="gate-head">
             <StatusDot status={gate.outside ? "broken" : "asking"} label="Approval required" />
@@ -2908,28 +3034,31 @@
           {/if}
 
           <div class="gate-actions">
-            <button
-              class="btn btn-reject"
-              type="button"
-              disabled={!canApprove || busy}
-              onclick={() =>
-                handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
-            >
-              {gate.text ? rejectChoice.name : "Reject"}
-            </button>
-            <button
-              class="btn btn-primary btn-allow"
-              type="button"
-              disabled={!canApprove || busy}
-              onclick={() =>
-                handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
-            >
-              {gate.text ? allowChoice.name : "Allow once"}
-            </button>
+            {#if rejectChoice}
+              <button
+                class="btn btn-reject"
+                type="button"
+                disabled={!canApprove || busy}
+                onclick={() => handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
+              >
+                {gate.text ? rejectChoice.name : "Reject"}
+              </button>
+            {/if}
+            {#if allowChoice}
+              <button
+                class="btn btn-primary btn-allow"
+                type="button"
+                disabled={!canApprove || busy}
+                onclick={() => handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
+              >
+                {gate.text ? allowChoice.name : "Allow once"}
+              </button>
+            {/if}
           </div>
+          {#if !rejectChoice && !allowChoice}<p class="gate-ro">Answer this on your computer.</p>{/if}
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice?.text}
             <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
@@ -2948,7 +3077,14 @@
     {:else if isWorking && !stepShown}
       <div class="live-status" aria-live="polite">
         <StatusDot status="working" label="Working" />
-        <span class="live-text" title={liveStep}>{liveStep}</span>
+        {#if asked && turn(entries as unknown as Entry[], asked.id).length}
+          <button class="live-all" type="button" aria-haspopup="dialog" title="Every step so far" onclick={() => (instead(), steps = { line: `turn ${asked.id}` })}>
+            <span class="live-text sweep">{liveStep}</span>
+            <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
+          </button>
+        {:else}
+          <span class="live-text sweep" title={liveStep}>{liveStep}</span>
+        {/if}
       </div>
     {/if}
 
@@ -2966,14 +3102,31 @@
           {@const r = opened[0]}
           <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Pull request {r.name}, in your browser"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>Pull request {r.name}</span></a>
         {:else if opened.length}
-          <button type="button" aria-haspopup="dialog" onclick={() => (endSheet = "requests")}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>Pull requests</span><span class="mono">{opened.length}</span></button>
+          <button type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = "requests")}><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>Pull requests</span><span class="mono">{opened.length}</span></button>
         {/if}
         {#if made.length}
-          <button type="button" aria-haspopup="dialog" onclick={() => (endSheet = made.length === 1 ? made[0].id : "artifacts")}><i aria-hidden="true" class="codicon codicon-book"></i>{#if made.length === 1}<span class="made">{made[0].title}</span>{:else}<span>Artifacts</span><span class="mono">{made.length}</span>{/if}</button>
+          <button type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = made.length === 1 ? made[0].id : "artifacts")}><i aria-hidden="true" class="codicon codicon-book"></i>{#if made.length === 1}<span class="made">{made[0].title}</span>{:else}<span>Artifacts</span><span class="mono">{made.length}</span>{/if}</button>
         {/if}
       </div>
     {/if}
 
+    <!-- What goes on behind the talk -->
+    {#if work.length > 0}
+      <section class="behind-line" aria-label="Background work">
+        <button type="button" aria-haspopup="dialog" onclick={() => (instead(), workOpen = true)}>
+          <span>{workGoing.length ? `${workGoing.length} running ${workGoing.length === 1 ? "task" : "tasks"}` : summary(work)}</span>
+          <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
+        </button>
+        {#if workAsks}<small>{workAsks} {workAsks === 1 ? "asks" : "ask"} you</small>{/if}
+      </section>
+    {/if}
+
+    {#if thread.status === "signin"}
+      <div class="sign-in" role="status">
+        <StatusDot status="signin" label="Sign-in needed" />
+        <span>{activeAgentLabel} needs you to sign in. Open this thread in weft on your computer to do it{queuedMessages.length ? "; what waits is sent after that" : ""}.</span>
+      </div>
+    {/if}
     {#if thread.status === "broken" && thread.problem}
       <div class="err-strip" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -2982,53 +3135,7 @@
     {/if}
   </main>
 
-  <!-- What goes on behind the talk, directly above the composer -->
-  {#if work.length > 0}
-    <section class="subagents-dock" aria-label="Background work">
-      <button
-        class="subagents-head"
-        type="button"
-        aria-expanded={subagentsOpen}
-        onclick={() => (subagentsOpen = !subagentsOpen)}
-      >
-        <StatusDot status={workStatus} />
-        <span class="subagents-title">{summary(work)}</span>
-        <span class="subagents-sum">{workAsks ? `${workAsks} ${workAsks === 1 ? "asks" : "ask"} you` : workGoing.length && work.length > workGoing.length ? `${work.length - workGoing.length} done` : ""}</span>
-        <i aria-hidden="true" class="codicon codicon-chevron-{subagentsOpen ? 'down' : 'up'}"></i>
-      </button>
-
-      {#if workShown.length > 0}
-        <ul class="subagents-list">
-          {#each workShown as w (w.key)}
-            <li class="subagent-item">
-              <button class="subagent-row" type="button" onclick={() => openWork(w)} disabled={!!w.thread && !onopenThread}>
-                <StatusDot status={{ working: "working", asks: "asking", done: "idle", failed: "failed", stopped: "loose" }[w.is]} label={w.is} />
-                <div class="subagent-main">
-                  <span class="subagent-name" class:mono={w.group === "command"}>{w.name}</span>
-                  {#if w.thread?.focus}<span class="subagent-sub">{w.thread.focus}</span>{/if}
-                </div>
-                {#if w.is === "asks"}<span class="pill warn">Asking</span>{:else if w.is === "failed"}<span class="tool-bad">Failed</span>{/if}
-                {#if workTime(w)}<span class="subagent-time">{workTime(w)}</span>{/if}
-              </button>
-              {#if w.stops && canApprove}
-                <button
-                  class="icon-btn subagent-stop"
-                  type="button"
-                  aria-label="Stop {w.name}"
-                  disabled={!!stoppingChild[w.key]}
-                  onclick={() => handleStopChild(w.key, w.entry?.sub?.id)}
-                >
-                  <i aria-hidden="true" class="codicon codicon-debug-stop"></i>
-                </button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
-  {/if}
-
-  {#if gates.length > 0 && !streamNearBottom}
+  {#if gates.length > 0 && !streamNearBottom && !askInView}
     <button
       class="gate-jump"
       type="button"
@@ -3038,6 +3145,12 @@
       <span>Needs your answer</span>
       <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
     </button>
+  {:else if !streamNearBottom && !gates.length}
+    <div class="to-end">
+      <button type="button" aria-label="Go to the newest message" title="Go to the newest message" transition:fade={{ duration: 120 }} onclick={() => { scrollStreamToBottom(true); streamEl?.focus({ preventScroll: true }); }}>
+        <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
+      </button>
+    </div>
   {/if}
 
   {#if copyNotice}
@@ -3051,7 +3164,17 @@
     <div class="composer-err" role="alert">{sendError}</div>
   {/if}
 
-  {#if canPrompt}
+  <p class="only-heard" role="status">{heard}</p>
+
+  {#if !canPrompt && queuedMessages.length}
+    <ul class="waits-too" aria-label="Messages that wait">
+      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small>{q.text || "(attachment)"}</li>{/each}
+    </ul>
+  {/if}
+
+  {#if gone && isComposerEmpty}
+    <!-- Nothing can be sent here any more. Words that were written stay, to be copied. -->
+  {:else if canPrompt}
     {#if attachError}
       <div class="attach-err" role="alert">
         <i aria-hidden="true" class="codicon codicon-warning"></i>
@@ -3163,12 +3286,13 @@
                 <button
                   class="btn queue-btn"
                   type="button"
-                  aria-label={isWorking && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
-                  title={isWorking && !allKept ? "Stops the agent, and sends all" : "Sends all"}
+                  aria-label={isBusy && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
+                  title={isBusy && !allKept ? "Stops the agent, and sends all" : "Sends all"}
                   disabled={!!thread.stopping || anyQueueBusy}
                   onclick={() => handleQueueAction(0, true)}
                 >
-                  {queueBusy[0] ? "Sending…" : "Send all"}
+                  <span>{queueBusy[0] ? "Sending…" : "Send all"}</span>
+                  {#if isBusy && !allKept}<small>Stops the agent</small>{/if}
                 </button>
               </div>
             {/if}
@@ -3177,6 +3301,7 @@
           <div class="queue-note"><span>Not sent, as the agent stopped</span></div>
         {/if}
         {#if qn === 1 || queueExpanded}
+          <div class="queue-rows">
           {#each queuedMessages as q (q.id)}
             {@const rowBusy = !!queueBusy[q.id] || !!queueBusy[0]}
             {#snippet words()}
@@ -3204,39 +3329,41 @@
                   {@render words()}
                   <i aria-hidden="true" class="codicon codicon-{rowBusy ? 'loading codicon-modifier-spin' : 'ellipsis'}"></i>
                 </button>
-                {#if queueReady && !(isWorking && !q.kept)}
+                {#if queueReady && !(isBusy && !q.kept)}
                   <button class="btn queue-btn" type="button" disabled={!!thread.stopping || rowBusy} onclick={() => handleQueueAction(q.id, true)}>Send</button>
-                {/if}
-                {#if queueMenu === q.id}
-                  <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
-                  <div bind:this={queueMenuEl} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
-                    {#if queueReady && isWorking && !q.kept}
-                      <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, true); }}>
-                        <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
-                      </button>
-                    {/if}
-                    {#if !q.given && !q.from}
-                      <button class="plus-item" type="button" role="menuitem" disabled={q.marked} onclick={() => editQueued(q.id)}>
-                        <i aria-hidden="true" class="codicon codicon-edit"></i><span>Edit</span>{#if q.marked}<span class="plus-hint">On your computer</span>{/if}
-                      </button>
-                    {/if}
-                    {#if canCopy && q.text}
-                      <button class="plus-item" type="button" role="menuitem" onclick={() => copyQueued(q.id, q.text)}>
-                        <i aria-hidden="true" class="codicon codicon-copy"></i><span>Copy</span>
-                      </button>
-                    {/if}
-                    {#if !q.given}
-                      <button class="plus-item" type="button" role="menuitem" onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, false); }}>
-                        <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
-                      </button>
-                    {/if}
-                  </div>
                 {/if}
               </div>
             {:else}
               <div class="queued">{@render words()}</div>
             {/if}
           {/each}
+          </div>
+        {/if}
+        {#if menuOf}
+          {@const q = menuOf /* gone once the menu is closed: take what you need first */}
+          <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
+          <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
+            {#if queueReady && isBusy && !q.kept}
+              <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, true); }}>
+                <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
+              </button>
+            {/if}
+            {#if !q.given && !q.from}
+              <button class="plus-item" type="button" role="menuitem" disabled={q.marked} onclick={() => editQueued(q.id)}>
+                <i aria-hidden="true" class="codicon codicon-edit"></i><span>Edit</span>{#if q.marked}<span class="plus-hint">On your computer</span>{/if}
+              </button>
+            {/if}
+            {#if canCopy && q.text}
+              <button class="plus-item" type="button" role="menuitem" onclick={() => copyQueued(q.id, q.text)}>
+                <i aria-hidden="true" class="codicon codicon-copy"></i><span>Copy</span>
+              </button>
+            {/if}
+            {#if !q.given}
+              <button class="plus-item" type="button" role="menuitem" onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, false); }}>
+                <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
     {/if}
@@ -3295,6 +3422,7 @@
         {#if atOpen}
           <div
             bind:this={atMenuEl}
+            use:closes={() => (atDismissed = true)}
             class="at-menu"
             role="listbox"
             aria-label="Project files"
@@ -3334,6 +3462,7 @@
         {#if slashOpen}
           <div
             bind:this={slashMenuEl}
+            use:closes={() => (slashDismissed = true)}
             class="slash-menu"
             role="listbox"
             aria-label="Slash commands"
@@ -3373,6 +3502,7 @@
           ></button>
           <div
             bind:this={plusMenuEl}
+            use:closes={() => closePlusMenu(true)}
             class="plus-menu"
             role="menu"
             tabindex="-1"
@@ -3469,7 +3599,7 @@
               }}
             >
               <i aria-hidden="true" class="codicon codicon-diff"></i>
-              <span>Diffs &amp; screenshot</span>
+              <span>Changes and screenshot</span>
             </button>
           </div>
         {/if}
@@ -3477,14 +3607,14 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder={isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
+          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
           onclick={syncDraftCaret}
           onkeyup={syncDraftCaret}
           onkeydown={handleComposerKey}
-          disabled={sending}
+          readonly={sending}
         ></textarea>
         <div class="composer-actions">
           <div class="composer-left">
@@ -3523,7 +3653,7 @@
             {/if}
           </div>
           <div class="composer-right">
-            {#if isWorking && isComposerEmpty}
+            {#if isBusy && isComposerEmpty}
               <button
                 class="btn composer-stop-btn"
                 type="button"
@@ -3538,7 +3668,7 @@
               <button
                 class="btn btn-primary send-btn"
                 type="submit"
-                aria-label={isWorking ? "Queue message" : "Send message"}
+                aria-label={isBusy ? "Queue message" : "Send message"}
                 disabled={!canSend}
               >
                 <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
@@ -3576,7 +3706,7 @@
           >
             <span class="set-opt-label">{modelChipLabel}</span>
             {#if effortChipLabel}
-              <span class="set-opt-eff">{effortChipLabel}</span>
+              <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
             {/if}
             <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
           </button>
@@ -3584,6 +3714,7 @@
           {#if showModelMenu}
             <div
               bind:this={modelMenuEl}
+              use:closes={() => closeModelMenu(true)}
               class="pop-menu model-pop"
               role="menu"
               tabindex="-1"
@@ -3602,7 +3733,7 @@
                     aria-checked={active}
                     disabled={optionBusy}
                     onclick={() => {
-                      showModelMenu = false;
+                      closeModelMenu(true);
                       void pickOptionValue(modelOption.id, v.value);
                     }}
                   >
@@ -3627,7 +3758,7 @@
                     aria-checked={active}
                     disabled={optionBusy}
                     onclick={() => {
-                      showModelMenu = false;
+                      closeModelMenu(true);
                       void pickOptionValue(effortOption.id, ev.value);
                     }}
                   >
@@ -3714,7 +3845,7 @@
       </span>
       {#if canApprove}
         <div class="scope-actions">
-          {#if isWorking}
+          {#if isBusy}
             <button
               class="btn composer-stop-btn"
               type="button"
@@ -3733,141 +3864,106 @@
   {/if}
 </div>
 
-{#snippet part(key: string, what: string, text: string)}
-  {@const k = `${key} ${what}`}
-  <div class="tool-part">
-    <div class="tool-of">
-      <span>{what}</span>
-      <button class="icon-btn msg-copy-btn" type="button" aria-label={copiedPart === k ? "Copied" : `Copy the ${what.toLowerCase()}`} onclick={() => void copyPart(k, text)}>
-        <i aria-hidden="true" class="codicon codicon-{copiedPart === k ? 'check' : 'copy'}"></i>
+{#snippet oneStep(entry: RemoteEntry)}
+  {#if entry.type === "thought"}
+    <div class="on-thread tool-card">
+      <button class="tool-head" type="button" aria-haspopup="dialog" disabled={!entry.text} onclick={() => openFrom(entry)}>
+        <i aria-hidden="true" class="codicon codicon-lightbulb"></i>
+        <span class="tool-title">Thinking</span>
+        {#if entry.text}<i aria-hidden="true" class="codicon codicon-chevron-right chev"></i>{/if}
       </button>
     </div>
-    <pre class="tool-pre mono">{text}</pre>
-  </div>
+  {:else if entry.tool?.elicitation}
+    {#if !entry.tool.choices?.length}<div class="on-thread tool-card"><ElicitationForm inside elicitation={entry.tool.elicitation} by={activeAgentLabel} pending={false} onanswer={() => {}} /></div>{/if}
+  {:else if entry.tool}
+    {@const t = entry.tool}
+    {@const it = step(t as unknown as Tool)}
+    {@const goes = !!entry.sub || !!t.back}
+    {@const busy = t.back ? t.back === "running" : t.status === "in_progress" || t.status === "pending"}
+    <div class="on-thread tool-card">
+      <button class="tool-head" type="button" aria-haspopup="dialog" onclick={() => openFrom(entry)}>
+        <i aria-hidden="true" class="codicon codicon-{toolIcon(t as unknown as Tool)}"></i>
+        <span class="tool-title" class:sweep={busy && isWorking && !goes}>{it.did} <span class="tool-what" class:goes class:mono={it.code}>{it.what.split("\n")[0]}</span></span>
+        {#if t.back === "failed" || t.back === "stopped"}
+          <span class="tool-bad">{t.back === "failed" ? "Failed" : "Stopped"}</span>
+        {:else if t.status === "failed" || t.status === "rejected" || t.status === "stopped"}
+          <span class="tool-bad">{{ failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[t.status]}</span>
+        {:else if busy && (isWorking || goes)}
+          <StatusDot status="working" label="Running" />
+        {/if}
+        <i aria-hidden="true" class="codicon codicon-chevron-right chev"></i>
+      </button>
+      {@render diffsOf(t)}
+    </div>
+  {/if}
 {/snippet}
 
-{#snippet oneStep(entry: RemoteEntry, at: string)}
-      {#if entry.type === "thought"}
-        {@const isOpen = !!openThoughts[at + entry.id]}
-        <div class="on-thread thought-card">
-          <button
-            class="thought-head"
-            type="button"
-            aria-expanded={isOpen}
-            onclick={() => toggleThought(at + entry.id)}
-          >
-            <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'}"></i>
-            <span>Thinking</span>
-          </button>
-          {#if isOpen && entry.text}
-            <div class="thought-body">{entry.text}</div>
-          {/if}
-        </div>
-      {:else if entry.tool}
-        {@const t = entry.tool}
-        {@const as = t as unknown as Tool}
-        {@const it = step(as)}
-        {@const key = at + entry.id}
-        {@const isOpen = !!openTools[key]}
-        {@const goes = !!entry.sub || !!t.back}
-        {@const busy = t.back ? t.back === "running" : t.status === "in_progress" || t.status === "pending"}
-        {@const runs = t.kind === "execute" || !!t.command}
-        {@const got = runs ? t.command || t.title || "" : Object.keys(t.input ?? {}).length > 1 || !it.what ? input(as) : ""}
-        {@const output = gave(t.output)}
-        {@const place = t.path ?? t.files?.[0]?.path ?? ""}
-        {@const hasDetails = !!(output || got || place || t.why || t.pictures || it.what.length > 34)}
-        <div class="on-thread tool-card">
-          <button
-            class="tool-head"
-            type="button"
-            aria-expanded={hasDetails && !goes ? isOpen : undefined}
-            disabled={!hasDetails && !goes}
-            onclick={() => (goes ? (behindId = entry.id) : toggleTool(key))}
-          >
-            <i aria-hidden="true" class="codicon codicon-{toolIcon(as)}"></i>
-            <span class="tool-title">{it.did} <span class="tool-what" class:goes class:mono={it.code}>{it.what.split("\n")[0]}</span></span>
-            {#if t.back === "failed" || t.back === "stopped"}
-              <span class="tool-bad">{t.back === "failed" ? "Failed" : "Stopped"}</span>
-            {:else if t.status === "failed" || t.status === "rejected" || t.status === "stopped"}
-              <span class="tool-bad">{{ failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[t.status]}</span>
-            {:else if busy && (isWorking || goes)}
-              <StatusDot status="working" label="Running" />
+{#snippet diffsOf(t: NonNullable<RemoteEntry["tool"]>)}
+  {#if t.diffs?.length}
+    <div class="inline-diffs">
+      {#each t.diffs as d (d.path)}
+        {@const plus = d.plus ?? d.added ?? 0}
+        {@const minus = d.minus ?? d.removed ?? 0}
+        {@const preview = inlineDiffPreview(d.hunks)}
+        <button
+          class="idiff-card"
+          type="button"
+          aria-label={inlineDiffLabel(d.path, plus, minus, d.redacted, d.truncated)}
+          title="Open diff for {d.path}"
+          onclick={() => { const { path } = d; steps = null; ondiffs(path); }}
+        >
+          <span class="idiff-head">
+            <i aria-hidden="true" class="codicon codicon-diff"></i>
+            <span class="idiff-path mono"><bdi>{d.path}</bdi></span>
+            {#if d.redacted}
+              <span class="pill warn">Redacted</span>
             {/if}
-            {#if hasDetails && !goes}
-              <i aria-hidden="true" class="codicon codicon-chevron-{isOpen ? 'down' : 'right'} chev"></i>
-            {/if}
-          </button>
-          {#if t.diffs?.length}
-            <div class="inline-diffs">
-              {#each t.diffs as d (d.path)}
-                {@const plus = d.plus ?? d.added ?? 0}
-                {@const minus = d.minus ?? d.removed ?? 0}
-                {@const preview = inlineDiffPreview(d.hunks)}
-                <button
-                  class="idiff-card"
-                  type="button"
-                  aria-label={inlineDiffLabel(d.path, plus, minus, d.redacted, d.truncated)}
-                  title="Open diff for {d.path}"
-                  onclick={() => ondiffs(d.path)}
-                >
-                  <span class="idiff-head">
-                    <i aria-hidden="true" class="codicon codicon-diff"></i>
-                    <span class="idiff-path mono"><bdi>{d.path}</bdi></span>
-                    {#if d.redacted}
-                      <span class="pill warn">Redacted</span>
-                    {/if}
-                    <span class="idiff-counts mono">
-                      {#if plus > 0}<span class="idiff-add">+{plus}</span>{/if}
-                      {#if minus > 0}<span class="idiff-del">−{minus}</span>{/if}
-                    </span>
-                    <i aria-hidden="true" class="codicon codicon-chevron-right idiff-chev"></i>
-                  </span>
-                  {#if preview.lines.length > 0}
-                    <span class="idiff-lines mono" aria-hidden="true">
-                      {#each preview.lines as ln, li (li)}
-                        {#if ln.kind === "hunk"}
-                          <span class="idiff-line hunk">{ln.text}</span>
-                        {:else}
-                          <span class="idiff-line {ln.kind}">
-                            <span class="idiff-op">{ln.op}</span>
-                            <span class="idiff-txt">{ln.text}</span>
-                          </span>
-                        {/if}
-                      {/each}
-                      {#if d.truncated}
-                        <span class="idiff-more">Tap to open full diff</span>
-                      {:else if preview.hidden > 0}
-                        <span class="idiff-more">+{preview.hidden} more lines — tap to open diff</span>
-                      {/if}
-                    </span>
-                  {/if}
-                </button>
-              {/each}
-            </div>
-          {/if}
-          {#if isOpen}
-            <div class="tool-details">
-              {#if !got && it.what.length > 34}<p class="tool-why">{it.did} {it.what}</p>{/if}
-              {#if t.why}<p class="tool-why">{t.why}</p>{/if}
-              {#if place}
-                {#if isPreviewableDocPath(place)}
-                  <button class="tool-path mono tool-path-img" type="button" title={docPathActionTitle(place)} onclick={() => void handleFileChipClick(place)}>
-                    <i aria-hidden="true" class="codicon codicon-{docPathIcon(place)}"></i>
-                    <span>{place}</span>
-                  </button>
+            <span class="idiff-counts mono">
+              {#if plus > 0}<span class="idiff-add">+{plus}</span>{/if}
+              {#if minus > 0}<span class="idiff-del">−{minus}</span>{/if}
+            </span>
+            <i aria-hidden="true" class="codicon codicon-chevron-right idiff-chev"></i>
+          </span>
+          {#if preview.lines.length > 0}
+            <span class="idiff-lines mono" aria-hidden="true">
+              {#each preview.lines as ln, li (li)}
+                {#if ln.kind === "hunk"}
+                  <span class="idiff-line hunk">{ln.text}</span>
                 {:else}
-                  <div class="tool-path mono">{place}</div>
+                  <span class="idiff-line {ln.kind}">
+                    <span class="idiff-op">{ln.op}</span>
+                    <span class="idiff-txt">{ln.text}</span>
+                  </span>
                 {/if}
+              {/each}
+              {#if d.truncated}
+                <span class="idiff-more">Tap to open full diff</span>
+              {:else if preview.hidden > 0}
+                <span class="idiff-more">+{preview.hidden} more lines — tap to open diff</span>
               {/if}
-              {#if got}{@render part(key, runs ? "Command" : "Input", got)}{/if}
-              {#if t.pictures}
-                {#if allowScreenshots}{@render stepImages(entry, t.pictures)}{:else}<p class="tool-why">{t.pictures === 1 ? "The picture shows" : "The pictures show"} on your computer. To see {t.pictures === 1 ? "it" : "them"} here, turn on Allow screenshots there, in Settings, Remote.</p>{/if}
-              {/if}
-              {#if output}{@render part(key, "Output", output)}{:else if !busy && !t.output && !t.pictures}<p class="tool-why">It gave no output.</p>{/if}
-            </div>
+            </span>
           {/if}
-        </div>
-      {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet moreOf(entry: RemoteEntry)}
+  {@const t = entry.tool!}
+  {@const place = t.diffs?.length ? "" : t.path ?? t.files?.[0]?.path ?? ""}
+  {#if place && isPreviewableDocPath(place)}
+    <button class="tool-path mono tool-path-img" type="button" title={docPathActionTitle(place)} onclick={() => void handleFileChipClick(place)}>
+      <i aria-hidden="true" class="codicon codicon-{docPathIcon(place)}"></i>
+      <span>{place}</span>
+    </button>
+  {:else if place}
+    <div class="tool-path mono">{place}</div>
+  {/if}
+  {@render diffsOf(t)}
+  {#if t.pictures}
+    {#if allowScreenshots}{@render stepImages(entry, t.pictures)}{:else}<p class="tool-why">{t.pictures === 1 ? "The picture shows" : "The pictures show"} on your computer. To see {t.pictures === 1 ? "it" : "them"} here, turn on Allow screenshots there, in Settings, Remote.</p>{/if}
+  {/if}
 {/snippet}
 
 {#snippet entryImages(entry: RemoteEntry)}
@@ -3982,6 +4078,7 @@
       class:warn={currentAccess === "full"}
       type="button"
       aria-label="When you are asked first: {currentAccess === 'ask' ? 'Ask always' : currentAccess === 'full' ? 'Full access' : 'Ask for risky'}"
+      title="When you are asked first"
       aria-haspopup="menu"
       aria-expanded={showGuardMenu}
       disabled={optionBusy}
@@ -3993,6 +4090,7 @@
     {#if showGuardMenu}
       <div
         bind:this={guardMenuEl}
+        use:closes={() => closeGuardMenu(true)}
         class="pop-menu guard-pop"
         role="menu"
         tabindex="-1"
@@ -4039,7 +4137,7 @@
               type="button"
               role="menuitemradio"
               aria-checked={active}
-              disabled={optionBusy}
+              disabled={optionBusy || mv.locked}
               onclick={() => {
                 closeGuardMenu(true);
                 void pickOptionValue(modeOption.id, mv.value);
@@ -4047,7 +4145,7 @@
             >
               <span class="pop-text">
                 <span class="pop-name">{cleanOptName(mv.name)}</span>
-                {#if mv.about}<span class="pop-about">{mv.about}</span>{/if}
+                {#if mv.locked}<span class="pop-about">Desktop only — enable in weft on your computer.</span>{:else if mv.about}<span class="pop-about">{mv.about}</span>{/if}
               </span>
               <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
             </button>
@@ -4127,17 +4225,45 @@
   </MobileSheet>
 {/if}
 
+{#if workOpen && workAll.length}
+  <WorkSheet
+    list={workAll}
+    canStop={canApprove}
+    stopping={stoppingChild}
+    canOpen={(w) => !w.thread || !!onopenThread}
+    onopen={openWork}
+    onstop={(w) => handleStopChild(w.key, w.entry?.sub?.id)}
+    onclose={() => (workOpen = false)}
+  />
+{/if}
+
+{#if steps && (stepList || stepOne)}
+  <StepSheet
+    label={stepFold ? foldWords(stepFold.fold) : stepTurn?.ended ? endWords(stepTurn as unknown as Entry) : "Work so far"}
+    list={stepList as unknown as RemoteEntry[] | undefined}
+    one={stepOne}
+    working={isWorking}
+    icon={toolIcon}
+    far={(e) => stepsOf(e as unknown as Entry, every as unknown as Entry[])}
+    onpick={(e) => { if (e) openStep(e, steps?.line); else steps = { line: steps?.line }; }}
+    onclose={() => (steps = null)}
+    more={moreOf}
+  />
+{/if}
+
 {#if behindOne}
   {#key behindOne.id}
     <BehindSheet
       thread={thread.id}
       entry={behindOne}
+      told={() => { const was = told; told = false; return was; }}
       steps={behindOne.sub ? every.filter((e) => e.of === behindOne.sub!.id) : []}
       by={activeAgentLabel}
       canStop={canApprove}
       stopping={!!stoppingChild[`entry ${behindOne.id}`]}
       onstop={() => handleStopChild(`entry ${behindOne.id}`, behindOne.sub?.id)}
-      onclose={() => (behindId = null)}
+      onback={workOpen || steps ? () => (behindId = null) : undefined}
+      onclose={() => { behindId = null; workOpen = false; steps = null; }}
       onopen={(e) => (behindId = e.id)}
       {oneStep}
     />
@@ -4145,7 +4271,7 @@
 {/if}
 
 {#if docSheet}
-  <MobileSheet label={docSheet.name} onclose={closeDocSheet}>
+  <MobileSheet label={docSheet.name} side onclose={closeDocSheet}>
     {#if docSheet.kind === "md"}
       {@const dlUrl = getDocUrl(docSheet.apiPath, { threadId: docSheet.threadId, download: true })}
       {@const showDiffBtn = hasThreadDiff(docSheet.path)}
@@ -4406,7 +4532,7 @@
         weft keeps this thread on <strong>{activeAgentLabel}</strong>. Selecting another agent starts a new thread.
       </p>
       {#if !agents.length}
-        <p class="file-empty">No other agents are configured on this computer.</p>
+        <p class="file-empty">No other agents are configured on your computer.</p>
       {:else}
         <ul class="agent-list">
           {#each agents as ag (ag.id)}
@@ -4446,7 +4572,7 @@
 
 {#if endSheet}
   {@const one = made.find((x) => x.id === endSheet)}
-  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} onclose={() => (endSheet = one && made.length > 1 ? "artifacts" : "")}>
+  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
     {#if one}
       <div class="agent-msg"><Says text={one.body.replace(/^\s*#{1,3}\s.*(?:\n|$)/, "")} /></div>
     {:else if endSheet === "requests"}
@@ -4607,6 +4733,9 @@
     color: var(--ink-3);
   }
 
+  .no-menu { width: 10px; }
+
+  /* On a wide screen the talk keeps the width of a page. */
   .thread-view {
     display: flex;
     flex-direction: column;
@@ -4716,6 +4845,7 @@
   }
 
   .queue {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -4861,6 +4991,8 @@
     flex: none;
   }
 
+  .queue-btn small { display: block; color: var(--ink-3); font-size: 11px; font-weight: 400; line-height: 14px; }
+
   .queue-btn {
     min-height: 44px;
     padding: 0 10px;
@@ -4891,8 +5023,12 @@
     background: var(--hover-2);
   }
 
+  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: 30dvh; overflow-y: auto; }
+
+  /* It lies over the rows, which can be many, right above the message box. */
   .queue-menu {
     right: 0;
+    bottom: 0;
     left: auto;
     min-width: min(256px, 100%);
   }
@@ -4982,14 +5118,17 @@
   }
 
   .agent-msg :global(.copy) {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 10px;
   }
 
   .file-tag {
     cursor: pointer;
+    max-width: 100%;
     text-align: left;
-    min-height: 36px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
   }
@@ -5203,6 +5342,13 @@
     flex: none;
   }
 
+  /* It lies over the end of what shows, and takes no room from it. */
+  .to-end { position: relative; z-index: 2; flex: none; height: 0; }
+  .to-end button { position: absolute; bottom: 10px; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--raised); color: var(--ink-hi); }
+  .to-end button:hover { border-color: var(--ink-hi); }
+  .to-end i { font-size: 16px; }
+  .stream:focus { outline: none; }
+
   .gate-jump i {
     font-size: 14px;
     color: var(--weld);
@@ -5244,7 +5390,7 @@
 
   .stream {
     flex: 1;
-    overflow-y: auto;
+    overflow: hidden auto;
     padding: 12px 14px 20px 26px;
     display: flex;
     flex-direction: column;
@@ -5383,37 +5529,6 @@
     color: var(--ink-2);
   }
 
-  .thought-card {
-    background: transparent;
-  }
-
-  .thought-head {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: 100%;
-    min-height: 44px;
-    padding: 0 4px;
-    color: var(--ink-3);
-    font-size: 13px;
-    text-align: left;
-  }
-
-  .thought-head i {
-    font-size: 14px;
-  }
-
-  .thought-body {
-    padding: 0 4px 8px 22px;
-    color: var(--ink-3);
-    font-size: 13px;
-    line-height: 19px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-
   .tool-card {
     background: transparent;
   }
@@ -5475,48 +5590,6 @@
   .fold-head i {
     flex: none;
     font-size: 14px;
-  }
-
-  .fold-steps {
-    padding-left: 8px;
-  }
-
-  .fold-steps > :global(.on-thread::before) {
-    content: none;
-  }
-
-  .tool-part + .tool-part {
-    border-top: 1px solid var(--line);
-  }
-
-  .tool-of {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    color: var(--ink-3);
-    font-size: 12px;
-  }
-
-  .tool-details {
-    background: var(--well);
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 4px;
-  }
-
-  .tool-pre {
-    margin: 0;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--ink-hi);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    user-select: text;
-    -webkit-user-select: text;
-    max-height: 240px;
-    overflow-y: auto;
   }
 
   .tool-path {
@@ -5593,6 +5666,65 @@
   .plan-card li.completed,
   .plan-card li.done {
     color: var(--ink-3);
+  }
+
+  .behind-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--ink-hi);
+    font-size: 13px;
+  }
+
+  .behind-line button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--ink-2);
+  }
+
+  .behind-line button span {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .compact {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--ink-3);
+    font-size: 12px;
+  }
+
+  .compact::after {
+    flex: 1;
+    height: 1px;
+    background: var(--line-2);
+    content: "";
+  }
+
+  .compact button {
+    min-height: 44px;
+    color: inherit;
+    text-align: left;
+  }
+
+  .compact button:disabled {
+    opacity: 1;
+  }
+
+  .saw {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+
+  .saw :global(.msg-thumbs) {
+    flex-wrap: nowrap;
+    flex: none;
+    margin: 0;
   }
 
   .note-entry {
@@ -5693,11 +5825,19 @@
     font-weight: 600;
   }
 
-  .btn-reject {
+  .btn-reject:enabled {
     background: transparent;
     border-color: var(--ink-hi);
     color: var(--ink-hi);
   }
+
+  .sign-in { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; padding: 12px; border: 1px solid var(--weld); color: var(--ink-hi); font-size: 14px; line-height: 20px; }
+  .sign-in > :global(.loom-state) { height: 20px; }
+  .waits-too { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; list-style: none; }
+  .waits-too li { overflow: hidden; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+  .waits-too small { margin-right: 8px; color: var(--ink-3); }
+  /* With very large letters there is no room for two beside each other. */
+  @media (max-width: 260px) { .gate-actions { grid-template-columns: 1fr; } }
 
   .gate-ro {
     margin: 0;
@@ -5827,6 +5967,22 @@
     content: "";
   }
 
+  .live-all {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    margin: -12px 0;
+    color: inherit;
+    text-align: left;
+  }
+
+  .live-all .live-text {
+    flex: 0 1 auto;
+  }
+
   .live-text {
     flex: 1;
     min-width: 0;
@@ -5846,182 +6002,12 @@
     font-size: 13px;
   }
 
+  .err-strip > span { min-width: 0; overflow-wrap: anywhere; }
+
   .err-strip i {
     color: var(--madder);
     margin-top: 2px;
     flex: none;
-  }
-
-  .subagents-dock {
-    border-top: 1px solid var(--line);
-    background: var(--bg);
-    flex: none;
-  }
-
-  .subagents-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    min-height: 44px;
-    padding: 0 12px;
-    text-align: left;
-    background: var(--raised);
-  }
-
-  .subagents-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-hi);
-  }
-
-  .subagents-sum {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .subagents-head i {
-    flex: none;
-    font-size: 14px;
-    color: var(--ink-3);
-  }
-
-  .subagents-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    max-height: 196px;
-    overflow-y: auto;
-    border-top: 1px solid var(--line);
-    -webkit-overflow-scrolling: touch;
-  }
-
-  @media (max-height: 500px) {
-    .top-bar {
-      min-height: 48px;
-      padding: 2px 8px 2px 4px;
-    }
-
-    .conn-banner {
-      padding: 0 10px 0 14px;
-    }
-
-    .banner-retry {
-      min-height: 36px;
-    }
-
-    .subagents-head {
-      min-height: 40px;
-    }
-
-    .subagents-list {
-      max-height: 52px;
-    }
-
-    .attach-strip {
-      padding: 4px 10px;
-    }
-
-    .attach-item {
-      width: 44px;
-      height: 44px;
-    }
-
-    .attach-note {
-      display: none;
-    }
-
-    .composer {
-      padding: 4px 8px max(4px, var(--safe-b));
-    }
-
-    .composer-input {
-      min-height: 30px;
-      padding: 5px 10px 2px;
-      line-height: 20px;
-    }
-
-    .composer-actions {
-      padding: 0 2px 2px;
-    }
-
-    .plus-sep {
-      margin: 2px 0;
-    }
-
-    .stream {
-      min-height: 0;
-      padding-top: 8px;
-      padding-bottom: 10px;
-    }
-  }
-
-  .subagent-item {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
-  }
-
-  .subagent-item:last-child {
-    border-bottom: 0;
-  }
-
-  .subagent-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 1;
-    min-width: 0;
-    min-height: 46px;
-    padding: 6px 12px;
-    text-align: left;
-  }
-
-  .subagent-row:active:enabled {
-    background: var(--hover);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .subagent-row:hover:enabled {
-      background: var(--hover);
-    }
-  }
-
-  .subagent-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .subagent-name {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--ink-hi);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .subagent-sub {
-    font-size: 12px;
-    color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .subagent-time {
-    flex: none;
-    color: var(--ink-3);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
   }
 
   .woke {
@@ -6033,6 +6019,10 @@
     color: var(--ink-3);
     font-size: 13px;
   }
+
+  .came { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; margin: -6px 0; color: inherit; text-align: left; }
+  .came span { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--edge-2); text-underline-offset: 3px; }
+  .came i { flex: none; font-size: 13px; }
 
   .woke span:last-child {
     min-width: 0;
@@ -6046,11 +6036,6 @@
     text-decoration: underline;
     text-decoration-color: var(--edge-2);
     text-underline-offset: 3px;
-  }
-
-  .subagent-stop {
-    color: var(--madder);
-    border-left: 1px solid var(--line);
   }
 
   .attach-err {
@@ -7293,17 +7278,74 @@
     }
   }
 
-  /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */
-  @media (max-height: 560px) {
-    .pop-menu,
-    .plus-menu,
-    .slash-menu,
-    .at-menu {
-      max-height: calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b));
-    }
+  /* A menu ends below the thread's header, however high the message box is. */
+  .pop-menu,
+  .plus-menu,
+  .slash-menu,
+  .at-menu {
+    max-height: min(440px, calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
+  }
 
+  @media (max-height: 560px) {
     .pop-menu {
       padding: 2px 4px;
+    }
+  }
+
+  @media (max-height: 500px) {
+    .top-bar {
+      min-height: 48px;
+      padding: 2px 8px 2px 4px;
+    }
+
+    .conn-banner {
+      padding: 0 10px 0 14px;
+    }
+
+    .banner-retry {
+      min-height: 36px;
+    }
+
+    .attach-strip {
+      padding: 4px 10px;
+    }
+
+    .attach-item {
+      width: 44px;
+      height: 44px;
+    }
+
+    .attach-note {
+      display: none;
+    }
+
+    .composer {
+      padding: 4px 8px max(4px, var(--safe-b));
+    }
+
+    .composer-input {
+      min-height: 30px;
+      padding: 5px 10px 2px;
+      line-height: 20px;
+      max-height: 68px;
+    }
+
+    .queue-rows {
+      max-height: 22dvh;
+    }
+
+    .composer-actions {
+      padding: 0 2px 2px;
+    }
+
+    .plus-sep {
+      margin: 2px 0;
+    }
+
+    .stream {
+      min-height: 0;
+      padding-top: 8px;
+      padding-bottom: 10px;
     }
   }
 
@@ -7313,5 +7355,14 @@
     .at-menu {
       padding: 2px 0;
     }
+  }
+
+  @media (min-width: 900px) {
+    .model-pop { left: max(8px, calc((100% - 784px) / 2)); }
+    .guard-pop { right: max(8px, calc((100% - 784px) / 2)); }
+    .stream { scrollbar-gutter: stable both-edges; } /* the column stays where it is when the bar comes */
+    .composer-err, .attach-err, .attach-strip, .file-strip, .queue { margin-right: max(8px, calc((100% - 784px) / 2)); margin-left: max(8px, calc((100% - 784px) / 2)); }
+    .stream { padding-right: max(0px, calc((100% - 784px) / 2 - 9px)); padding-left: max(11px, calc((100% - 760px) / 2 - 9px)); } /* 9px is the bar */
+    .composer { padding-right: max(8px, calc((100% - 784px) / 2)); padding-bottom: 16px; padding-left: max(8px, calc((100% - 784px) / 2)); border-top: 0; }
   }
 </style>

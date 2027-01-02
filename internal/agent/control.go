@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -183,11 +185,12 @@ type Wish struct {
 	Words  string // exactly what will happen
 	Looks  bool   // it changes nothing
 	Risky  bool
-	Each   bool   // the person is asked each time, with full access too
-	Rule   string // what "always" would remember; "" if it is asked each time
-	Always string // the same in words
-	Diffs  []Diff // what a file would be like
-	Design string // the design file that it gives the person
+	Each   bool            // the person is asked each time, with full access too
+	Rule   string          // what "always" would remember; "" if it is asked each time
+	Always string          // the same in words
+	Diffs  []Diff          // what a file would be like
+	Design string          // the design file that it gives the person
+	Input  json.RawMessage // what the agent gave the tool: it tells uses of one tool at the same time apart
 	// A command, its folder in the project, and what else belongs to it.
 	Command, Dir, More string
 }
@@ -200,7 +203,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	if ask && !w.Each && w.Rule != "" && m.allowed(w.Rule) {
 		ask = false
 	}
-	e := h.entry(w.Tool)
+	e := h.entry(w.Tool, w.Input)
 	if e == nil && ask { // the agent tells its thread on another line, which can be a little later
 		m.mu.Unlock()
 		select {
@@ -208,7 +211,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 		case <-ctx.Done():
 		}
 		m.mu.Lock()
-		e = h.entry(w.Tool)
+		e = h.entry(w.Tool, w.Input)
 	}
 	defer m.mu.Unlock()
 	if ctx.Err() != nil {
@@ -217,7 +220,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 	own := false
 	if e == nil {
 		if !ask {
-			t.early = append(t.early, early{w.Tool, Plain(w.Words), Plain(w.Design), time.Now()}) // the agent tells its thread in a moment
+			t.early = append(t.early, early{w.Tool, Plain(w.Words), Plain(w.Design), w.Input, time.Now()}) // the agent tells its thread in a moment
 			return nil
 		}
 		own = true
@@ -274,7 +277,7 @@ func (h *Hand) May(ctx context.Context, w Wish) error {
 func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 	m, t := h.m, h.t
 	m.mu.Lock()
-	e := h.entry("ask_question")
+	e := h.entry("ask_question", nil)
 	if e == nil {
 		m.mu.Unlock()
 		select {
@@ -282,7 +285,7 @@ func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 		case <-ctx.Done():
 		}
 		m.mu.Lock()
-		e = h.entry("ask_question")
+		e = h.entry("ask_question", nil)
 	}
 	defer m.mu.Unlock()
 	if ctx.Err() != nil {
@@ -355,39 +358,69 @@ func (h *Hand) AskQuestion(ctx context.Context, q Question) (string, error) {
 // early is a use of weft's tool that the agent has not told its thread about yet.
 type early struct {
 	tool, words, design string
+	input               json.RawMessage
 	at                  time.Time
 }
 
-// said takes the words of a use that came before the agent told about it, if there is one from just now. m.mu is held.
-func (t *thread) said(tool string) (words, design string) {
-	t.early = slices.DeleteFunc(t.early, func(x early) bool {
-		if words == "" && x.tool == tool && time.Since(x.at) < 5*time.Second {
-			words, design = x.words, x.design
-			return true
-		}
-		return time.Since(x.at) >= 5*time.Second
-	})
-	return words, design
+// said takes the words of a use that came before the agent told about it, if there is one from just now: the one with the same
+// input, or else the first. m.mu is held.
+func (t *thread) said(tool string, input json.RawMessage) (words, design string) {
+	t.early = slices.DeleteFunc(t.early, func(x early) bool { return time.Since(x.at) >= 5*time.Second })
+	i := slices.IndexFunc(t.early, func(x early) bool { return x.tool == tool && sameInput(x.input, input) })
+	if i < 0 {
+		i = slices.IndexFunc(t.early, func(x early) bool { return x.tool == tool })
+	}
+	if i < 0 {
+		return "", ""
+	}
+	x := t.early[i]
+	t.early = slices.Delete(t.early, i, i+1)
+	return x.words, x.design
 }
 
-// entry is the running call of a tool in the thread, if the agent told about it. m.mu is held.
-func (h *Hand) entry(tool string) *Entry {
+// sameInput says whether an agent gave a tool the same twice. What it has not told yet is not the same as anything.
+func sameInput(a, b json.RawMessage) bool {
+	var x, y map[string]any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && len(x) > 0 && reflect.DeepEqual(x, y)
+}
+
+// entry is the running call of a tool in the thread, if the agent told about it. Of several at once it is the one with this input,
+// or else the first that has not begun. Without an input it can be the last, too. m.mu is held.
+func (h *Hand) entry(tool string, input json.RawMessage) *Entry {
+	var same, next, last *Entry
 	for _, e := range slices.Backward(h.t.entries) {
 		if e.Type == "user" && !e.Midway {
-			return nil
+			break
 		}
-		if e.Tool != nil && e.Tool.weft == tool && len(e.Tool.Choices) == 0 && (e.Tool.Status == "pending" || e.Tool.Status == "in_progress") {
-			return e
+		x := e.Tool
+		if x == nil || x.weft != tool || len(x.Choices) > 0 || x.Status != "pending" && x.Status != "in_progress" {
+			continue
+		}
+		if last == nil {
+			last = e
+		}
+		if sameInput(x.Input, input) && (same == nil || x.Weft == "") {
+			same = e
+		}
+		if x.Weft == "" {
+			next = e
 		}
 	}
-	return nil
+	if len(input) > 0 { // the last one has its words: this use is another, which the agent tells of in a moment
+		last = nil
+	}
+	return cmp.Or(same, next, last)
 }
 
 // Stopped says that the person stopped a tool that runs. The agent only hears an error, and would call it a failure.
-func (h *Hand) Stopped(tool string) {
+func (h *Hand) Stopped(tool string, input json.RawMessage) {
 	h.m.mu.Lock()
 	defer h.m.mu.Unlock()
-	if e := h.entry(tool); e != nil {
+	e := h.entry(tool, input)
+	if e == nil { // the agent did not tell what it gave the tool
+		e = h.entry(tool, nil)
+	}
+	if e != nil {
 		e.Tool.stopped = true
 	}
 }

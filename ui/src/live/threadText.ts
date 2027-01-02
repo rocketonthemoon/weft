@@ -1,5 +1,6 @@
 // A thread as Markdown: all that weft keeps of it, as it was said and done.
 import type { Entry, Hunk, Tool } from "./agentTypes.ts";
+import { compacted } from "./steps.ts";
 import { many } from "./usage.ts";
 
 /** A block of text as it is. The fence is longer than any in the text. */
@@ -39,6 +40,7 @@ function entry(e: Entry): string {
   if (e.type === "plan") return `### Plan\n\n${(e.plan ?? []).map((p) => `- [${p.status === "completed" ? "x" : " "}] ${clean(p.text)}`).join("\n")}`;
   if (e.type === "checks") return `### Checks\n\n${(e.checks ?? []).map((c) => `- ${c.name}: ${c.status === "before" ? "already failed before this change" : c.status}${c.output && c.status === "failed" ? `\n\n${block(c.output)}` : ""}`).join("\n")}`;
   if (e.type === "goal") return `### Goal reached\n\n${e.text ?? ""}`;
+  if (e.type === "compact") return `*${compacted(e, false)}*${e.text ? `\n\n${e.text}` : ""}`;
   if (e.sub) return [tool({ ...e.tool!, title: `Subagent: ${e.tool!.title}` }), e.sub.task && `Its task:\n\n${e.sub.task}`, e.sub.report && `What it reported:\n\n${e.sub.report}`].filter(Boolean).join("\n\n");
   if (e.tool) return tool(e.tool);
   if (e.type === "note") return e.text ? `*${clean(e.text)}*` : "";

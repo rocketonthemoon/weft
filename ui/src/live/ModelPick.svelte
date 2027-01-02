@@ -413,7 +413,7 @@
   .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option[aria-expanded="true"] { background: var(--over); border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
-  .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
+  .option.warn, .option.warn:hover:enabled { border-color: var(--ink-hi); color: var(--ink-hi); }
   .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .eff { flex: none; color: var(--ink-3); white-space: nowrap; }
   .option i { flex: none; font-size: 14px; }

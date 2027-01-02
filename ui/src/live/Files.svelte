@@ -745,7 +745,7 @@
   .note button:not(.icon) { flex: none; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .note button:not(.icon):hover:enabled { text-decoration: underline; }
   .note button:disabled { opacity: 0.5; cursor: default; }
-  .note .shut { width: 20px; height: 20px; }
+  .note .shut { width: 24px; height: 24px; }
   p.ask { margin: 0 0 16px; padding: 0; }
   div.ask { display: flex; align-items: center; gap: 8px; }
   .ask label { display: flex; flex: 1; align-items: center; gap: 6px; }

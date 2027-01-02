@@ -10,6 +10,7 @@
 //	plan STEP, STEP
 //	tool NAME JSON      uses a tool of weft and answers with the result; * in JSON is the last id it was given
 //	quiet NAME JSON     the same, without telling the thread
+//	together NAME JSON ; JSON   uses it for each of them at the same moment, and answers with a short sum of each result
 //	key                 answers with the key it has for weft's tools
 //	polite NAME JSON    the same, but asks for permission itself first
 //	rest MS             does nothing for a while
@@ -29,6 +30,7 @@ package fakeagent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -38,6 +40,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -334,6 +337,15 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			_, _ = fmt.Sscan(rest, &in, &out, &cache)
 			used = &acp.Usage{InputTokens: in, OutputTokens: out, CachedReadTokens: &cache, TotalTokens: in + out + cache}
 			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000}})
+		case "compact": // sums up the talk, as Claude does when it runs out of room
+			at := acp.CompactionId(id)
+			send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusInProgress}})
+			if rest == "fails" {
+				send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusFailed, Error: acp.PatchSet("no room for it")}})
+				break
+			}
+			send(acp.SessionUpdate{CompactionSummaryChunk: &acp.SessionUpdateCompactionSummaryChunk{CompactionId: at, Content: acp.TextBlock("raw")}})
+			send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusCompleted, Summary: acp.PatchSet([]acp.ContentBlock{acp.TextBlock(rest)})}})
 		case "quota":
 			tellQuota(rest)
 		case "say":
@@ -424,6 +436,18 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 				send(acp.UpdateToolCall(id, acp.WithUpdateStatus(status)))
 			}
 			say(text + "\n")
+		case "together":
+			all := strings.Split(body, " ; ")
+			sums := make([]string, len(all))
+			var wg sync.WaitGroup
+			for i, in := range all {
+				wg.Go(func() {
+					text, _ := (&Agent{weft: a.weft}).use(ctx, name, in)
+					sums[i] = fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:12]
+				})
+			}
+			wg.Wait()
+			say("sums " + strings.Join(sums, " ") + "\n")
 		case "env":
 			say(name + " is " + os.Getenv(name))
 		case "key":
@@ -499,7 +523,11 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 }
 
 func (a *Agent) run(ctx context.Context, session acp.SessionId, id acp.ToolCallId, command string, send func(acp.SessionUpdate), say func(string)) {
-	raw, _ := json.Marshal(map[string]string{"command": command})
+	in := map[string]string{"command": command}
+	if cmd, what, ok := strings.Cut(command, "; for "); ok { // says what it is for, as Claude does
+		command, in = cmd, map[string]string{"command": cmd, "description": what}
+	}
+	raw, _ := json.Marshal(in)
 	res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: session,
 		ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(command), Kind: acp.PatchSet(acp.ToolKindExecute), RawInput: acp.PatchSet(json.RawMessage(raw))},
 		Options:  []acp.PermissionOption{{OptionId: "yes", Name: "Yes", Kind: "allow_once"}, {OptionId: "all", Name: "Yes to every command", Kind: "allow_always"}, {OptionId: "no", Name: "No", Kind: "reject_once"}}})

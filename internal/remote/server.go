@@ -672,6 +672,7 @@ func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots 
 			}
 		}
 	}
+	m.Notify("prefs", nil) // a phone that is open shows the same at once
 	m.audit.Record(ctx, "desktop", "prefs", "", "ok", fmt.Sprintf("redact=%t screenshots=%t maxDiff=%d port=%d", prefs.RedactSecrets, prefs.AllowScreenshots, prefs.MaxDiffLines, prefs.Port))
 	return m.DesktopStatus(ctx)
 }
@@ -830,7 +831,7 @@ func (m *Manager) SetDeviceScope(ctx context.Context, id, scope string) (Desktop
 	if prevScope != "" && !ScopeAllows(scope, prevScope) {
 		_ = m.cfg.Store.ExpireRemoteNoncesForDevice(ctx, id, m.now().UnixMilli())
 	}
-	m.notifyDevice(id, WSMessage{Type: "state", Data: map[string]string{"reason": "scope", "scope": scope}})
+	m.notifyDevice(id, WSMessage{Type: "scope", Data: map[string]string{"scope": scope}})
 	m.audit.Record(ctx, "desktop", "device/scope", FormatMaskedID(id), "ok", scope)
 	return m.DesktopStatus(ctx)
 }
@@ -1240,7 +1241,7 @@ func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope s
 	}
 	m.mu.Unlock()
 	if locked && !allowLocked {
-		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from weft on this computer.")
+		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from weft on your computer.")
 		return store.RemoteDevice{}, false
 	}
 	if needScope != "" && !ScopeAllows(dev.Scope, needScope) {
@@ -1288,7 +1289,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	if m.pairing == nil {
 		m.mu.Unlock()
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
-		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on this computer.")
+		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on your computer.")
 		return
 	}
 	m.mu.Unlock()
@@ -1326,7 +1327,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		if burned {
 			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "locked", "too many failed attempts; code burned")
-			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on this computer.")
+			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on your computer.")
 			return
 		}
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", fmt.Sprintf("invalid code (%d/%d)", fails, MaxPairingFails))
@@ -1341,7 +1342,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if activePending >= maxPendingPairs {
 		m.mu.Unlock()
-		writeErr(w, http.StatusTooManyRequests, "Too many pending pairing requests. Approve or cancel one on this computer.")
+		writeErr(w, http.StatusTooManyRequests, "Too many pending pairing requests. Approve or cancel one on your computer.")
 		return
 	}
 	pollToken, pollHash, err := GenerateToken()
@@ -1662,10 +1663,11 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Nonce    string   `json:"nonce"`
-		Choice   string   `json:"choice"`
-		Text     string   `json:"text"`
-		Selected []string `json:"selected"`
+		Nonce    string         `json:"nonce"`
+		Choice   string         `json:"choice"`
+		Text     string         `json:"text"`
+		Selected []string       `json:"selected"`
+		Values   map[string]any `json:"values"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
@@ -1728,6 +1730,7 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 		WordsSHA256: rec.WordsSHA256,
 		Text:        in.Text,
 		Selected:    in.Selected,
+		Values:      in.Values,
 	})
 	if err != nil {
 		status := http.StatusConflict
@@ -2979,6 +2982,9 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 			case <-ticker.C:
 				pctx, pcancel := context.WithTimeout(ctx, wsPingTimeout)
 				err := c.Ping(pctx)
+				if err == nil { // a page can't see a ping, and tells by this that the computer does not sleep
+					err = c.Write(pctx, websocket.MessageText, []byte(`{"type":"alive"}`))
+				}
 				pcancel()
 				if err != nil {
 					cancel()

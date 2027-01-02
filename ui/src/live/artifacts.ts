@@ -105,7 +105,7 @@ export function extractArtifacts(entries: Entry[]): Artifact[] {
       const hasTableOrList = blocks.filter((b) => b.kind === "table" || b.kind === "list").length;
       const isDocument = e.text.trim().length >= 160 && ((headings >= 2 && (hasTableOrList >= 1 || hasRich)) || (headings >= 1 && (hasRich || refPath !== undefined)));
       if (isDocument || (refPath && /(?:plan|artifact|report|walkthrough|summary|spec)/i.test(refPath))) {
-        const title = headingText(e.text) || (refPath ? refPath.split(/[\\/]/).at(-1)!.replace(/\.md$/i, "") : "Document");
+        const title = headingText(e.text) || (refPath ? /[\\/]plans?[\\/][^\\/]+$/i.test(refPath) ? "Plan" : refPath.split(/[\\/]/).at(-1)!.replace(/\.md$/i, "") : "Document");
         const kind = classify(title, e.text);
         out.push({
           id: `e${e.id}`,

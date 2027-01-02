@@ -31,6 +31,8 @@ export class Agents {
   get project() { return this.#project; }
   #startSeq = 0;
   /** Every step of the thread shows, with its time. */
+  /** New threads whose model the person chose. It stays when the pane is closed and opened. */
+  chosenModel = $state.raw<Record<string, boolean>>({});
   details = $state(false);
   #coming = $state(""); // the agent of a thread that is being made
   /** A thread is being made. */

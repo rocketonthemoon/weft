@@ -364,10 +364,11 @@
   .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
   .head-acts { display: flex; flex: none; align-items: center; gap: 2px; }
   .lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px var(--mono); color: var(--ink-3); text-transform: lowercase; }
-  .copy { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 2px; color: var(--ink-3); font-size: 11.5px; }
+  .copy { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 2px; color: var(--ink-3); font-size: 11.5px; }
   .copy:hover { background: var(--hover-2); color: var(--ink-hi); }
   .copy.ok { color: var(--lichen); }
   .copy i { font-size: 12px; }
+  @media (pointer: coarse) { .copy { position: relative; height: 32px; padding: 0 12px; font-size: 13px; } .copy::after { content: ""; position: absolute; inset: -6px 0; } }
   .mm-wrap { padding: 12px; overflow-x: auto; scrollbar-width: thin; }
   .mm-svg { display: block; height: auto; margin: 0 auto; }
   .mm-node { fill: var(--raised); stroke: var(--edge-2); stroke-width: 1.25; }
@@ -382,11 +383,11 @@
   .mm-elabel { fill: var(--ink-2); font: 11px/14px var(--mono); }
   pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 12px/18px var(--mono); }
   pre code { padding: 0; border: 0; background: none; color: var(--ink); }
-  .tok-kw { color: var(--orchil); }
-  .tok-str { color: var(--lichen); }
-  .tok-num { color: var(--weld); }
-  .tok-com { color: var(--off); font-style: italic; }
-  .tok-type { color: var(--type); }
+  .tok-kw { color: var(--ink-hi); font-weight: 700; } /* as in the editor */
+  .tok-str { color: #b7cca0; }
+  .tok-num { color: #e0be9a; }
+  .tok-com { color: #969693; }
+  .tok-type { color: #a5c6d4; }
   a { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   a:hover { text-decoration-color: var(--ink-hi); }
   .wide { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 2px; scrollbar-width: thin; }

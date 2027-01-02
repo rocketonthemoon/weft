@@ -8,7 +8,7 @@
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import VariationBar from "./VariationBar.svelte";
-  import { gives, has, lastOf, now, part, requests, rows, step, together, wentWrong } from "./steps.ts";
+  import { compacted, gives, has, folded, lastOf, now, part, requests, rows, step, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
@@ -20,7 +20,7 @@
   import Marks from "./Marks.svelte";
   import UsageStrip from "./UsageStrip.svelte";
   import Behind from "./Behind.svelte";
-  import { behind, runs, type Work } from "./behind.ts";
+  import { behind, how, runs, type Work } from "./behind.ts";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { Git } from "./git.svelte.ts";
@@ -248,7 +248,7 @@
     await sendAgain(target, false);
   }
   // The last step says by itself that the agent is at work.
-  const moves = $derived(["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices);
+  const moves = $derived(agents.entries.at(-1)?.compact?.is === "running" || (["pending", "in_progress"].includes(agents.entries.at(-1)?.tool?.status ?? "") && !agents.entries.at(-1)?.tool?.choices));
   const lastEntry = $derived(agents.entries.at(-1));
   const quickChoices = $derived(!agents.busy && t?.status === "idle" && lastEntry?.type === "text" && lastEntry.text ? extractQuickChoices(lastEntry.text) : null);
   let sendingQuick = $state(false);
@@ -544,7 +544,7 @@
 
 {#snippet entry(e: Entry, at = "")}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
-        {#if e.auto === "woke"}<p class="note woke"><State is={/^Failed/.test(e.text ?? "") ? "failed" : /^Stopped/.test(e.text ?? "") ? "loose" : "done"} /><span title={e.text}>{e.text}</span></p>
+        {#if e.auto === "woke"}<p class="note woke"><State is={/^Failed/.test(e.text ?? "") ? "failed" : /^Stopped/.test(e.text ?? "") ? "loose" : "done"} />{#if agents.every.some((x) => x.id === e.ends)}<button class="ends" title="Show what it did" onclick={() => onbehind(agents.every.find((x) => x.id === e.ends)!)}>{e.text}</button>{:else}<span title={e.text}>{e.text}</span>{/if}</p>
         {:else if e.type === "user" && e.auto}
           {@const more = parts(e.text ?? "")[1]}
           <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>{told(e)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
@@ -592,6 +592,9 @@
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
+        {:else if e.type === "compact"}
+          <div class="compact"><button disabled={!e.text || e.compact?.is !== "done"} aria-expanded={thoughtOpen(e.id)} title={e.text ? "What the agent keeps of it" : undefined} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>{compacted(e, agents.busy)}{#if e.compact?.is === "running" && agents.busy}<State is="working" />{/if}</button></div>
+          {#if e.text && e.compact?.is === "done" && thoughtOpen(e.id)}<div class="thinking"><Says text={e.text} /></div>{/if}
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
           <ToolCard tool={e.tool} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
@@ -605,7 +608,7 @@
   {#if agents.details}<p class="note end">Worked for {took(ms)}{e.waited ? `, waited ${took(e.waited)} for you` : ""}.{#if e.used?.total}{" "}{many(e.used.total)} tokens: {kinds(e.used)}.{/if}</p>
   {:else if ms >= 10_000}
     {@const shows = !!openThought[-e.id - 0.5]}
-    <div class="fold end">{#if did.length}<button class="thought" aria-expanded={shows} title="Every step of this turn" onclick={() => (openThought[-e.id - 0.5] = !shows)}>Worked for {took(ms)}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>{#if shows}<div class="thinking">{#each did as x (x.id)}{@render entry(x, "all ")}{/each}</div>{/if}{:else}<span class="note">Worked for {took(ms)}</span>{/if}</div>{/if}
+    <div class="fold end">{#if did.length}<button class="thought" aria-expanded={shows} title="Every step of this turn" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.5] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>Worked for {took(ms)}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>{#if shows}<div class="thinking">{#each did as x (x.id)}{@render entry(x, "all ")}{/each}</div>{/if}{:else}<span class="note">Worked for {took(ms)}</span>{/if}</div>{/if}
 {/snippet}
 
 {#snippet which()}
@@ -650,16 +653,16 @@
               {/if}
             {:else}{#if !coming}<p>No threads in this project yet.</p>{/if}{/each}
           {:else}
-            {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
-            {#if t?.canLogout && t.status !== "signin"}
-              {@const busyAuth = agents.busy || !!t.signing || t.status === "starting"}
-              <button class="item" disabled={busyAuth} title={busyAuth ? "Wait until the agent is done or stop it first" : "Sign out of this agent"} onclick={() => { menu = ""; act("logout"); }}><span>Sign out</span></button>
-            {/if}
             {#if agents.entries.length}<button class="item" onclick={() => { menu = ""; ondetails(); }}><span>{agents.details ? "Hide the details" : "Show the details"}</span><small>{detailKeys}</small></button>{/if}
             <button class="item" onclick={() => { menu = ""; draft.text = "/goal "; focus(); }}><span>Set a goal</span><small>/goal</small></button>
             <button class="item" onclick={() => { menu = ""; usage(); }}><span>Usage</span><small>/usage</small></button>
             <button class="item" onclick={() => { menu = ""; onschedule(); }}><span>Scheduled tasks</span><small>/schedule</small></button>
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
+            {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
+            {#if t?.canLogout && t.status !== "signin"}
+              {@const busyAuth = agents.busy || !!t.signing || t.status === "starting"}
+              <button class="item" disabled={busyAuth} title={busyAuth ? "Wait until the agent is done or stop it first" : "Sign out of this agent"} onclick={() => { menu = ""; act("logout"); }}><span>Sign out</span></button>
+            {/if}
           {/if}
         </div>
       {/key}{/if}
@@ -683,8 +686,11 @@
           {@const live = agents.busy ? now(e.fold) : undefined}
           <!-- A step that the person opened stays in sight when the next one makes it one of several. -->
           {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.tool.id} out`])}
-          <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{together(e.fold)}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
-            {#if shows}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>{/if}</div>
+          <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !live.sub && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{folded(e.fold, false)}{#if !shows && e.fold.some((x) => x.sub && how(x) === "working")}<State is="working" />{/if}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
+            {#if shows}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>
+            {:else}{@const saw = e.fold.flatMap((x) => (x.tool?.images ?? []).map((p, i) => ({ p, i, x })))}
+              {#if saw.length}<div class="saw" role="group" aria-label="What the agent saw">{#each saw as s (`${s.x.id} ${s.i}`)}<button title={step(s.x.tool!).did + " " + step(s.x.tool!).what} aria-label="Show the step of this picture" onclick={() => { opened[`${s.x.tool!.id} out`] = true; openThought[-e.id] = true; }}><img src={src(s.p)} alt="" /></button>{/each}</div>{/if}
+            {/if}</div>
         {:else if "end" in e}{@render ended(e.end, e.did)}
         {:else}{@render entry(e)}{/if}
       {:else}{#if sought}<p class="note">{wrong && !words.trim() ? "No step failed." : "No step has that in it."}</p>{/if}
@@ -944,7 +950,7 @@
   .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .jump:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .last { display: block; margin-top: 10px; }
-  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; white-space: normal; overflow-wrap: anywhere; }
   .lately:hover { text-decoration-color: currentColor; }
   .jump.asks { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .jump.asks:hover { background: var(--blue-hover); }
@@ -966,6 +972,7 @@
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px; background: var(--well); border-radius: 2px; font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
+  .ends { min-width: 0; overflow: hidden; color: inherit; text-align: left; text-overflow: ellipsis; text-decoration: underline; text-decoration-color: var(--edge-2); text-underline-offset: 3px; white-space: nowrap; } .ends:hover { color: var(--ink-hi); text-decoration-color: currentColor; }
   .woke { display: flex; align-items: center; gap: 9px; } .woke span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thought { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--ink-3); text-align: left; white-space: normal; }
   .thought i { flex: none; font-size: 14px; }
@@ -980,6 +987,15 @@
   .steps li > span:not(.how) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .how { flex: none; width: 25px; padding-top: 3.5px; }
   .steps .in_progress { color: var(--ink-hi); }
+  .compact { display: flex; align-items: center; gap: 12px; color: var(--ink-3); }
+  .compact::after { flex: 1; height: 1px; background: var(--line-2); content: ""; }
+  .compact button { display: flex; align-items: center; gap: 8px; min-width: 0; color: inherit; font-size: 12px; }
+  .compact button:not(:disabled):hover { color: var(--ink-hi); text-decoration: underline; text-underline-offset: 4px; }
+  .compact button:disabled { opacity: 1; cursor: default; }
+  .saw { display: flex; gap: 6px; margin-top: 6px; overflow-x: auto; }
+  .saw button { flex: none; width: 72px; height: 52px; padding: 0; border: 1px solid var(--line-2); overflow: hidden; }
+  .saw button:hover { border-color: var(--ink-hi); }
+  .saw img { width: 100%; height: 100%; margin: 0; border: 0; object-fit: cover; object-position: top; }
   .note { margin: 0; color: var(--ink-3); user-select: text; overflow-wrap: anywhere; }
   .busy { display: flex; align-items: center; gap: 7px; }
   .busy .elapsed { font: 11px/16px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }

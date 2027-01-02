@@ -1,4 +1,5 @@
 // The agent in the whole window: a real page, a project's real files, and an agent that does what a request says.
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -82,6 +83,8 @@ test("model, effort and permission are chosen under the message, before the firs
   const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menu", { name: "Effort" }).getByRole("menuitemradio", { name: "High" }).click()]);
   await button("Model: Large · High").waitFor();
   await shoot("settings-row");
+  for (let i = 0; i < 2; i++) await win.getByRole("button", { name: "Right pane", exact: true }).click();
+  await button("Model: Large · High").waitFor(); // closing the pane does not forget it
   // What the agent tells meanwhile does not take the keys away from where the person is in a menu.
   await button("Model: Large · High").click();
   await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
@@ -253,7 +256,7 @@ test("a command waits for an answer, and always means that command", async () =>
   await win.getByText("covers only this exact command, in this project.").waitFor();
   await shoot("ask");
   await win.getByRole("button", { name: "Reject", exact: true }).click();
-  await win.getByText("not run").waitFor();
+  await win.getByText("not run", { exact: true }).waitFor();
   await say("run echo hello");
   await win.getByRole("button", { name: "Always allow" }).click();
   await win.locator(".card").last().getByRole("button", { name: "Ran echo hello Done" }).waitFor();
@@ -316,8 +319,11 @@ test("what goes on behind the talk is listed, opens in a tab and can be stopped"
   for (const name of ["npm run slow", "Look at the pages"]) await win.getByRole("button", { name: `Close ${name}` }).click();
 });
 
+/** An answer that is longer than a phone is high. */
+const long = `say ${"The ferry leaves the old harbour at noon and comes back in the evening. ".repeat(40)}`;
+
 /** Another window with cookies of its own stands for the phone, and may do what scope says. */
-async function withPhone(scope, what) {
+async function withPhone(scope, what, size = [390, 844]) {
   const ask = (what, body = {}) => win.evaluate(async ([what, body]) => {
     const r = await fetch(`/live/remote/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(`${what}: ${await r.text()}`);
@@ -326,18 +332,19 @@ async function withPhone(scope, what) {
   const port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
   await ask("enable", { enabled: true, port });
   const { code } = (await ask("pair/start")).pairing;
-  await weft.evaluate(({ BrowserWindow }, [url, scope]) => { new BrowserWindow({ width: 390, height: 844, webPreferences: { partition: `phone-${scope}` } }).loadURL(url).catch(() => {}); }, [`http://127.0.0.1:${port}/#code=${code}`, scope]);
+  await weft.evaluate(({ BrowserWindow }, [url, id, width, height]) => { new BrowserWindow({ width, height, webPreferences: { partition: `phone-${id}` } }).loadURL(url).catch(() => {}); }, [`http://127.0.0.1:${port}/#code=${code}`, randomUUID(), ...size]);
   // weft opens windows of its own meanwhile, for the app's pages: it is the one with the phone's address.
   let phone;
   await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
   phone.setDefaultTimeout(10000);
   try {
+    await phone.setViewportSize({ width: size[0], height: size[1] }); // also where the screen is smaller than that, as on GitHub's Macs
     await phone.locator("form input").last().fill("Phone");
     await phone.locator("form button").last().click();
     let asks;
     await until(async () => (asks = await win.evaluate(async () => (await (await fetch("/live/remote/status")).json()).pending?.[0]?.id)), "the phone asks to be let in");
     await ask("pair/decide", { id: asks, trust: true, label: "Phone", scope });
-    await what(phone);
+    await what(phone).catch(async (e) => { if (process.env.DBG) await phone.screenshot({ path: process.env.DBG }); throw e; });
   } finally {
     await phone.close();
     await ask("enable", { enabled: false });
@@ -350,29 +357,71 @@ test("the phone app shows the same lines", () => withPhone("read", async (phone)
   await line.or(thread).first().waitFor();
   if (!(await line.count())) await thread.click();
   await line.click();
-  const step = phone.locator(".fold-steps .tool-card", { hasText: "echo hello" });
-  await step.getByRole("button", { name: /^Ran echo hello/ }).click();
-  await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  const sheet = phone.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Ran echo hello" }).click();
+  await sheet.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await sheet.getByRole("button", { name: "Back", exact: true }).click();
+  await until(() => sheet.getByRole("button", { name: "Ran echo hello" }).evaluate((n) => n === document.activeElement), "the way back leads to the same step");
+  await phone.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
   if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
   assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
+  const turns = phone.getByRole("button", { name: /^Worked for / }), before = await turns.count();
+  // A command goes by what the agent says that it is for. The command itself is behind it.
+  await say("look index.html\nsay I look at the page first.\nrun echo hi; for Find the person\nrun exit 3; for Count the rest\nsay Both are done.");
+  for (const command of ["echo hi", "exit 3"]) { // the question shows the command itself
+    await win.locator(".asks").getByText(command, { exact: true }).waitFor();
+    await win.getByRole("button", { name: "Allow", exact: true }).click();
+  }
+  await win.locator(".thread > .says", { hasText: "Both are done." }).waitFor();
+  await idle();
+  await win.locator(".thread").getByRole("button", { name: /Count the rest/ }).waitFor();
+  await until(async () => (await turns.count()) > before, "the phone has the end of this turn");
+  await turns.last().click();
+  const all = sheet.locator("li");
+  await until(async () => (await all.count()) === 4, "its steps, and what it said between them");
+  assert.match(await all.nth(1).innerText(), /I look at the page first\./);
+  assert.match(await all.nth(2).innerText(), /^Found the person/);
+  assert.match(await all.nth(3).innerText(), /Count the rest\s+Failed/);
+  await all.nth(2).getByRole("button").click();
+  await sheet.locator(".part", { hasText: "Command" }).getByText("echo hi", { exact: true }).waitFor();
+  await phone.keyboard.press("Escape");
+  await all.first().waitFor();
+  await phone.keyboard.press("Escape");
+  // The thread stays at its end however much comes at once, until the person scrolls up.
+  const stream = phone.locator("main.stream");
+  const below = () => stream.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const long = (word) => `say ${Array.from({ length: 40 }, (_, i) => `${word} ${i}`).join("\\n\\n")}`;
+  await say(long("ferry"));
+  await phone.getByText("ferry 39", { exact: true }).waitFor();
+  await until(async () => (await below()) < 24, "the phone follows to the end");
+  await stream.evaluate((el) => el.scrollBy(0, -300));
+  await until(async () => (await below()) > 250, "it is scrolled up");
+  const top = await stream.evaluate((el) => el.scrollTop);
+  await say(long("harbour"));
+  await phone.getByText("harbour 39", { exact: true }).waitFor();
+  assert.equal(await stream.evaluate((el) => el.scrollTop), top, "it stays where the person reads");
+  await stream.evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await say("helper 60000 Look again; note It looks.\nbackground 8000 0 npm run long");
   const work = phone.getByRole("region", { name: "Background work" });
   await work.getByRole("button", { name: "2 running" }).click();
-  await work.getByRole("button", { name: /npm run long/ }).click();
-  await phone.getByRole("dialog").getByText("begins").waitFor();
-  await phone.getByRole("button", { name: "Close" }).click();
-  await work.getByRole("button", { name: /Look again/ }).click();
-  await phone.getByRole("dialog").getByText("It looks.").waitFor();
-  assert.equal(await phone.getByRole("button", { name: /^Stop/ }).count(), 0, "this phone may only read");
+  const tasks = phone.getByRole("dialog", { name: "Background tasks" });
+  await tasks.getByRole("button", { name: /npm run long/ }).click();
+  await phone.getByText("begins", { exact: true }).waitFor();
+  await phone.getByRole("button", { name: "Back", exact: true }).click();
+  await tasks.getByRole("button", { name: /Look again/ }).click();
+  await phone.getByRole("dialog", { name: "Look again" }).getByText("It looks.").waitFor();
+  assert.equal(await phone.getByRole("button", { name: /^Stop\b/ }).count(), 0, "this phone may only read");
   if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-behind.png") });
-  await phone.getByRole("button", { name: "Close" }).click();
+  await phone.getByRole("dialog", { name: "Look again" }).getByRole("button", { name: "Close" }).click();
+  await tasks.waitFor({ state: "hidden" }); // it closes the list under it too
   await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).click(); // the subagent; a command in the background goes on to its end
   await work.getByText("1 running").waitFor();
   await work.waitFor({ state: "hidden" });
   await phone.getByText("Finished: npm run long").waitFor();
   // A plan is read where it is approved.
   await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
-  const gate = phone.getByRole("group", { name: "Approval required" });
+  const gate = phone.getByRole("group", { name: /May it begin with this plan/ });
   await gate.getByText("May it begin with this plan?").waitFor();
   await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
   assert.equal(await gate.getByRole("listitem").count(), 2);
@@ -386,12 +435,89 @@ test("the phone app shows the same lines", () => withPhone("read", async (phone)
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing is wider than the phone");
 }));
 
+test("the phone shows how far subagents are, and has a way back to the newest message", () => withPhone("prompt", async (phone) => {
+  const task = Array.from({ length: 30 }, (_, i) => `part ${i}`).join(", ");
+  await say(long);
+  await idle();
+  await say(`helper 60000 Look at ${task}; write sub-a.txt a; write sub-b.txt b\nhelper 60000 Count the words`);
+  const thread = phone.locator(".row-title").filter({ hasNotText: "Untitled" }).first();
+  const line = phone.getByRole("button", { name: "Started 2 subagents · 2 still running" });
+  await line.or(thread).first().waitFor();
+  if (!(await line.count())) await thread.click();
+  await line.waitFor();
+  await win.locator(".thread").getByRole("button", { name: "Started 2 subagents · 2 still running" }).waitFor();
+  const end = phone.getByRole("button", { name: "Go to the newest message" }), stream = phone.locator("main.stream");
+  assert.equal(await end.count(), 0, "at the end there is nowhere to go");
+  await stream.hover();
+  await phone.mouse.wheel(0, -900);
+  await end.click();
+  await until(() => stream.evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight < 24), "the newest message shows");
+  await end.waitFor({ state: "detached" });
+  await line.click();
+  const sheet = phone.getByRole("dialog");
+  await sheet.locator("li", { hasText: "Look at part 0" }).getByText("3 steps", { exact: true }).waitFor();
+  await sheet.getByRole("button", { name: "Count the words" }).click();
+  await sheet.getByText("Your work: Count the words").waitFor();
+  assert.equal(await sheet.getByRole("button", { name: "Show the whole task" }).count(), 0, "a short task has nothing more to show");
+  await sheet.getByRole("button", { name: "Stop", exact: true }).click();
+  await sheet.getByText(/Stopped after/).waitFor();
+  await sheet.getByRole("button", { name: "Back", exact: true }).click();
+  await sheet.getByRole("button", { name: /^Look at part 0/ }).click();
+  await sheet.getByRole("button", { name: "Stop", exact: true }).click();
+  await sheet.getByText(/Stopped after/).waitFor();
+  await phone.keyboard.press("Escape");
+  await phone.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await idle();
+  await say("helper 300 Read the map\nsay It reads.");
+  await phone.getByRole("button", { name: "Finished: Read the map" }).click();
+  await phone.getByRole("dialog", { name: "Read the map" }).waitFor();
+  await win.locator(".thread").getByRole("button", { name: "Finished: Read the map" }).click();
+  await win.getByRole("region", { name: "Subagent Read the map" }).waitFor();
+  await win.getByRole("button", { name: "Close Read the map" }).click();
+  await idle();
+}));
+
+test("a form that the agent asks is answered on the phone, and a new right reaches an open phone at once", () => withPhone("prompt", async (phone) => {
+  await idle();
+  await say("elicit");
+  const thread = phone.locator(".row-title").first(), card = phone.locator(".gate-card.q-card"), box = phone.locator("textarea");
+  await card.or(thread).first().waitFor();
+  if (!(await card.count())) await thread.click();
+  await card.getByText("Enter deploy details").waitFor();
+  await until(() => card.evaluate((n) => n.getBoundingClientRect().top >= n.closest("main").getBoundingClientRect().top), "a high question is read from its beginning");
+  assert.match(await box.getAttribute("placeholder"), /^Answer above/, "the box says what it waits for");
+  await phone.getByRole("button", { name: /^Stop\b/ }).waitFor();
+  const scope = (to) => win.evaluate(async (to) => {
+    const { devices } = await (await fetch("/live/remote/status")).json();
+    await fetch("/live/remote/device/scope", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: devices.sort((a, b) => b.createdAt - a.createdAt || b.lastSeen - a.lastSeen)[0].id, scope: to }) });
+  }, to);
+  await scope("read");
+  await card.getByText(/^Read-only device/).waitFor();
+  await until(async () => card.getByRole("button", { name: "Send", exact: true }).isDisabled(), "who only reads can't answer");
+  await scope("prompt");
+  await card.getByText(/^Read-only device/).waitFor({ state: "detached" });
+  await card.getByLabel(/service/i).first().fill("harbour");
+  await card.getByLabel(/replicas/i).first().fill("2");
+  await card.getByText("staging", { exact: true }).click();
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await idle();
+  await phone.locator(".edone", { hasText: "harbour" }).getByText("Answered").waitFor();
+  await win.locator(".edone", { hasText: "harbour" }).getByText("Answered").waitFor();
+  await say("elicit");
+  await card.getByRole("button", { name: "Decline", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await phone.locator(".edone").getByText("Declined").waitFor();
+  await idle();
+}));
+
 test("holding a message that waits on the phone shows what can be done with it", () => withPhone("prompt", async (phone) => {
   await idle();
   await say("wait");
   await win.locator(".note.busy").waitFor();
   const box = phone.locator("textarea"), waits = phone.locator(".queued.hold"), menu = phone.getByRole("menu", { name: "This message" });
-  const thread = phone.locator(".row-title", { hasText: "tell" }).first();
+  const thread = phone.locator(".row-title", { hasText: /tell|wait/ }).first();
   await box.or(thread).first().waitFor();
   if (!(await box.count())) await thread.click();
   await until(async () => (await box.getAttribute("placeholder")) === "Queue a message", "the box says that it waits");
@@ -428,6 +554,246 @@ test("holding a message that waits on the phone shows what can be done with it",
   assert.equal(await runs(), 1);
   await idle();
   rmSync(path.join(project, "slow.mjs"));
+}));
+
+test("on a wide screen the threads stand at the left and the rest beside the thread", () => withPhone("prompt", async (page) => {
+  await idle();
+  const list = page.getByRole("complementary", { name: "Navigation" }), box = page.getByLabel("What should the agent do?"), message = page.locator(".composer textarea");
+  const to = (width) => page.setViewportSize({ width, height: 800 });
+  await list.waitFor();
+  await list.getByRole("button", { name: "New thread", exact: true }).click();
+  await box.fill("run echo wide; for Find the ferry");
+  await box.press("Enter");
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await page.getByRole("button", { name: /^Worked for / }).click();
+  // The steps stand beside the thread, which goes on being used.
+  const steps = page.getByRole("dialog", { name: /^Worked for / });
+  await steps.getByText("Found the ferry").waitFor();
+  const [thread, side] = await Promise.all([page.locator("main.stream"), steps].map(async (x) => { await until(async () => (await x.boundingBox()).x + (await x.boundingBox()).width <= 1441, "it has come in"); return x.boundingBox(); }));
+  assert.ok(thread.x + thread.width <= side.x + 1, `the steps lie over the thread: ${JSON.stringify([thread, side])}`);
+  await message.fill("write wide.txt beside");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: "Allow once", exact: true }).click({ timeout: 3000 }).catch(() => {}); // only if it asks
+  await page.getByRole("button", { name: "Open changes and screenshot" }).click();
+  const changes = page.getByRole("complementary", { name: "Changes" });
+  await changes.getByText("wide.txt").first().waitFor();
+  await steps.waitFor({ state: "detached" }); // one thing at a time stands there
+  await message.fill("still here");
+  await changes.getByRole("button", { name: "Close" }).click();
+  await changes.waitFor({ state: "detached" });
+  assert.equal(await message.inputValue(), "still here");
+  await message.fill("");
+  // Folded away it stays away, and the menu brings it back.
+  await list.getByRole("button", { name: "Hide the threads" }).click();
+  await list.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await list.waitFor();
+  // What finishes while the person looks elsewhere is behind the bell, until they have seen it.
+  await message.fill("rest 3000\nsay The ferry is in.");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await message.fill("say It waited.");
+  await page.getByRole("button", { name: "Queue message" }).click();
+  const [waits, written, asked] = await Promise.all([page.locator(".queued.hold"), page.locator(".composer-box"), page.locator("main.stream *:has(> .msg-body)").first()].map((x) => x.boundingBox()));
+  assert.ok(Math.abs(asked.x - written.x) < 2 && Math.abs(asked.width - written.width) < 3, `the thread is as wide as the box: ${JSON.stringify([asked, written])}`);
+  assert.ok(Math.abs(waits.x - written.x) < 2 && Math.abs(waits.width - written.width) < 3, `a message that waits is as wide as the box: ${JSON.stringify([waits, written])}`);
+  const model = page.getByRole("button", { name: /^Model and effort: / });
+  await model.click();
+  const [menu, chip] = await Promise.all([page.locator(".model-pop"), model].map((x) => x.boundingBox()));
+  assert.ok(Math.abs(menu.x - chip.x) < 2, `the menu opens at its button: ${JSON.stringify([menu, chip])}`);
+  await page.keyboard.press("Escape");
+  await list.getByRole("button", { name: "New thread", exact: true }).click();
+  await page.getByRole("button", { name: "Notifications, 1 new" }).click();
+  await page.getByRole("group", { name: "Notifications" }).getByRole("button", { name: /finished/ }).click();
+  await page.getByText("The ferry is in.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Notifications", exact: true }).waitFor();
+  // Made narrow it is as on the phone: nothing is lost, and the threads are behind the menu.
+  await to(700);
+  await list.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("button", { name: "New thread", exact: true }).waitFor();
+  await to(1440);
+  await list.waitFor();
+  await until(async () => (await page.getByRole("button", { name: "New thread", exact: true }).count()) === 1, "the list is there once");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+}, [1440, 860]));
+
+test("the way back on the phone closes the last thing that opened, and loses nothing", () => withPhone("prompt", async (phone) => {
+  await idle();
+  const back = () => phone.evaluate(() => history.back()), entries = () => phone.evaluate(() => history.state?.weft ?? 0);
+  await say(`look index.html\nlook notes.txt\n${long}`);
+  await idle();
+  const thread = phone.locator("main.stream"), sheet = phone.locator("dialog[open]:not(.going)"), box = phone.locator(".composer textarea"), menu = phone.getByRole("button", { name: /^Open menu/ });
+  const row = phone.locator(".row-title").filter({ hasNotText: "Untitled" }).first();
+  await thread.or(row).first().waitFor();
+  if (!(await thread.count())) await row.click();
+  await thread.waitFor();
+  await until(async () => (await entries()) === 1, "the thread is one step from home");
+  // A step, its list, the thread: one at a time.
+  await phone.getByRole("button", { name: /^Worked for / }).last().click();
+  await sheet.locator("li button:enabled").first().click();
+  await sheet.getByRole("button", { name: "Back", exact: true }).waitFor();
+  await until(async () => (await entries()) === 3, "the list and the step");
+  await back();
+  await sheet.getByRole("button", { name: "Back", exact: true }).waitFor({ state: "detached" });
+  await sheet.waitFor();
+  await back();
+  await sheet.waitFor({ state: "detached" });
+  await phone.getByRole("button", { name: /^Model/ }).click();
+  await until(async () => (await entries()) === 2, "a menu counts too");
+  await back();
+  await phone.locator(".model-pop").waitFor({ state: "detached" });
+  // The commands lie over what was written, and give it back.
+  await box.fill("Words that I wrote");
+  for (const leave of [() => phone.keyboard.press("Escape"), back]) {
+    await phone.getByRole("button", { name: "Add to message" }).click();
+    await phone.getByRole("menuitem", { name: /^Commands/ }).click();
+    await phone.getByRole("listbox", { name: "Slash commands" }).waitFor();
+    await leave();
+    await until(async () => (await box.inputValue()) === "Words that I wrote", "the words are there again");
+  }
+  await phone.getByRole("button", { name: "Add to message" }).click();
+  await phone.getByRole("menuitem", { name: /^Commands/ }).click();
+  await phone.getByRole("option", { name: /^\/tidy/ }).click();
+  await until(async () => (await box.inputValue()) === "/tidy Words that I wrote", "they go with the command");
+  // Changes and back: the person reads on where they were.
+  await thread.evaluate((n) => n.scrollTo(0, 120));
+  await until(async () => (await phone.getByRole("button", { name: "Go to the newest message" }).count()) === 1, "it is scrolled up");
+  const top = await thread.evaluate((n) => n.scrollTop);
+  await phone.getByRole("button", { name: "Open changes and screenshot" }).click();
+  await phone.getByRole("button", { name: "More" }).click();
+  await sheet.waitFor();
+  await back();
+  await sheet.waitFor({ state: "detached" });
+  await phone.locator(".diff-view").waitFor();
+  await back();
+  await thread.waitFor();
+  assert.ok(Math.abs((await thread.evaluate((n) => n.scrollTop)) - top) < 4, "it is where it was");
+  // What was closed with its button leaves no step behind.
+  for (let i = 0; i < 3; i++) {
+    await menu.click();
+    await phone.getByRole("button", { name: "Close menu" }).last().click();
+    await phone.locator(".drawer").waitFor({ state: "detached" });
+  }
+  await until(async () => (await entries()) === 1, "only the thread is left");
+  await phone.evaluate(() => history.forward());
+  await new Promise((ok) => setTimeout(ok, 400));
+  assert.equal(await thread.count(), 1, "forward goes nowhere");
+  assert.equal(await entries(), 1);
+  // Loaded again it is the same thread, with the words.
+  await phone.reload();
+  await thread.waitFor();
+  await until(async () => (await box.inputValue()) === "/tidy Words that I wrote", "the draft is kept");
+  await box.fill("");
+  await back();
+  await phone.getByRole("heading", { name: "Threads" }).waitFor();
+  // A long name of a file does not push the thread sideways.
+  await row.click();
+  await thread.waitFor();
+  assert.equal(await thread.evaluate((n) => n.scrollWidth <= n.clientWidth), true);
+}));
+
+test("keys and the folded list on a wide screen", () => withPhone("prompt", async (page) => {
+  await idle();
+  const list = page.getByRole("complementary", { name: "Navigation" }), box = page.getByLabel("What should the agent do?"), message = page.locator(".composer textarea");
+  const changes = page.getByRole("complementary", { name: "Changes" }), steps = page.getByRole("dialog", { name: /^Worked for / }), title = page.locator(".head-mid h1");
+  const focused = (what) => until(() => page.evaluate((what) => !!document.activeElement?.matches(what), what), `the focus is on ${what}`);
+  const begin = async (text) => { await list.getByRole("button", { name: "New thread", exact: true }).click(); await box.fill(text); await box.press("Enter"); };
+  await begin("say One is here.");
+  await page.getByText("One is here.", { exact: true }).waitFor();
+  await focused(".composer textarea");
+  const worked = page.getByRole("button", { name: /^Worked for / });
+  await begin("look index.html\nlook notes.txt\nsay Two is here.\nrest 2500");
+  await page.getByText("Two is here.", { exact: true }).waitFor();
+  const second = await title.innerText();
+  await worked.waitFor();
+  // Escape closes what stands beside the thread, wherever the focus is.
+  await worked.click();
+  await steps.locator("li button:enabled").first().click();
+  await page.getByRole("button", { name: "Back", exact: true }).waitFor();
+  assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY");
+  await page.keyboard.press("Escape");
+  await steps.waitFor();
+  await message.click();
+  await page.keyboard.press("Escape");
+  await steps.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open changes and screenshot" }).click();
+  await changes.waitFor();
+  await worked.click();
+  await steps.waitFor();
+  await changes.waitFor({ state: "detached" }); // one thing at a time, this way round too
+  await page.keyboard.press("Escape");
+  await steps.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open changes and screenshot" }).click();
+  await changes.waitFor();
+  await page.keyboard.press("Escape");
+  await changes.waitFor({ state: "detached" });
+  // From one thread to the other, and back.
+  await list.getByRole("button", { name: /One is here/ }).first().click();
+  await page.getByText("One is here.", { exact: true }).waitFor();
+  await page.evaluate(() => history.back());
+  await until(async () => (await title.innerText()) === second, "the thread before");
+  // Folded, the menu button says what waits.
+  await list.getByRole("button", { name: /One is here/ }).first().click();
+  await page.getByText("One is here.", { exact: true }).waitFor();
+  await message.fill("rest 2000\nsay Later.");
+  await message.press("Enter");
+  await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+  await list.getByRole("button", { name: "New thread", exact: true }).click();
+  await list.getByRole("button", { name: "Hide the threads" }).click();
+  await focused('[aria-label^="Open menu"]');
+  await page.getByRole("button", { name: "Open menu, 1 new" }).waitFor();
+  await page.getByRole("button", { name: "Open menu, 1 new" }).click();
+  await list.waitFor();
+  await focused('[aria-label="Hide the threads"]');
+}, [1400, 860]));
+
+test("the phone says what is so when the computer is away, locked, or has another time", () => withPhone("prompt", async (phone) => {
+  await idle();
+  const broke = [];
+  phone.on("pageerror", (e) => broke.push(e.message));
+  const sheet = phone.locator("dialog[open]:not(.going)"), box = phone.locator(".composer textarea");
+  const away = (paths = "**/remote/api/**") => phone.route(paths, (r) => r.abort()), there = () => phone.unrouteAll({ behavior: "ignoreErrors" });
+  await phone.getByRole("button", { name: "New thread", exact: true }).click();
+  await sheet.getByLabel(/^Prompt/).fill("say It is open.");
+  await sheet.getByRole("button", { name: "Start thread" }).click();
+  await phone.getByText("It is open.", { exact: true }).waitFor();
+  // A clock that is behind: what the person looks at is not new, and nothing goes round in circles.
+  await phone.evaluate(() => { const now = Date.now; Date.now = () => now() - 60000; });
+  await box.fill("rest 500\nsay It is over.");
+  await phone.getByRole("button", { name: "Send message" }).click();
+  await phone.getByText("It is over.", { exact: true }).waitFor();
+  await until(async () => !(await phone.getByRole("button", { name: "Stop", exact: true }).count()), "it has finished");
+  await new Promise((ok) => setTimeout(ok, 400));
+  assert.equal(await phone.getByRole("button", { name: "Open menu", exact: true }).count(), 1, "nothing is new");
+  // Only what the computer did is said to be done.
+  await box.fill("Words that wait");
+  await phone.getByRole("button", { name: "Open menu", exact: true }).click();
+  await phone.getByRole("button", { name: /^Lock/ }).click();
+  await away();
+  await sheet.getByRole("button", { name: "Lock now" }).click();
+  await sheet.getByText(/^Remote access is not locked\./).waitFor();
+  await there();
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await phone.getByRole("heading", { name: "Locked" }).waitFor();
+  // Unlocked on the computer, it goes on by itself, in the same thread and with the words.
+  await win.evaluate(() => fetch("/live/remote/unlock", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+  await until(async () => (await box.count()) && (await box.inputValue()) === "Words that wait", "it is back where it was");
+  // Loaded again while the computer is away it is still paired, and says so.
+  await away();
+  await phone.reload();
+  await phone.getByRole("heading", { name: /reach your computer/ }).waitFor();
+  assert.equal(await phone.getByLabel("Pairing code").count(), 0);
+  await there();
+  await until(async () => (await box.count()) && (await box.inputValue()) === "Words that wait", "it connects by itself");
+  // Deleted on the computer, the thread says so, and keeps the words.
+  await phone.getByText("It is over.", { exact: true }).waitFor();
+  const id = (await phone.evaluate(async () => (await (await fetch("/remote/api/state")).json()).threads)).find((t) => t.title.startsWith("say It is open")).id;
+  const project = await win.evaluate(async () => (await (await fetch("/live/state")).json()).project.id);
+  await win.evaluate(async ([thread, project]) => { const r = await fetch(`/live/threads/remove?project=${project}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread }) }); if (!r.ok) throw new Error(await r.text()); }, [id, project]);
+  await phone.getByText(/^This thread is no longer available/).waitFor();
+  assert.equal(await box.inputValue(), "Words that wait");
+  assert.equal(await phone.getByRole("button", { name: "Send message" }).isDisabled(), true);
+  assert.deepEqual(broke, []);
 }));
 
 test("keyboard only: files, commands, queue, stop", async () => {

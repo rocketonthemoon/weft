@@ -28,11 +28,15 @@ export interface Elicitation {
 }
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
+  /** It was not done: the person said no, or stopped the agent before they answered. */
+  never?: boolean;
   files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; elicitation?: Elicitation; always?: string; words?: string; weft?: string; design?: string;
   /** What it gave to look at, and what the agent gave it. */
   images?: Picture[]; input?: Record<string, unknown>;
   /** Why the agent wants it, in its words, and whether it leaves its sandbox for that. */
-  why?: string; outside?: boolean; command?: string; dir?: string; more?: string;
+  why?: string; outside?: boolean; command?: string;
+  /** What a command is for, in the agent's words. A question shows the command itself. */
+  about?: string; dir?: string; more?: string;
   /** How a command in the background is, and with which code it ended. */
   back?: "running" | "done" | "failed" | "stopped"; code?: number;
 }
@@ -47,7 +51,7 @@ export interface Quota { pools: Pool[] | null }
 export interface Pool { poolId: string; label?: string; description?: string; url?: string; state?: string; meters: Meter[] | null }
 export interface Meter { meterId: string; label?: string; usedPercent?: number; used?: number; limit?: number; remaining?: number; unit?: string; window?: string; resetsAt?: string; status?: string }
 export interface Entry {
-  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal"; text?: string; from?: string; auto?: string; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean; midway?: boolean /* read while it worked on the one before */;
+  id: number; v: number; type: "user" | "text" | "thought" | "tool" | "plan" | "note" | "checks" | "goal" | "compact"; compact?: { from?: number; is: "running" | "done" | "failed" | "stopped"; error?: string }; text?: string; from?: string; auto?: string; ends?: number /* the entry of what ended behind the talk */; images?: Picture[]; about?: About; marks?: Mark[]; files?: string[]; undo?: boolean; midway?: boolean /* read while it worked on the one before */;
   tool?: Tool; sub?: Sub /* it is a subagent; tool says how it goes */; of?: string /* the subagent that did this */; plan?: { text: string; status: string }[]; checks?: Check[]; repair?: boolean; unsure?: boolean;
   began?: number; ended?: number; waited?: number /* for the person, in ms */; used?: Used; // of a request: its whole turn
 }

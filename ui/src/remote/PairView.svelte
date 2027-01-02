@@ -14,7 +14,7 @@
     oncancel,
     onretry,
   }: {
-    mode: "pair" | "waiting" | "locked";
+    mode: "pair" | "waiting" | "locked" | "away";
     conn: ConnState;
     pairingOpen: boolean;
     expiresAt: number;
@@ -29,6 +29,9 @@
   let codeInput = $state("");
   let labelInput = $state("");
   let labelEl = $state<HTMLInputElement>();
+  let codeEl = $state<HTMLInputElement>();
+  // A wrong code is typed again: the field was off while it was checked, and lost the focus.
+  $effect(() => { if (error && !busy && mode === "pair") codeEl?.focus(); });
   let prefilledFromLink = $state(false);
   let didCheckUrl = false;
   let now = $state(Date.now());
@@ -144,14 +147,27 @@
   </header>
 
   <main class="pair-main">
-    {#if mode === "locked"}
+    {#if mode === "away"}
+      <section class="panel locked-panel" role="status">
+        <div class="locked-head">
+          <i aria-hidden="true" class="codicon codicon-warning"></i>
+          <h1>Can’t reach your computer</h1>
+        </div>
+        <p class="lead">This device is still paired. It connects by itself as soon as your computer is there.</p>
+        <p class="sub">Check that your computer is on, weft is open, and both are connected to Tailscale.</p>
+        <button class="btn" type="button" disabled={busy} onclick={onretry}>
+          <i aria-hidden="true" class="codicon codicon-refresh"></i>
+          <span>{busy ? "Trying…" : "Try again"}</span>
+        </button>
+      </section>
+    {:else if mode === "locked"}
       <section class="panel locked-panel" role="alert">
         <div class="locked-head">
           <i aria-hidden="true" class="codicon codicon-lock"></i>
           <h1>Locked</h1>
         </div>
-        <p class="lead">Remote access is locked. Unlock from weft on this computer.</p>
-        <p class="sub">All paired sessions and pending approvals are paused until unlocked on this computer.</p>
+        <p class="lead">Remote access is locked. Unlock from weft on your computer.</p>
+        <p class="sub">All paired sessions and pending approvals are paused until unlocked on your computer.</p>
         <button class="btn" type="button" disabled={busy} onclick={onretry}>
           <i aria-hidden="true" class="codicon codicon-refresh"></i>
           <span>Check status</span>
@@ -163,7 +179,7 @@
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
           <h1 aria-live="polite">Waiting for approval</h1>
         </div>
-        <p class="lead">Confirm on this computer in <strong>Remote in Settings</strong>.</p>
+        <p class="lead">Confirm on your computer in <strong>Settings › Remote</strong>.</p>
         <div class="meta-row">
           <span>Approval window</span>
           <span class="mono">{timeLeft || "Expiring…"}</span>
@@ -188,25 +204,25 @@
     {:else}
       <section class="panel">
         <h1>Pair this device</h1>
-        <p class="lead">Open <strong>Remote in Settings</strong> in weft on this computer and enter the 8-character pairing code.</p>
+        <p class="lead">Open <strong>Settings › Remote</strong> in weft on your computer and enter the 8-character pairing code.</p>
 
         {#if prefilledFromLink}
           <div class="note-box link-note" role="status">
             <i aria-hidden="true" class="codicon codicon-info"></i>
-            <span>Code filled from link — tap Pair to request approval on this computer.</span>
+            <span>Code filled from link — tap Pair to request approval on your computer.</span>
           </div>
         {/if}
 
         {#if conn === "offline"}
           <div class="err-box" role="alert">
             <i aria-hidden="true" class="codicon codicon-warning"></i>
-            <span>Cannot reach this computer right now. Check your network or Tailscale connection.</span>
+            <span>Cannot reach your computer right now. Check your network or Tailscale connection.</span>
             <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
           </div>
-        {:else if !pairingOpen}
+        {:else if !pairingOpen && !error}
           <div class="note-box">
             <i aria-hidden="true" class="codicon codicon-info"></i>
-            <span>Pairing is currently closed on this computer. Start pairing in Remote in Settings first.</span>
+            <span>Pairing is currently closed on your computer. Start pairing in Settings › Remote first.</span>
           </div>
         {/if}
 
@@ -215,6 +231,7 @@
             <label for="pair-code">Pairing code</label>
             <input
               id="pair-code"
+              bind:this={codeEl}
               class="text-input code-input mono"
               type="text"
               inputmode="text"

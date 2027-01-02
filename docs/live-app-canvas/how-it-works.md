@@ -456,6 +456,9 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - **A subagent's steps are not in the talk.** What it asks is, as any other question, and the list says "asks you".
 - **The agent goes on by itself** when one of them ends ("Finished: npm test"). That is a turn like any other: it can ask, it can be stopped, and what it
   changes can be undone. Nobody's message waits for a subagent.
+- **That line opens what ended** (`ends` of the entry): a command with its output, a subagent at what it reported. Two messages of the agent in a row are
+  two texts, told apart by the name that the protocol gives each (`messageId`), so that the line stands between the right ones.
+- **Subagents that began together are one line**, however they end: "Started 3 subagents · 1 still running · 1 failed". It opens to each with its number of steps.
 - **Stop** in the list ends one subagent. Stop at the message box ends the agent and all of its subagents, and what it would still say about that is not
   shown. A command in the background can't be stopped alone: the protocol has nothing for it, so there is no button that does nothing.
 - This comes from the protocol (`subagent_update`, `session_message`, the output of terminals). An agent that tells nothing of it shows nothing.
@@ -464,11 +467,21 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 
 - **Steps in a row are one line**, as in Claude Code: "Ran 3 commands, read a file, took a picture, 3 more steps". While the agent works, the line says
   what runs now and for how long. It opens to all of the steps, and each step to its command or input, its output (both can be copied) and the pictures
-  that the agent looked at. "Worked for 20 s" opens to every step of that turn.
+  that the agent looked at. "Worked for 20 s" opens to every step of that turn. The pictures of folded steps stand small under their line.
+- **A command goes by what the agent says that it is for** ("Count the files"), where the agent says so, as Claude does. It reads "Counting the files" while it runs and
+  "Counted the files" once it has (`tense.ts`); words that do not begin with a known verb stay as they are. It is only to read: every question
+  shows the command itself, and it is one press away in every step. Without such words the command stands there, without the `cd …` in front of it.
+- **A talk that the agent summed up, to have room again, is a line across the thread**: "Compacted conversation · from 372.6K tokens". It opens to what the
+  agent keeps (`session.compaction` of the protocol). How large it was is what the agent last told of its context.
 - What failed, what asks, what changes files and what leaves the project (a commit, an export, work for another agent) is never folded away.
 - Pictures are kept small (1,000 pixels at most) and only the last 40 of a thread. The marks that agents and weft put around an output are not shown.
 - The phone app shows the same lines, from the same code (`steps.ts`). With "Redact secrets" on, what the agent gave a tool is cleaned like its output. The
-  pictures of steps go to a phone only with "Allow screenshots", one at a time and when they are opened.
+  pictures of steps go to a phone only with "Allow screenshots", and only those that come into view.
+- **On the phone, a line of steps opens as a sheet**: each step a sentence on the agent's thread, with what the agent said between them if it is a whole turn.
+  A step opens in the same sheet, and the way back leads to where it was. The line that says what runs now opens all steps so far.
+- **What goes on in the background is an underlined line at the end of the thread on the phone** ("1 running task"). It opens a list: what runs, with its time and
+  a way to stop it where the agent allows that, and what has finished since your last message. Each opens to its command and output.
+- An agent can use one tool several times at once. Each step is told apart by what the agent gave the tool, so each keeps its own words.
 - What the agent reads from or saves to its own memory (the folders of Claude Code and Codex, or a tool named `memory_…`) is a step of its own, by name. A command that does anything
   else too stays a command, and a question always shows the whole command.
 - Under a thread whose agent changed files stands the next step in git: commit, push or create a pull request, one at a time. Pull requests that the agent opened are linked there. The phone
@@ -650,8 +663,30 @@ All of weft is one surface with lines through the whole window, and what changes
 - Panes and the terminal come from behind their edge, and the canvas glides along. The strip over what is chosen slides to what is chosen next.
 - A pane that is on its way out is `inert`: it can't be clicked, and a screen reader passes over it.
 - With "reduce motion" on the computer, and while an edge is dragged, nothing glides.
+- **Pictures of pages come one after the other** (`picture` in `Live.svelte`). Each moves the canvas for a moment, and an agent can ask for several at once: taken
+  together, one showed another page, or weft's own window.
+- **The phone app on a computer** has the same parts, laid out for it (from 900 pixels). The threads stand at the left and can be folded away, the thread is a
+  column in the middle, and steps, background tasks, artifacts and changes stand beside it at the right, one at a time. From 1180 pixels the thread can be used
+  meanwhile; below that they lie over it. Home is the box for a new thread. Narrower, it is the phone app, and a window that changes its width loses nothing.
+- **The bell** lists which threads wait for an answer and which have finished since the person last looked at them. Only the times of looking are kept, on that device.
 - **On the phone** (`ui/src/remote/move.ts`) a screen pulls the next one in, by a view transition. A sheet and the menu slide, and give the focus
   back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time.
+- **Back closes the last thing that opened** (`ui/src/remote/back.ts`): a menu, a sheet, a step in it, Changes, then the thread, or the thread before it. Each
+  is a layer, and the browser's history has as many entries as there are layers, so what was closed with its button leaves no dead step. Forward goes
+  nowhere, as what was closed is not kept. Escape does the same for what stands beside a thread.
+- **Between 900 and 1180 pixels** Changes takes the room of the list of threads, which is then behind the menu. The menu button says how many notifications wait.
+- **A thread is as it was left**: where it was scrolled to, and what was written in it, also after the page was loaded again, was locked or lost its session.
+  That is kept in this tab alone. Signing out and "revoked" clear it. Photos can't be kept. A round button leads to the newest message.
+- **A question with choices is a form** (`ElicitationForm.svelte`), the same on the desktop and on the phone: each question above its choices, a short list as rows
+  with their explanations, and two buttons, Send and Decline. The phone gets it cleaned (`remoteform.go`): with "Redact secrets" on, a choice that holds a secret
+  goes by its number, and the computer puts the real one back. An answer holds only for the form that it was given to.
+- **What is changed on the computer reaches an open phone at once**: what the phone may do, and whether it gets pictures and secrets. What can be chosen only on
+  the computer, such as a mode that never asks, stands in the phone's menu as "Desktop only".
+- **On a phone's keyboard, Enter makes a new line**, and the arrow sends. On a computer, Enter sends and Shift+Enter makes a new line.
+- **What was refused is not told as done.** A command that the person rejected, or that was stopped before they answered, reads "Did not run".
+- **The phone app says only what is so.** "Locked" and "signed out" show once the computer has done it. A computer that does not answer is not "not paired": it
+  says so and connects by itself. The computer sends a sign every 25 seconds; without one for 40, as when it sleeps, "live" ends. What counts as new goes by
+  the computer's clock, not the phone's. What an agent asks is also said to screen readers.
 
 ## The tools on the canvas
 

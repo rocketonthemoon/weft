@@ -42,6 +42,8 @@ type use struct {
 	*agent.Hand
 	s  *Server
 	ss *session
+	// input is what the agent gave the tool.
+	input json.RawMessage
 }
 
 // words is what a tool will do, for the person. always and rule are for "Always allow"; "" if there is no such choice.
@@ -71,6 +73,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 	h := &hand{label: label, risk: r, group: s.group}
 	h.Name, h.About, h.Looks, h.Risky, h.Input = name, about, r == looks, r == danger, tools.Schema(none)
 	h.do = func(ctx context.Context, u use, input json.RawMessage) (tools.Result, error) {
+		u.input = input
 		var in T
 		if err := tools.Read(input, &in); err != nil {
 			return tools.Result{}, err
@@ -85,7 +88,7 @@ func add[T any](s *Server, name, label string, r risk, about string, say func(co
 		if w.always != "" {
 			w.rule = agent.ToolRule(name, w.rule)
 		}
-		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild || w.risky, Rule: w.rule, Always: w.always, Each: w.each, Design: w.design}); err != nil {
+		if err := u.May(ctx, agent.Wish{Tool: name, Words: w.text, Looks: r == looks, Risky: r == danger && !w.mild || w.risky, Rule: w.rule, Always: w.always, Each: w.each, Design: w.design, Input: input}); err != nil {
 			return tools.Result{}, err
 		}
 		if ctx.Err() != nil {
@@ -181,7 +184,7 @@ func (s *Server) handRequests(w http.ResponseWriter, r *http.Request) {
 		t.Off = slices.Contains(off, x.group)
 		list = append(list, t)
 	}
-	out := tools.Answer(context.WithValue(r.Context(), handKey{}, use{h, s, ss}), body, "1", aboutHands, list)
+	out := tools.Answer(context.WithValue(r.Context(), handKey{}, use{Hand: h, s: s, ss: ss}), body, "1", aboutHands, list)
 	if out == nil {
 		h.Connected()
 		w.WriteHeader(http.StatusAccepted)

@@ -126,6 +126,14 @@ test("the agent reads a page, fills in its form in one go and sees what came of 
   assert.match(await ask("tool page_picture"), /as it is now/);
 });
 
+test("pictures that are asked for at the same moment each show their own page", async () => {
+  const sums = async (...pages) => (await ask(`together page_picture ${pages.map((page) => JSON.stringify({ page })).join(" ; ")}`)).match(/sums ([0-9a-f ]+)/)[1].trim().split(" ");
+  await win.getByRole("button", { name: "Show all pages" }).click();
+  const [one] = await sums("/"), [two] = await sums("/book.html");
+  assert.notEqual(one, two);
+  assert.deepEqual(await sums("/", "/book.html", "/"), [one, two, one]);
+});
+
 test("a page that is out of view has a picture too, and no label at the edge", async () => {
   // As sharp as it gets, so the page would not be shown larger for its picture, and far away.
   await win.evaluate(() => {
@@ -560,7 +568,7 @@ test("the agent commits, and the window shows it", async () => {
   assert.match(await ask('tool git_commit {"message":"More"}'), /Committed\. The person has text in the editor that is not saved: plan.md/);
   assert.match(git("log", "-1", "--format=%s"), /More/);
   // Its card says the whole of it, also afterwards.
-  const card = win.locator(".thread .card", { hasText: "Commit 1 file to main" });
+  const card = win.locator(".thread .card", { hasText: "Committed 1 file to main" });
   await card.locator(".head").click();
   await win.locator(".thread .card .name.whole", { hasText: "book.html" }).waitFor();
   await card.locator(".codicon-git-branch").waitFor();

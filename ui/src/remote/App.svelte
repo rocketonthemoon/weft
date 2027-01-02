@@ -34,9 +34,11 @@
     type RemoteWsEvent,
     type SubagentSummary,
   } from "./api.ts";
+  import { tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { slide, still, TIME } from "../live/motion.ts";
-  import { overlay, pull } from "./move.ts";
+  import { layer, listen, wasSwiped } from "./back.ts";
+  import { overlay, pull, roomy, wide } from "./move.ts";
   import DiffView from "./DiffView.svelte";
   import MobileSheet from "./MobileSheet.svelte";
   import PairView from "./PairView.svelte";
@@ -46,7 +48,7 @@
   const PENDING_KEY = "weft_remote_pending";
   const DRAFTS_KEY = "weft_remote_drafts";
 
-  type Screen = "loading" | "pair" | "waiting" | "locked" | "home" | "thread" | "diffs";
+  type Screen = "loading" | "away" | "pair" | "waiting" | "locked" | "home" | "thread" | "diffs";
 
   interface ThreadDraftState {
     draft: string;
@@ -82,30 +84,46 @@
   let threadChildren = $state<SubagentSummary[]>([]);
   let threadLoading = $state(false);
   let threadError = $state("");
+  let threadGone = $state(false);
+  /** The computer has said what there is. */
+  let stateKnown = $state(false);
+  let sheetBusy = $state(false);
+  let sheetError = $state("");
   let homeError = $state("");
 
   // Lifted per-thread draft + attachments + idempotency key so switching threads/diffs never loses text/photos.
+  let keptThread = "";
+  let keptBegun = "";
   let threadDrafts = $state<Record<string, ThreadDraftState>>(keptDrafts());
   const withPhotos = $derived(Object.values(threadDrafts).some((d) => d.attachments.length));
 
-  /** What was written before the app reloaded itself for a new version. */
+  /** What was written, and where the person was, before the page was loaded again. Photos can't be kept. */
   function keptDrafts(): Record<string, ThreadDraftState> {
     try {
-      const was = JSON.parse(sessionStorage.getItem(DRAFTS_KEY) ?? "[]") as [string, string, string[]][];
-      sessionStorage.removeItem(DRAFTS_KEY);
-      return Object.fromEntries(was.map(([id, draft, files]) => [id, { draft: String(draft), attachments: [], files: files.map(String), idempotencyKey: newIdempotencyKey() }]));
+      const was = JSON.parse(sessionStorage.getItem(DRAFTS_KEY) ?? "null") as { drafts: [string, string, string[]][]; begun: string; thread: string } | null;
+      if (!was) return {};
+      keptThread = String(was.thread);
+      keptBegun = String(was.begun);
+      return Object.fromEntries(was.drafts.map(([id, draft, files]) => [id, { draft: String(draft), attachments: [], files: files.map(String), idempotencyKey: newIdempotencyKey() }]));
     } catch {
       return {};
     }
   }
-  function reload() {
+  $effect(() => {
+    void [newThreadText, screen, activeThreadId, ...Object.values(threadDrafts).map((d) => d.draft + d.files.length)];
+    const timer = window.setTimeout(keep, 400);
+    return () => window.clearTimeout(timer);
+  });
+  function keep() {
+    if (screen !== "home" && screen !== "thread" && screen !== "diffs") return;
     try {
-      sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.entries(threadDrafts).filter(([, d]) => d.draft.trim() || d.files.length).map(([id, d]) => [id, d.draft, d.files])));
+      const drafts = Object.entries(threadDrafts).filter(([, d]) => d.draft.trim() || d.files.length).map(([id, d]) => [id, d.draft, d.files]);
+      sessionStorage.setItem(DRAFTS_KEY, JSON.stringify({ drafts, begun: newThreadText, thread: screen === "home" ? "" : activeThreadId }));
     } catch {
       // no room or no storage
     }
-    location.reload();
   }
+  const reload = () => location.reload();
 
   let showProjects = $state(false);
   let showDrawer = $state(false);
@@ -126,7 +144,7 @@
   let showLockConfirm = $state(false);
   let showLogoutConfirm = $state(false);
   let showNewThread = $state(false);
-  let newThreadText = $state("");
+  let newThreadText = $state(keptBegun);
   let newThreadAgentId = $state("");
   let newThreadKey = $state(newIdempotencyKey());
   let newThreadBusy = $state(false);
@@ -200,66 +218,148 @@
     if (!q) return remoteState.threads;
     return remoteState.threads.filter(
       (t) =>
-        (t.title || "").toLowerCase().includes(q) ||
+        (t.title || "Untitled thread").toLowerCase().includes(q) ||
         (t.focus || "").toLowerCase().includes(q) ||
         (t.agent || "").toLowerCase().includes(q) ||
         agentLabel(t.agent).toLowerCase().includes(q),
     );
   });
 
-  let navHandlingPop = false;
-  let navDepth = 0;
+  // What has finished since the person last looked at it. Only times are kept, on this device.
+  const SEEN = "weft.seen";
+  function readSeen(): { since: number; at: Record<string, number> } {
+    try {
+      const s = JSON.parse(localStorage.getItem(SEEN) ?? "null");
+      if (typeof s?.since === "number" && s.at && typeof s.at === "object") return s;
+    } catch { /* then all was seen until now */ }
+    return { since: 0, at: {} };
+  }
+  let seen = $state.raw(readSeen());
+  /** At the very first, all is seen that is there. The times are the computer's own, as this device's clock may differ. */
+  function firstSeen() {
+    if (seen.since) return;
+    seen = { ...seen, since: Math.max(1, ...remoteState.threads.map((t) => toMillis(t.updated))) };
+    keepSeen();
+  }
+  const over = (t: RemoteThreadSummary) => t.status === "idle" || t.status === "broken";
+  const isNew = (t: RemoteThreadSummary) => !!seen.since && over(t) && toMillis(t.updated) > (seen.at[t.id] ?? seen.since);
+  function sees(ids: string[]) {
+    const known = new Map(remoteState.threads.map((t) => [t.id, toMillis(t.updated)]));
+    seen = { since: seen.since, at: { ...Object.fromEntries(Object.entries(seen.at).filter(([id]) => known.has(id))), ...Object.fromEntries(ids.map((id) => [id, known.get(id) ?? 0])) } };
+    keepSeen();
+  }
+  function keepSeen() {
+    try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch { /* then it is only for now */ }
+  }
+  let inSight = $state(!document.hidden);
+  $effect(() => {
+    const look = () => (inSight = !document.hidden);
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  });
+  $effect(() => {
+    const t = inSight && (screen === "thread" || screen === "diffs") && remoteState.threads.find((x) => x.id === activeThreadId);
+    if (t && isNew(t)) untrack(() => sees([t.id]));
+  });
+
+  interface News { key: string; icon: string; asks: boolean; what: string; where: string; age: string; open: () => void }
+  const waits = (t: RemoteThreadSummary) => t.status === "asking" || t.status === "signin" || pendingCountFor(t.id) > 0;
+  /** What waits for the person comes first, then what has finished. */
+  const news = $derived.by((): News[] => {
+    const here = remoteState.project?.name ?? "";
+    const one = (t: RemoteThreadSummary, icon: string, asks: boolean, what: string): News => ({
+      key: t.id, icon, asks, what: `${agentLabel(t.agent) || "The agent"} ${what}`, where: [t.title || "Untitled thread", here].filter(Boolean).join(" · "), age: asks ? "" : formatAge(t.updated), open: () => void openThread(t.id),
+    });
+    return [
+      ...remoteState.threads.filter((t) => waits(t) && !(t.id === activeThreadId && (screen === "thread" || (screen === "diffs" && wide.current)))).map((t) => one(t, "question", true, t.status === "signin" ? "needs you to sign in, on your computer" : "is waiting for your answer")),
+      ...remoteState.projects.filter((p) => p.asking && p.folder !== remoteState.project?.folder).map((p): News => ({ key: p.folder, icon: "question", asks: true, what: "An agent is waiting for your answer", where: p.name, age: "", open: () => requestProjectSwitch(p) })),
+      ...remoteState.threads.filter((t) => !waits(t) && isNew(t)).sort((a, b) => toMillis(b.updated) - toMillis(a.updated)).map((t) => (t.status === "broken" ? one(t, "error", false, "stopped with an error") : one(t, "check", false, "finished"))),
+    ];
+  });
+  let newsEl: HTMLElement | undefined = $state();
+  let newsOpen = $state(false);
+
+  // On a wide screen the list of threads stands at the left, until the person folds it away.
+  const SIDE = "weft.threads";
+  const kept = () => { try { return localStorage.getItem(SIDE) !== "no"; } catch { return true; } };
+  let side = $state(kept());
+  // Beside Changes there is room for it only on a large one. Then the menu has it.
+  const threadsShown = $derived(wide.current && side && (roomy.current || screen !== "diffs"));
+  // svelte-ignore non_reactive_update: read as the list comes, not followed
+  let folds = false; // it moves only when the person folds it
+  function showThreads(on: boolean) {
+    folds = true;
+    side = on;
+    try { localStorage.setItem(SIDE, on ? "yes" : "no"); } catch { /* then it is only for now */ }
+    void focusOn(on ? '[aria-label="Hide the threads"]' : '[aria-label^="Open menu"]');
+  }
+  function openMenu() {
+    drawerSearch = "";
+    if (wide.current && !side && (roomy.current || screen !== "diffs")) return showThreads(true);
+    showDrawer = true;
+  }
+  $effect(() => { if (threadsShown) showDrawer = false; });
+  let askEl: HTMLTextAreaElement | undefined = $state();
+  /** On a wide screen a thread begins on the first page, as it is all there. */
+  const begins = $derived(wide.current && screen === "home" && canPrompt && !!remoteState.project);
+  $effect(() => {
+    if (begins && !agents.some((a) => a.id === newThreadAgentId)) newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
+  });
+  function newThread() {
+    if (!wide.current || !remoteState.project) return openNewThreadSheet();
+    newThreadError = "";
+    showDrawer = false;
+    if (screen !== "home") goTo("home", "back");
+    void tick().then(() => askEl?.focus());
+  }
 
   /** Pulls the next screen in. What ended the session meanwhile wins. */
   function goTo(next: Screen, way: "on" | "back") {
     const here = screen;
-    if (here !== next) pull(way, () => { if (screen === here) screen = next; });
+    if (here === next) return;
+    if (way === "back" && wasSwiped()) screen = next;
+    else pull(way, () => { if (screen === here) screen = next; });
   }
 
-  function pushNav(layer: string) {
-    if (navHandlingPop) return;
-    try {
-      history.pushState({ weftNav: layer, depth: ++navDepth }, "");
-    } catch {
-      // ignore restricted history environments
-    }
+  /** The threads that one came from. Home is where it ends. */
+  let trail: (() => void)[] = [];
+  function goneOnFrom(id: string) {
+    const off = layer(() => {
+      trail = trail.filter((x) => x !== off);
+      off();
+      if (id) void openThread(id, true);
+      else goHome();
+    });
+    trail.push(off);
   }
+  $effect(() => {
+    if (screen === "thread" || screen === "diffs") return;
+    for (const off of trail) off();
+    trail = [];
+  });
+  function goHome() {
+    threadError = "";
+    goTo("home", "back");
+    void refreshState();
+  }
+  function closeChanges() {
+    diffTargetFile = "";
+    if (screen === "diffs") goTo("thread", "back");
+  }
+  $effect(() => {
+    if (screen === "diffs") return layer(closeChanges, wide.current);
+  });
+  $effect(() => {
+    if (newsOpen) return layer(() => newsEl?.hidePopover());
+  });
+  $effect(listen);
 
-  function handlePopState(e: PopStateEvent) {
-    // The browser's own swipe back has shown the movement already.
-    const back = (to: Screen) => { if ((e as { hasUAVisualTransition?: boolean }).hasUAVisualTransition) screen = to; else goTo(to, "back"); };
-    navHandlingPop = true;
-    try {
-      if (navDepth > 0) navDepth--;
-      if (showLockConfirm) {
-        showLockConfirm = false;
-      } else if (showLogoutConfirm) {
-        showLogoutConfirm = false;
-      } else if (showNewThread) {
-        showNewThread = false;
-      } else if (showFolderBrowse) {
-        showFolderBrowse = false;
-        folderError = "";
-        createFolderError = "";
-      } else if (showProjects) {
-        showProjects = false;
-        pendingSwitch = null;
-        homeError = "";
-        folderError = "";
-        createFolderError = "";
-      } else if (showDrawer) {
-        showDrawer = false;
-      } else if (screen === "diffs") {
-        diffTargetFile = "";
-        back("thread");
-      } else if (screen === "thread") {
-        threadError = "";
-        back("home");
-        void refreshState();
-      }
-    } finally {
-      navHandlingPop = false;
-    }
+  /** With a mouse and keys, the focus goes on to where the person goes on. On a phone that would open the keyboard. */
+  const keys = matchMedia("(hover: hover) and (pointer: fine)");
+  async function focusOn(what: string) {
+    if (!keys.matches) return;
+    await tick();
+    document.querySelector<HTMLElement>(what)?.focus();
   }
 
   function openNewThreadSheet() {
@@ -272,7 +372,6 @@
     if (!newThreadAgentId || !agents.some((a) => a.id === newThreadAgentId)) {
       newThreadAgentId = agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "";
     }
-    if (!showNewThread) pushNav("new-thread");
     showNewThread = true;
   }
 
@@ -292,6 +391,7 @@
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (newsOpen) return; // it closes by itself, and the menu stays
         e.preventDefault();
         e.stopPropagation();
         showDrawer = false;
@@ -315,7 +415,9 @@
     };
 
     node.addEventListener("keydown", onKeyDown);
+    const off = layer(() => (showDrawer = false));
     return () => {
+      off();
       node.removeEventListener("keydown", onKeyDown);
       if (
         !showProjects &&
@@ -330,7 +432,7 @@
   });
 
   function handleGlobalKey(e: KeyboardEvent) {
-    if (showDrawer && e.key === "Escape") {
+    if (showDrawer && !newsOpen && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       showDrawer = false;
@@ -455,7 +557,8 @@
     }
   }
 
-  function wipeSessionState(nextScreen: "pair" | "locked", message = "") {
+  function wipeSessionState(nextScreen: "pair" | "locked", message = "", forget = false) {
+    keep(); // what was written is there again after that
     loadThreadSeq++;
     refreshStateSeq++;
     clearResumeFallback();
@@ -463,6 +566,9 @@
     clearSessionToken();
     clearPending();
     revokeAllDraftAttachments();
+    keptThread = "";
+    if (forget) try { sessionStorage.removeItem(DRAFTS_KEY); } catch { /* there is none */ }
+    stateKnown = false;
     if (entriesRefreshTimer !== null) {
       window.clearTimeout(entriesRefreshTimer);
       entriesRefreshTimer = null;
@@ -522,14 +628,19 @@
         wipeSessionState("locked");
         return;
       case "revoked":
-        wipeSessionState("pair", "This device was revoked on this computer. Pair again to reconnect.");
+        wipeSessionState("pair", "This device was revoked on your computer. Pair again to reconnect.", true);
         return;
       case "scope": {
         const next = ev.data as { scope?: DeviceInfo["scope"] } | null;
         if (me && next?.scope) me = { ...me, scope: next.scope };
         void refreshState();
+        if (activeThreadId) void loadThread(activeThreadId, true); // what it may answer changed too
         return;
       }
+      case "prefs":
+        void probeAuth();
+        if (activeThreadId) void loadThread(activeThreadId, true);
+        return;
       case "state": {
         const next = ev.data as Partial<RemoteStateResponse> | null;
         const hasStateFields =
@@ -552,6 +663,7 @@
             pendingGates: Array.isArray(next.pendingGates) ? next.pendingGates : remoteState.pendingGates,
             appRunning: typeof next.appRunning === "boolean" ? next.appRunning : remoteState.appRunning,
           };
+          stillThere();
         } else {
           void refreshState();
         }
@@ -683,6 +795,9 @@
         appRunning: !!next.appRunning,
       };
       homeError = "";
+      stateKnown = true;
+      firstSeen();
+      stillThere();
     } catch (err) {
       if (seq !== refreshStateSeq) return;
       if (err instanceof ApiError && err.status === 423) {
@@ -693,6 +808,11 @@
         homeError = err instanceof Error ? err.message : "Could not refresh state.";
       }
     }
+  }
+
+  /** The thread that is open may have been deleted on the computer. Asking for it tells. */
+  function stillThere() {
+    if (activeThreadId && !threadGone && !threadLoading && (screen === "thread" || screen === "diffs") && !remoteState.threads.some((t) => t.id === activeThreadId)) void loadThread(activeThreadId, true);
   }
 
   async function loadThread(id: string, silent = false) {
@@ -733,12 +853,13 @@
       } else if (err instanceof ApiError && err.status === 401) {
         wipeSessionState("pair", "Session ended. Pair again to reconnect.");
       } else if (err instanceof ApiError && err.status === 404) {
-        threadError = "This thread is no longer available. It may have been deleted or belongs to another project.";
+        threadGone = true;
+        threadError = "This thread is no longer available. It may have been deleted, or belongs to another project.";
       } else if (!silent) {
         threadError = err instanceof Error ? err.message : "Could not load thread.";
       }
     } finally {
-      if (!silent && seq === loadThreadSeq && activeThreadId === id) {
+      if (seq === loadThreadSeq && activeThreadId === id) {
         threadLoading = false;
       }
     }
@@ -751,9 +872,18 @@
       return;
     }
     await refreshState();
-    if (screen === "locked" || screen === "pair") return;
-    screen = "home";
+    if (!me) return; // it was locked or ended meanwhile
+    pairError = "";
+    threadDrafts = { ...keptDrafts(), ...threadDrafts };
+    newThreadText ||= keptBegun;
     startSocket();
+    const was = remoteState.threads.find((t) => t.id === keptThread)?.id;
+    keptThread = "";
+    if (!was) { screen = "home"; return; }
+    goneOnFrom("");
+    activeThreadId = was;
+    screen = "thread";
+    await loadThread(was);
   }
 
   function schedulePoll() {
@@ -762,6 +892,7 @@
     pollTimer = window.setTimeout(async () => {
       try {
         const res = await getPairStatus(pendingId, pollToken);
+        pairError = "";
         if (res.state === "pending") {
           schedulePoll();
           return;
@@ -778,8 +909,8 @@
         initialPairCode = "";
         pairError =
           res.state === "denied"
-            ? "Pairing request was denied on this computer."
-            : "Pairing code expired. Start pairing again on this computer.";
+            ? "Pairing request was denied on your computer."
+            : "Pairing code expired. Start pairing again on your computer.";
         screen = "pair";
       } catch (err) {
         if (err instanceof ApiError && err.status === 423) {
@@ -811,17 +942,15 @@
       pairingOpen = !!health.pairingOpen;
       conn = "live";
       if (health.locked) {
-        if (keepLocked) {
-          pairBusy = false;
-          return;
-        }
+        pairBusy = false;
+        if (screen === "locked") return;
         wipeSessionState("locked");
         return;
       }
     } catch {
       conn = "offline";
       pairBusy = false;
-      if (!keepLocked) screen = "pair";
+      if (!keepLocked) screen = "away";
       return;
     }
 
@@ -836,6 +965,11 @@
         pairBusy = false;
         if (keepLocked) return;
         wipeSessionState("locked");
+        return;
+      }
+      if (!(err instanceof ApiError && (err.status === 401 || err.status === 403))) { // that says nothing about being paired
+        pairBusy = false;
+        if (!keepLocked) screen = "away";
         return;
       }
     }
@@ -858,6 +992,33 @@
 
     screen = "pair";
   }
+
+  // While the person can only wait, or has to do something on the computer first, this looks whether that is over.
+  $effect(() => {
+    if (screen !== "away" && screen !== "locked" && screen !== "pair") return;
+    const at = screen;
+    let asks = false;
+    const look = async () => {
+      if (asks || pairBusy || document.hidden) return;
+      asks = true;
+      try {
+        const health = await getHealth();
+        if (screen !== at) return;
+        conn = "live";
+        pairingOpen = !!health.pairingOpen;
+        if (at === "away") await boot(true);
+        else if (at === "locked" && !health.locked) await boot(true);
+        else if (at === "pair" && health.locked) wipeSessionState("locked");
+      } catch {
+        if (screen === at) conn = "offline";
+      } finally {
+        asks = false;
+      }
+    };
+    const timer = window.setInterval(() => void look(), 4000);
+    window.addEventListener("online", look);
+    return () => { window.clearInterval(timer); window.removeEventListener("online", look); };
+  });
 
   function consumeLinkCode() {
     if (didStripUrl) return;
@@ -917,6 +1078,7 @@
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
+        keep(); // a phone may end it without a word
         clearResumeFallback();
         hiddenAt = Date.now();
         return;
@@ -928,14 +1090,14 @@
     const onSwUpdate = () => {
       updateReady = true;
     };
+    window.addEventListener("pagehide", keep);
     window.addEventListener("pageshow", onPageShow);
-    window.addEventListener("popstate", handlePopState);
     window.addEventListener("weft-sw-update", onSwUpdate);
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
+      window.removeEventListener("pagehide", keep);
       window.removeEventListener("pageshow", onPageShow);
-      window.removeEventListener("popstate", handlePopState);
       window.removeEventListener("weft-sw-update", onSwUpdate);
       document.removeEventListener("visibilitychange", onVisibility);
       clearResumeFallback();
@@ -962,7 +1124,7 @@
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
       } else if (err instanceof ApiError && err.status === 429) {
-        pairError = "Too many attempts. Start a new pairing code on this computer.";
+        pairError = "Too many attempts. Start a new pairing code on your computer.";
       } else if (err instanceof ApiError && (err.status === 400 || err.status === 401 || err.status === 403)) {
         pairError = err.message || "Invalid or expired pairing code.";
       } else {
@@ -980,8 +1142,12 @@
     screen = "pair";
   }
 
-  async function openThread(id: string) {
-    const fromHome = screen === "home";
+  /** Home is where the person left it. */
+  let homeTop = 0;
+  const whereItWas = (node: HTMLElement) => void (node.scrollTop = homeTop);
+
+  async function openThread(id: string, back = false) {
+    const from = screen === "thread" || screen === "diffs" ? activeThreadId : "";
     const covered = showDrawer || showNewThread; // that slides away, and shows the thread behind it
     showDrawer = false;
     diffTargetFile = "";
@@ -992,9 +1158,10 @@
     threadParent = null;
     threadChildren = [];
     threadError = "";
-    if (fromHome) pushNav("thread");
+    threadGone = false;
+    if (!back && from !== id) goneOnFrom(from);
     if (covered) screen = "thread";
-    else goTo("thread", "on");
+    else goTo("thread", back ? "back" : "on");
     await loadThread(id);
   }
 
@@ -1008,25 +1175,26 @@
     if (gate.threadId) void openThread(gate.threadId);
   }
 
-  async function handleConfirmLock() {
-    showLockConfirm = false;
+  /** Only what the computer has done is said to be done. */
+  async function confirmed(what: () => Promise<unknown>, next: "locked" | "pair", not: string) {
+    sheetBusy = true;
+    sheetError = "";
     try {
-      await lockRemote();
-    } catch {
-      // Move locally to locked regardless
+      await what();
+    } catch (err) {
+      const over = err instanceof ApiError && (err.status === 401 || err.status === 423);
+      if (!over) {
+        sheetError = `${not} ${err instanceof Error ? err.message : ""}`.trim();
+        return;
+      }
+      if (err.status === 423) next = "locked";
+    } finally {
+      sheetBusy = false;
     }
-    wipeSessionState("locked");
+    wipeSessionState(next, "", next === "pair");
   }
-
-  async function handleConfirmLogout() {
-    showLogoutConfirm = false;
-    try {
-      await logoutRemote();
-    } catch {
-      // ignore
-    }
-    wipeSessionState("pair");
-  }
+  const handleConfirmLock = () => confirmed(lockRemote, "locked", "Remote access is not locked.");
+  const handleConfirmLogout = () => confirmed(logoutRemote, "pair", "You are not signed out.");
 
   function requestProjectSwitch(proj: RemoteProject) {
     if (!canSwitchProject) return;
@@ -1043,6 +1211,9 @@
     void commitProjectSwitch(proj);
   }
 
+  /** What is said at the top of a long list is brought into sight. */
+  const inSightOf = (node: HTMLElement) => void tick().then(() => { node.scrollIntoView({ block: "nearest" }); node.querySelector<HTMLElement>("button")?.focus(); });
+
   function cancelFolderBrowse() {
     folderAbort?.abort();
     folderAbort = null;
@@ -1057,7 +1228,6 @@
       const next = await openProject(proj.folder);
       loadThreadSeq++;
       refreshStateSeq++;
-      revokeAllDraftAttachments();
       remoteState = {
         project: next.project ?? proj,
         projects: next.projects ?? remoteState.projects,
@@ -1074,6 +1244,7 @@
       drawerSearch = "";
       activeThreadId = "";
       diffTargetFile = "";
+      homeTop = 0;
       screen = "home";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1090,6 +1261,11 @@
       const msg = err instanceof Error ? err.message : "Could not open project.";
       homeError = msg;
       switchError = msg;
+      if (screen !== "home") { // it is said where another project can be chosen
+        showDrawer = false;
+        showFolderBrowse = false;
+        showProjects = true;
+      }
     } finally {
       switchingProject = false;
     }
@@ -1099,7 +1275,6 @@
     folderAbort?.abort();
     const ac = new AbortController();
     folderAbort = ac;
-    if (!showFolderBrowse) pushNav("folder-browse");
     showFolderBrowse = true;
     folderLoading = true;
     folderError = "";
@@ -1146,7 +1321,6 @@
       const next = await createProject(folderState.current, name);
       loadThreadSeq++;
       refreshStateSeq++;
-      revokeAllDraftAttachments();
       remoteState = {
         project: next.project ?? null,
         projects: next.projects ?? [],
@@ -1163,6 +1337,7 @@
       pendingSwitch = null;
       activeThreadId = "";
       diffTargetFile = "";
+      homeTop = 0;
       screen = "home";
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
@@ -1200,6 +1375,7 @@
       await refreshState();
       const newId = res.id || res.thread?.id;
       if (newId) await openThread(newId);
+      void focusOn(".composer textarea");
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) {
         wipeSessionState("locked");
@@ -1234,12 +1410,17 @@
   </div>
 {/if}
 
+<div class="frame">
+{#if threadsShown && (screen === "home" || screen === "thread" || screen === "diffs")}
+  <aside class="drawer stays" aria-label="Navigation" transition:slide={{ from: "left", now: !folds }}>{@render threadsList(true)}</aside>
+{/if}
+<div class="stage">
 {#if screen === "loading"}
   <div class="boot-screen">
     <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
     <span>Connecting to weft…</span>
   </div>
-{:else if screen === "pair" || screen === "waiting" || screen === "locked"}
+{:else if screen === "pair" || screen === "waiting" || screen === "locked" || screen === "away"}
   <PairView
     mode={screen}
     {conn}
@@ -1250,28 +1431,11 @@
     initialCode={initialPairCode}
     onpair={handlePair}
     oncancel={handleCancelWaiting}
-    onretry={() => void boot(screen === "locked")}
+    onretry={() => void boot(screen === "locked" || screen === "away")}
   />
-{:else if screen === "diffs" && activeThreadId}
-  <DiffView
-    threadId={activeThreadId}
-    threadTitle={activeThread?.title ?? ""}
-    initialFile={diffTargetFile}
-    allowScreenshots={!!me?.allowScreenshots}
-    {conn}
-    onback={() => {
-      diffTargetFile = "";
-      goTo("thread", "back");
-    }}
-    onrefresh={() => {
-      void loadThread(activeThreadId, true);
-      void refreshState();
-    }}
-    onlocked={() => wipeSessionState("locked")}
-    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
-    onreconnect={() => socket?.reconnectNow()}
-  />
-{:else if screen === "thread" && activeThreadId}
+{:else if screen === "diffs" && activeThreadId && !wide.current}
+  {@render changes(false)}
+{:else if (screen === "thread" || screen === "diffs") && activeThreadId}
   <ThreadView
     thread={activeThread ?? { id: activeThreadId, title: "Thread", status: threadLoading ? "starting" : "idle", updated: "" }}
     entries={threadEntries}
@@ -1285,6 +1449,8 @@
     {conn}
     drawerOpen={showDrawer}
     {threadError}
+    loading={threadLoading}
+    gone={threadGone}
     draft={currentDraftState.draft}
     attachments={currentDraftState.attachments}
     files={currentDraftState.files}
@@ -1295,24 +1461,19 @@
     onFilesChange={(tid, list) => updateThreadFiles(tid, list)}
     onAppendFiles={(tid, added) => appendThreadFiles(tid, added)}
     onRotateIdempotencyKey={(tid) => rotateThreadKey(tid)}
-    onback={() => {
-      threadError = "";
-      goTo("home", "back");
-      void refreshState();
-    }}
+    onback={goHome}
     ondiffs={(filePath) => {
       diffTargetFile = filePath ?? "";
-      if (screen !== "diffs") pushNav("diffs");
+      if (screen === "diffs" && !filePath) return closeChanges(); // the same button closes what stands beside the thread
       goTo("diffs", "on");
     }}
-    onopenDrawer={() => {
-      drawerSearch = "";
-      if (!showDrawer) pushNav("drawer");
-      showDrawer = true;
-    }}
+    {threadsShown}
+    news={news.length}
+    newsAsks={news.some((n) => n.asks)}
+    oncloseDiffs={closeChanges}
+    onopenDrawer={openMenu}
     onopenProjects={() => {
       pendingSwitch = null;
-      if (!showProjects) pushNav("projects");
       showProjects = true;
     }}
     onnewThreadWithAgent={(agentId) => {
@@ -1322,11 +1483,11 @@
       }
       newThreadError = "";
       newThreadFailed = false;
-      if (!showNewThread) pushNav("new-thread");
-      showNewThread = true;
+      if (wide.current) newThread();
+      else showNewThread = true;
     }}
     onlockRequest={() => {
-      if (!showLockConfirm) pushNav("lock");
+      sheetError = "";
       showLockConfirm = true;
     }}
     onthreadUpdated={replaceThreadSummary}
@@ -1343,37 +1504,33 @@
 {:else}
   <div class="home-shell" inert={showDrawer ? true : undefined}>
     <header class="home-bar">
-      <button
-        class="icon-btn"
+      {#if threadsShown}<span class="no-menu"></span>{:else}<button
+        class="icon-btn bell"
         type="button"
-        aria-label="Open menu"
+        aria-label={news.length ? `Open menu, ${news.length} new` : "Open menu"}
         title="Menu"
-        onclick={() => {
-          drawerSearch = "";
-          if (!showDrawer) pushNav("drawer");
-          showDrawer = true;
-        }}
+        onclick={openMenu}
       >
         <i aria-hidden="true" class="codicon codicon-menu"></i>
-      </button>
+        {@render count()}
+      </button>{/if}
       <button
         class="proj-btn"
         type="button"
         onclick={() => {
           pendingSwitch = null;
-          if (!showProjects) pushNav("projects");
           showProjects = true;
         }}
         aria-label="Switch project"
       >
         <i aria-hidden="true" class="codicon codicon-folder"></i>
-        <span class="proj-name" title={remoteState.project?.name || "No project"}>
-          {remoteState.project?.name || "No project"}
+        <span class="proj-name" title={remoteState.project?.name || (stateKnown ? "No project" : "")}>
+          {remoteState.project?.name || (stateKnown ? "No project" : "")}
         </span>
         <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
       </button>
 
-      <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
+      {#if !threadsShown}<span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
         <span class="dot" aria-hidden="true"></span>
         <span class="conn-text">{connLabel}</span>
       </span>
@@ -1384,12 +1541,12 @@
         aria-label="Lock remote access"
         title="Lock"
         onclick={() => {
-          if (!showLockConfirm) pushNav("lock");
+          sheetError = "";
           showLockConfirm = true;
         }}
       >
         <i aria-hidden="true" class="codicon codicon-lock"></i>
-      </button>
+      </button>{/if}
     </header>
 
     {#if conn === "offline"}
@@ -1409,9 +1566,9 @@
         <StatusDot status={firstPendingGate.outside ? "broken" : "asking"} label="Pending approval" />
         <span class="gates-text">
           {#if totalPendingGates === 1}
-            1 approval waiting{firstPendingGate.threadTitle ? ` · ${firstPendingGate.threadTitle}` : ""}
+            Waiting for your answer{firstPendingGate.threadTitle ? ` · ${firstPendingGate.threadTitle}` : ""}
           {:else}
-            {totalPendingGates} approvals waiting
+            {totalPendingGates} questions wait for your answer
           {/if}
         </span>
         <i aria-hidden="true" class="codicon codicon-chevron-right"></i>
@@ -1425,10 +1582,16 @@
       </div>
     {/if}
 
-    <main class="thread-list-wrap">
-      <div class="list-head">
+    <main class="thread-list-wrap" use:whereItWas onscroll={(e) => (homeTop = e.currentTarget.scrollTop)}>
+      {#if begins}
+        <section class="begins" aria-label="New thread">
+          <h1>What should the agent do in {remoteState.project?.name}?</h1>
+          {@render newForm(true)}
+        </section>
+      {/if}
+      {#if !threadsShown || !begins}<div class="list-head">
         <h2>Threads</h2>
-        {#if canPrompt}
+        {#if canPrompt && !begins && remoteState.project}
           <button
             class="btn btn-primary new-btn"
             type="button"
@@ -1442,7 +1605,12 @@
 
       {#if !remoteState.threads.length}
         <div class="empty-threads">
-          <p>{remoteState.project ? "No threads in this project yet." : "Select a project to view threads."}</p>
+          {#if !stateKnown}<p>{homeError ? "" : "Loading…"}</p>
+          {:else if remoteState.project}<p>No threads in this project yet.</p>
+          {:else}
+            <p>No project is open on your computer.</p>
+            {#if canSwitchProject}<button class="btn btn-primary" type="button" onclick={() => { pendingSwitch = null; showProjects = true; }}>Open a project</button>{/if}
+          {/if}
         </div>
       {:else}
         <ul class="thread-list">
@@ -1470,8 +1638,8 @@
                       <span class="pill">{t.childCount} {t.childCount === 1 ? "subagent" : "subagents"}</span>
                     {/if}
                   {/if}
-                  {#if pending || t.unread}
-                    <span class="unread-dot" class:ask={pending} aria-label={pending ? "Pending approval" : "Unread"}></span>
+                  {#if pending || isNew(t)}
+                    <span class="unread-dot" class:ask={pending} role="img" aria-label={pending ? "Pending approval" : "Unread"}></span>
                   {/if}
                   <span class="age mono">{formatAge(t.updated)}</span>
                 </div>
@@ -1479,7 +1647,7 @@
             </li>
           {/each}
         </ul>
-      {/if}
+      {/if}{/if}
     </main>
 
     <footer class="home-foot">
@@ -1493,7 +1661,7 @@
         {/if}
       </div>
       <button class="btn btn-ghost signout-btn" type="button" onclick={() => {
-        if (!showLogoutConfirm) pushNav("logout");
+        sheetError = "";
         showLogoutConfirm = true;
       }}>
         Sign out
@@ -1502,17 +1670,103 @@
   </div>
 {/if}
 
-{#if showDrawer && (screen === "home" || screen === "thread")}
-  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
-    <button
-      class="drawer-backdrop"
-      type="button"
-      tabindex="-1"
-      aria-label="Close menu"
-      onclick={() => (showDrawer = false)}
-      transition:fade={{ duration: still() ? 0 : TIME }}
-    ></button>
-    <aside class="drawer" transition:slide={{ from: "left" }}>
+</div>
+{#if screen === "diffs" && activeThreadId && wide.current}
+  <aside class="beside" aria-label="Changes" transition:slide={{ from: "right" }}>{@render changes(true)}</aside>
+{/if}
+</div>
+
+{#snippet changes(beside: boolean)}
+  <DiffView
+    {beside}
+    threadId={activeThreadId}
+    threadTitle={activeThread?.title ?? ""}
+    initialFile={diffTargetFile}
+    allowScreenshots={!!me?.allowScreenshots}
+    {conn}
+    onback={() => {
+      closeChanges();
+      void focusOn(".changes-btn");
+    }}
+    onrefresh={() => {
+      void loadThread(activeThreadId, true);
+      void refreshState();
+    }}
+    onlocked={() => wipeSessionState("locked")}
+    onunauthorized={() => wipeSessionState("pair", "Session ended. Pair again to reconnect.")}
+    onreconnect={() => socket?.reconnectNow()}
+  />
+{/snippet}
+
+{#snippet newForm(open: boolean)}
+      <form class="new-form" class:open onsubmit={handleCreateThread}>
+        {#if agents.length > 0}
+          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
+          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
+            {#each agents as ag (ag.id)}
+              {@const selected = newThreadAgentId === ag.id}
+              <button
+                class="new-agent-row"
+                class:selected
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={newThreadBusy}
+                onclick={() => {
+                  if (newThreadAgentId !== ag.id) {
+                    newThreadAgentId = ag.id;
+                    newThreadKey = newIdempotencyKey();
+                    newThreadFailed = false;
+                  }
+                }}
+              >
+                <i aria-hidden="true" class="codicon codicon-hubot"></i>
+                <span class="new-agent-name">
+                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
+                </span>
+                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
+              </button>
+            {/each}
+          </div>
+        {:else if stateKnown}
+          <p class="sheet-note">There is no agent yet. Add one in weft on your computer, in Settings › Agents.</p>
+        {/if}
+        {#if !open}<label for="new-thread-prompt">Prompt (optional)</label>{/if}
+        <textarea
+          id="new-thread-prompt"
+          data-first
+          bind:this={() => askEl, (el) => { if (open) askEl = el ?? undefined; }}
+          aria-label={open ? "What should the agent do?" : undefined}
+          onkeydown={(e) => { if (open && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
+          class="text-input new-textarea"
+          rows="4"
+          placeholder={open ? "Describe a change, or start without words to choose a model or files first" : "Optional — leave blank to pick model or files first"}
+          bind:value={newThreadText}
+          oninput={() => {
+            if (!newThreadText.trim() || newThreadFailed) {
+              newThreadKey = newIdempotencyKey();
+              newThreadFailed = false;
+            }
+          }}
+          disabled={newThreadBusy}
+        ></textarea>
+        {#if newThreadError}
+          <p class="sheet-err" role="alert">{newThreadError}</p>
+        {/if}
+        <div class="sheet-actions">
+          {#if !open}<button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
+            Cancel
+          </button>{/if}
+          <button class="btn btn-primary" type="submit" disabled={newThreadBusy || !agents.length}>
+            {newThreadBusy ? "Starting…" : "Start thread"}
+          </button>
+        </div>
+      </form>
+{/snippet}
+
+{#snippet count()}{#if news.length}<span class="bell-n" class:asks={news.some((n) => n.asks)} aria-hidden="true">{news.length > 9 ? "9+" : news.length}</span>{/if}{/snippet}
+
+{#snippet threadsList(stays: boolean)}
       <div class="drawer-head">
         <span class="drawer-brand">weft</span>
         <span class="conn-chip {conn}" role="status" aria-label="Connection: {connLabel}" title="Connection: {connLabel}">
@@ -1520,17 +1774,49 @@
           <span>{connLabel}</span>
         </span>
         <button
+          class="icon-btn bell"
+          type="button"
+          popovertarget="news"
+          aria-label={news.length ? `Notifications, ${news.length} new` : "Notifications"}
+          title="Notifications"
+        >
+          <i aria-hidden="true" class="codicon codicon-bell"></i>
+          {@render count()}
+        </button>
+        <div id="news" class="news" popover="auto" role="group" aria-label="Notifications" bind:this={newsEl} tabindex="-1" ontoggle={(e) => (newsOpen = e.newState === "open")}>
+          <div class="news-head">
+            <h2>Notifications</h2>
+            {#if news.some((n) => !n.asks)}<button class="retry-link" type="button" onclick={() => { sees(remoteState.threads.filter(isNew).map((t) => t.id)); newsEl?.focus(); }}>Mark as read</button>{/if}
+          </div>
+          {#each news as n (n.key)}
+            <button class="news-row" type="button" onclick={() => { newsEl?.hidePopover(); showDrawer = false; n.open(); }}>
+              <i aria-hidden="true" class="codicon codicon-{n.icon}" class:asks={n.asks}></i>
+              <span class="news-main"><b>{n.what}</b><span>{n.where}</span></span>
+              {#if n.age}<span class="age mono">{n.age}</span>{/if}
+            </button>
+          {:else}
+            <p class="drawer-empty">Nothing waits for you.</p>
+          {/each}
+        </div>
+        <button
           class="icon-btn"
           type="button"
-          aria-label="Close menu"
-          onclick={() => (showDrawer = false)}
+          aria-label={stays ? "Hide the threads" : "Close menu"}
+          title={stays ? "Hide the threads" : undefined}
+          onclick={() => (stays ? showThreads(false) : (showDrawer = false))}
         >
-          <i aria-hidden="true" class="codicon codicon-close"></i>
+          <i aria-hidden="true" class="codicon codicon-{stays ? 'layout-sidebar-left' : 'close'}"></i>
         </button>
       </div>
 
+      {#if stays && canPrompt && remoteState.project}
+        <button class="drawer-item begin" class:current={screen === "home"} type="button" onclick={newThread}>
+          <i aria-hidden="true" class="codicon codicon-add"></i>
+          <span class="drawer-item-name">New thread</span>
+        </button>
+      {/if}
       <div class="drawer-scroll">
-        <section class="drawer-sec" aria-label="Projects">
+        {#if !drawerSearch.trim()}<section class="drawer-sec" aria-label="Projects">
           <div class="drawer-label">Projects</div>
           <ul class="drawer-list">
             {#each drawerProjects as proj (proj.folder)}
@@ -1564,7 +1850,6 @@
                   onclick={() => {
                     showDrawer = false;
                     pendingSwitch = null;
-                    if (!showProjects) pushNav("projects");
                     showProjects = true;
                   }}
                 >
@@ -1574,7 +1859,7 @@
               </li>
             {/if}
           </ul>
-        </section>
+        </section>{/if}
 
         <section class="drawer-sec" aria-label="Recent threads">
           <div class="drawer-label">Recents</div>
@@ -1583,7 +1868,7 @@
           {:else}
             <ul class="drawer-list">
               {#each drawerThreads as t (t.id)}
-                {@const isActive = screen === "thread" && t.id === activeThreadId}
+                {@const isActive = (screen === "thread" || screen === "diffs") && t.id === activeThreadId}
                 {@const pending =
                   pendingCountFor(t.id) > 0 ||
                   (typeof t.pending === "number" ? t.pending > 0 : !!t.pending) ||
@@ -1601,6 +1886,7 @@
                     {:else if t.status === "working" || t.status === "starting" || t.status === "checking" || t.status === "broken" || t.status === "signin"}
                       <StatusDot status={t.status} />
                     {:else}
+                      {#if isNew(t)}<span class="unread-dot" role="img" aria-label="Unread"></span>{/if}
                       <span class="age mono">{formatAge(t.updated)}</span>
                     {/if}
                   </button>
@@ -1619,6 +1905,7 @@
           title="Lock"
           onclick={() => {
             showDrawer = false;
+            sheetError = "";
             showLockConfirm = true;
           }}
         >
@@ -1631,7 +1918,7 @@
           aria-label="Search threads"
           bind:value={drawerSearch}
         />
-        {#if canPrompt}
+        {#if canPrompt && !stays && remoteState.project}
           <button
             class="btn btn-primary drawer-new"
             type="button"
@@ -1643,13 +1930,29 @@
           </button>
         {/if}
       </div>
+{/snippet}
+
+{#if showDrawer && (screen === "home" || screen === "thread" || screen === "diffs")}
+  <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="Navigation" use:setupDrawer>
+    <button
+      class="drawer-backdrop"
+      type="button"
+      tabindex="-1"
+      aria-label="Close menu"
+      onclick={() => (showDrawer = false)}
+      transition:fade={{ duration: still() ? 0 : TIME }}
+    ></button>
+    <aside class="drawer" transition:slide={{ from: "left" }}>
+      {@render threadsList(false)}
     </aside>
   </div>
 {/if}
 
-{#if showProjects && (screen === "home" || screen === "thread")}
+{#if showProjects && (screen === "home" || screen === "thread" || screen === "diffs")}
     <MobileSheet
       label={showFolderBrowse ? "Open or create folder" : "Switch project"}
+      at={showFolderBrowse}
+      onback={showFolderBrowse ? () => { cancelFolderBrowse(); showFolderBrowse = false; folderError = ""; createFolderError = ""; } : undefined}
       onclose={() => {
         cancelFolderBrowse();
         showProjects = false;
@@ -1664,21 +1967,16 @@
       {#if showFolderBrowse}
         <div class="folder-browser">
           <div class="folder-bar">
-            <button
+            {#if folderState?.canGoUp && folderState.parent}<button
               class="btn"
               type="button"
               onclick={() => {
-                if (folderState?.canGoUp && folderState.parent) {
-                  void openFolderBrowser(folderState.parent);
-                } else {
-                  cancelFolderBrowse();
-                  showFolderBrowse = false;
-                }
+                if (folderState?.parent) void openFolderBrowser(folderState.parent);
               }}
             >
               <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
-              <span>{folderState?.canGoUp ? "Up" : "Recent"}</span>
-            </button>
+              <span>Up</span>
+            </button>{/if}
             <span class="folder-cur mono" title={folderState?.current ?? ""}><bdi>{folderState?.current ?? "…"}</bdi></span>
           </div>
           {#if folderError}
@@ -1717,16 +2015,6 @@
           {#if folderState?.current}
             <div class="sheet-actions">
               <button
-                class="btn"
-                type="button"
-                onclick={() => {
-                  cancelFolderBrowse();
-                  showFolderBrowse = false;
-                }}
-              >
-                Back
-              </button>
-              <button
                 class="btn btn-primary"
                 type="button"
                 disabled={switchingProject || folderLoading}
@@ -1764,14 +2052,14 @@
         </div>
       {:else}
       {#if !canSwitchProject}
-        <p class="sheet-note">Read-only device — change this device's access in Remote in Settings to switch projects.</p>
+        <p class="sheet-note">Read-only device — change this device's access in Settings › Remote to switch projects.</p>
       {/if}
       {#if switchError}
-        <p class="sheet-err" role="alert">{switchError}</p>
+        <p class="sheet-err" role="alert" use:inSightOf>{switchError}</p>
       {/if}
 
       {#if pendingSwitch}
-        <div class="switch-warn" role="alert">
+        <div class="switch-warn" role="alert" use:inSightOf>
           <p>
             <strong>{remoteState.project?.name || "Current project"}</strong> has an active thread running or waiting. Switch to
             <strong>{pendingSwitch.name}</strong> anyway?
@@ -1790,7 +2078,7 @@
             </button>
           </div>
         </div>
-      {/if}
+      {:else}
 
       {#if !remoteState.projects.length}
         <p class="sheet-note">No recent projects found.</p>
@@ -1839,17 +2127,19 @@
         </div>
       {/if}
       {/if}
+      {/if}
     </MobileSheet>
   {/if}
 
   {#if showLockConfirm}
     <MobileSheet label="Lock remote access?" onclose={() => (showLockConfirm = false)}>
       <p class="sheet-note">
-        This immediately stops all remote sessions and pending approvals. You can only unlock from weft on this computer.
+        This immediately stops all remote sessions and pending approvals. You can only unlock from weft on your computer.
       </p>
+      {#if sheetError}<p class="sheet-err" role="alert">{sheetError}</p>{/if}
       <div class="sheet-actions">
         <button class="btn" data-first type="button" onclick={() => (showLockConfirm = false)}>Cancel</button>
-        <button class="btn btn-danger" type="button" onclick={handleConfirmLock}>Lock now</button>
+        <button class="btn btn-danger" type="button" disabled={sheetBusy} onclick={handleConfirmLock}>{sheetBusy ? "Locking…" : sheetError ? "Try again" : "Lock now"}</button>
       </div>
     </MobileSheet>
   {/if}
@@ -1857,75 +2147,19 @@
   {#if showLogoutConfirm}
     <MobileSheet label="Sign out?" onclose={() => (showLogoutConfirm = false)}>
       <p class="sheet-note">
-        This clears the session on this browser. You will need a new pairing code from this computer to reconnect.
+        This clears the session on this browser. You will need a new pairing code from your computer to reconnect.
       </p>
+      {#if sheetError}<p class="sheet-err" role="alert">{sheetError}</p>{/if}
       <div class="sheet-actions">
         <button class="btn" data-first type="button" onclick={() => (showLogoutConfirm = false)}>Cancel</button>
-        <button class="btn btn-danger" type="button" onclick={handleConfirmLogout}>Sign out</button>
+        <button class="btn btn-danger" type="button" disabled={sheetBusy} onclick={handleConfirmLogout}>{sheetBusy ? "Signing out…" : sheetError ? "Try again" : "Sign out"}</button>
       </div>
     </MobileSheet>
   {/if}
 
   {#if showNewThread}
     <MobileSheet label="New thread" onclose={() => (showNewThread = false)}>
-      <form class="new-form" onsubmit={handleCreateThread}>
-        {#if agents.length > 0}
-          <span class="new-agent-lbl" id="new-thread-agent-lbl">Agent</span>
-          <div class="new-agent-list" role="radiogroup" aria-labelledby="new-thread-agent-lbl">
-            {#each agents as ag (ag.id)}
-              {@const selected = newThreadAgentId === ag.id}
-              <button
-                class="new-agent-row"
-                class:selected
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={newThreadBusy}
-                onclick={() => {
-                  if (newThreadAgentId !== ag.id) {
-                    newThreadAgentId = ag.id;
-                    newThreadKey = newIdempotencyKey();
-                    newThreadFailed = false;
-                  }
-                }}
-              >
-                <i aria-hidden="true" class="codicon codicon-hubot"></i>
-                <span class="new-agent-name">
-                  {ag.name}{#if ag.isDefault}&nbsp;<span class="new-agent-default">(default)</span>{/if}
-                </span>
-                <i aria-hidden="true" class="codicon codicon-check new-agent-check" class:off={!selected}></i>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        <label for="new-thread-prompt">Prompt (optional)</label>
-        <textarea
-          id="new-thread-prompt"
-          data-first
-          class="text-input new-textarea"
-          rows="4"
-          placeholder="Optional — leave blank to pick model or files first"
-          bind:value={newThreadText}
-          oninput={() => {
-            if (!newThreadText.trim() || newThreadFailed) {
-              newThreadKey = newIdempotencyKey();
-              newThreadFailed = false;
-            }
-          }}
-          disabled={newThreadBusy}
-        ></textarea>
-        {#if newThreadError}
-          <p class="sheet-err" role="alert">{newThreadError}</p>
-        {/if}
-        <div class="sheet-actions">
-          <button class="btn" type="button" onclick={() => (showNewThread = false)} disabled={newThreadBusy}>
-            Cancel
-          </button>
-          <button class="btn btn-primary" type="submit" disabled={newThreadBusy}>
-            {newThreadBusy ? "Starting…" : "Start thread"}
-          </button>
-        </div>
-      </form>
+      {@render newForm(false)}
     </MobileSheet>
   {/if}
 </div>
@@ -1938,16 +2172,45 @@
     min-height: 0;
   }
 
-  .app-root > :global(:not(.update-bar)) {
+  .frame {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .stage {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* What stands beside the thread takes its room from it. */
+  @media (min-width: 1180px) {
+    :global(:root:has(dialog.side[open]:not(.going))) .frame:not(:has(> .beside)) { padding-right: var(--beside); }
+  }
+
+  .stays { flex: none; width: 272px; height: auto; }
+  .beside { flex: none; width: var(--beside); min-width: 0; border-left: 1px solid var(--line-2); }
+  .beside > :global(.diff-view) { height: 100%; }
+  .no-menu { width: 6px; }
+  .begin { flex: none; min-height: 48px; border-bottom: 1px solid var(--line); }
+  .begins { display: flex; flex-direction: column; gap: 20px; width: min(640px, 100% - 48px); margin: max(40px, 14dvh) auto 40px; }
+  .begins h1 { margin: 0; color: var(--ink-hi); font-size: 24px; font-weight: 600; line-height: 32px; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
+  .new-form.open { flex-direction: column-reverse; gap: 12px; }
+  .new-form.open .sheet-actions { order: -1; grid-template-columns: auto; justify-content: end; margin: 0; }
+  .new-form.open .new-agent-lbl { display: none; }
+
+  .stage > :global(*) {
     flex: 1;
     min-height: 0;
     height: auto;
   }
 
-  .app-root.has-update > :global(.home-shell),
-  .app-root.has-update > :global(.thread-view),
-  .app-root.has-update > :global(.diff-view),
-  .app-root.has-update > :global(.pair-shell) {
+  .app-root.has-update .stage > :global(.home-shell),
+  .app-root.has-update .stage > :global(.thread-view),
+  .app-root.has-update .stage > :global(.diff-view),
+  .app-root.has-update .stage > :global(.pair-shell) {
     padding-top: 0;
   }
 
@@ -2414,11 +2677,8 @@
   .proj-row-path {
     font-size: 12px;
     color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    direction: rtl;
-    text-align: left;
+    line-height: 17px;
+    overflow-wrap: anywhere; /* two folders of one name are told apart by all of it */
   }
 
   .new-form {
@@ -2627,6 +2887,17 @@
     margin-right: auto;
   }
 
+  .news { position: fixed; inset: calc(56px + var(--safe-t)) auto auto 8px; width: min(380px, 100vw - 16px); max-height: min(520px, 80dvh); margin: 0; padding: 0 0 6px; overflow-y: auto; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); }
+  .news-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 14px; }
+  .news-head h2 { margin: 0; color: var(--ink-hi); font-size: 14px; font-weight: 600; }
+  .news-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 56px; padding: 9px 14px; text-align: left; }
+  .news-row:hover, .news-row:active { background: var(--hover); }
+  .news-row > i { flex: none; color: var(--ink-3); font-size: 16px; line-height: 20px; }
+  .news-row > i.asks { color: var(--weld); }
+  .news-main { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: 13px; line-height: 20px; }
+  .news-main b { color: var(--ink-hi); font-weight: 500; }
+  .news-main span { overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+
   .drawer-scroll {
     flex: 1;
     overflow-y: auto;
@@ -2733,4 +3004,7 @@
     padding: 0;
     flex: none;
   }
+
+  /* On a large screen the list is as wide as what stands over it. */
+  @media (min-width: 900px) { .list-head, .thread-list, .empty-threads { width: min(640px, 100% - 48px); margin-right: auto; margin-left: auto; } }
 </style>

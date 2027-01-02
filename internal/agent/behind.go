@@ -119,7 +119,7 @@ func (m *Manager) subagent(t *thread, of string, u *acp.SessionSubagentUpdate) {
 func (m *Manager) subOver(t *thread, e *Entry, is string) {
 	e.Tool.Status, e.Ended, e.Tool.stopped = is, now(), false
 	if e.Of == "" {
-		t.over = append(t.over, e.Tool.ended())
+		t.over = append(t.over, ending{e.Tool.ended(), e.ID})
 	}
 	t.backAt = time.Now()
 	for _, x := range t.entries {
@@ -247,7 +247,7 @@ func (m *Manager) backOver(t *thread, e *Entry, is string, code *int) {
 	x.Back, x.log, e.Ended = is, "", now()
 	t.backAt = time.Now()
 	if e.Of == "" {
-		t.over = append(t.over, x.ended())
+		t.over = append(t.over, ending{x.ended(), e.ID})
 	}
 	m.entryChanged(t, e)
 }
@@ -323,13 +323,19 @@ func (m *Manager) ends(t *thread, p *process) {
 }
 
 // goesOn begins a turn for what the agent does by itself, now that something ended. m.mu is held.
-func (m *Manager) goesOn(t *thread, why string) {
+func (m *Manager) goesOn(t *thread, why ending) {
 	if t.inTurn || m.closed || t.proc == nil || t.head.Status != Idle && t.head.Status != Checking || t.unsign != nil {
 		return
 	}
 	t.over = nil
 	m.uncheck(t)
-	m.begin(t, Request{From: Weft, Auto: "woke", Text: why, own: true}, nil)
+	m.begin(t, Request{From: Weft, Auto: "woke", Text: why.words, ends: why.entry, own: true}, nil)
+}
+
+// ending says that something behind the talk ended.
+type ending struct {
+	words string
+	entry int // 0 if it is not known what
 }
 
 // timely tells whether the agent begins something long after its turn, with nothing behind the talk that ended. m.mu is held.
@@ -343,7 +349,7 @@ func (m *Manager) tellOver(t *thread) {
 		return
 	}
 	for _, s := range t.over {
-		e := t.add(&Entry{Type: "note", Auto: "woke", Text: s})
+		e := t.add(&Entry{Type: "note", Auto: "woke", Text: s.words, Ends: s.entry})
 		e.Ended = now()
 		m.entryChanged(t, e)
 	}
@@ -354,10 +360,15 @@ func (m *Manager) tellOver(t *thread) {
 func (t *thread) saying(u acp.SessionUpdate) bool {
 	for _, e := range slices.Backward(t.entries) {
 		if e.Of == "" && e.Sub == nil {
-			return e.Type == "text" && u.AgentMessageChunk != nil || e.Type == "thought" && u.AgentThoughtChunk != nil
+			return e.Type == "text" && u.AgentMessageChunk != nil && !e.another(chunkOf(u.AgentMessageChunk.MessageId)) || e.Type == "thought" && u.AgentThoughtChunk != nil
 		}
 	}
 	return false
+}
+
+// another tells whether a text with this name is not the one that the entry holds.
+func (e *Entry) another(message string) bool {
+	return message != "" && e.message != "" && message != e.message
 }
 
 // heardFrom notes a sign of the agent itself. over: it has said what it had to say. m.mu is held.

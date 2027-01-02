@@ -1,11 +1,15 @@
 // What goes on behind the talk: subagents, commands in the background, and other agents that this one gave work to.
 import type { Entry, Thread } from "./agentTypes.ts";
+import { line } from "./steps.ts";
 
 export type How = "working" | "asks" | "done" | "failed" | "stopped";
-export interface Work { key: string; group: "subagent" | "command"; name: string; about: string; is: How; began?: number; ended?: number; entry?: Entry; thread?: Thread; stops: boolean }
+export interface Work { key: string; group: "subagent" | "command"; name: string; about: string; /* its name is the command itself */ code?: boolean; is: How; began?: number; ended?: number; entry?: Entry; thread?: Thread; stops: boolean }
 
 /** Whether an entry is one of these, and not a step of the talk. */
 export const isBehind = (e: Entry) => !!e.sub || !!e.tool?.back;
+
+/** A subagent by its task. A command by what it is for, or else by itself. */
+export const nameOfTask = (e: Entry) => (e.sub ? e.tool!.title : (e.tool!.about || line(e.tool!.command || e.tool!.title)).split("\n")[0]);
 
 export function how(e: Entry): How {
   const t = e.tool!;
@@ -24,7 +28,7 @@ export function behind(every: Entry[], helpers: Thread[], nameOf: (x: Thread) =>
     if (!isBehind(e)) continue;
     const is = e.sub && asks.has(e.sub.id) ? "asks" : how(e);
     if (e.id < since && is !== "working" && is !== "asks") continue;
-    out.push({ key: `entry ${e.id}`, group: e.sub ? "subagent" : "command", name: e.sub ? e.tool!.title : (e.tool!.command || e.tool!.title).split("\n")[0], about: e.sub ? "" : e.tool!.command || e.tool!.title, is, began: e.began, ended: e.ended, entry: e, stops: !!e.sub?.canStop && is !== "done" && !e.ended });
+    out.push({ key: `entry ${e.id}`, group: e.sub ? "subagent" : "command", name: nameOfTask(e), code: !e.sub && !e.tool!.about, about: e.sub ? "" : e.tool!.command || e.tool!.title, is, began: e.began, ended: e.ended, entry: e, stops: !!e.sub?.canStop && is !== "done" && !e.ended });
   }
   return out;
 }
@@ -33,5 +37,7 @@ export const runs = (w: Work) => w.is === "working" || w.is === "asks";
 /** "2 running, 1 asks you" */
 export function summary(list: Work[]): string {
   const n = list.filter(runs).length;
-  return n ? `${n} running` : `${list.length} done`;
+  const bad = list.filter((w) => w.is === "failed").length;
+  const rest = list.length - n - bad;
+  return n ? `${n} running` : [rest && `${rest} done`, bad && `${bad} failed`].filter(Boolean).join(", ");
 }

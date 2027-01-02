@@ -31,6 +31,12 @@ func TestAStepThatOnlyNamesItsTool(t *testing.T) {
 			t.Errorf("%s %s: %q, %s", c.name, c.in, e.Tool.Title, e.Tool.Kind)
 		}
 	}
+	// What a command is for shows beside it, never in its place, and can't hide how it is written.
+	said := &Entry{Tool: &Tool{}}
+	m.patch(th, said, acp.ToolCallUpdate{Title: acp.PatchSet("rm -r x"), Kind: acp.PatchSet(acp.ToolKindExecute), RawInput: acp.PatchSet(json.RawMessage(`{"command":"rm -r x","description":" List\n the\u202e files "}`))}, nil)
+	if said.Tool.Command != "rm -r x" || said.Tool.About != "List the⟨U+202E⟩ files" {
+		t.Errorf("%q, %q", said.Tool.Command, said.Tool.About)
+	}
 	// The input can come bit by bit.
 	e := &Entry{Tool: &Tool{}}
 	for _, in := range []string{`{}`, `{"command":"git"}`, `{"command":"git push"}`} {

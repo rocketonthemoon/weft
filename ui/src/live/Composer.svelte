@@ -23,6 +23,8 @@
   let at = $state(0);
   let word = { from: 0, to: 0 };
   let asked = 0;
+  let none = $state(""); // said in place of the list when nothing has the name
+  let plus: { was: string; now: string } | undefined; // the @ that the button wrote, not the person
 
   const mac = /Mac/.test(navigator.platform);
   const t = $derived(agents.thread);
@@ -265,6 +267,7 @@
     const turn = ++asked;
     seeking = false;
     at = 0;
+    none = "";
     if (!m) return void (found = []);
     const q = m[1].toLowerCase();
     word = { from: upTo.length - m[1].length - 1, to: upTo.length };
@@ -279,6 +282,7 @@
         found = [];
         agents.act("goal", { do: what }).catch(fail);
       } }));
+      if (!found.length && !q.includes("/") && t?.commands) none = "No command has this in its name.";
       return;
     }
     const places = pages.filter((p) => p.toLowerCase().includes(q)).slice(0, 6).map((p) => ({ icon: "browser", name: p, note: "Page", take: () => { put(`${mention(p)} `); onpage(p); } }));
@@ -291,6 +295,7 @@
       if (turn !== asked) return;
       seeking = false;
       found = [...picture, ...places, ...files.map((f) => ({ icon: "file", name: short(f), note: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", take: () => { put(`${mention(f)} `); if (!draft.files.includes(f)) draft.files.push(f); } }))];
+      if (!found.length) none = "No file or page has this in its name.";
     };
     if (edited) searchTimer = window.setTimeout(run, 120);
     else void run();
@@ -322,11 +327,14 @@
         return found[at].take();
       }
     }
+    if (e.key === "Escape" && none && !found.length) { e.preventDefault(); none = ""; return; }
     // Also while the files are still being looked for: a list that opens after Esc would take the next Enter.
     if (e.key === "Escape" && (found.length || seeking)) {
       e.preventDefault();
       cancelSearch();
-      return void (found = []);
+      found = [];
+      if (plus && draft.text === plus.now) { draft.text = was = plus.was; plus = undefined; }
+      return;
     }
     const yes = e.key === "Enter" ? only("allow_once") : e.key === "Backspace" ? no : undefined;
     if ((e.ctrlKey || e.metaKey) && asks.length && empty) {
@@ -412,7 +420,8 @@
 
   function more() {
     const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
-    draft.text += `${gap}@`;
+    plus = { was: draft.text, now: `${draft.text}${gap}@` };
+    draft.text = plus.now;
     was = draft.text;
     tick().then(() => { box?.focus(); if (box) box.selectionStart = box.selectionEnd = draft.text.length; look(); });
   }
@@ -479,9 +488,8 @@
   const extraModels = $derived(models.filter((o) => o !== primaryModel && o !== effort));
   const said = (o: Option) => o.values.find((v) => v.value === o.value)?.name ?? o.value;
   // Require an explicit model choice on every fresh thread (when multiple models exist) so a new thread never silently spends credits on an expensive default.
-  let chosenModel = $state<Record<string, boolean>>({});
   const freshThread = $derived(agents.entries.length === 0 && (!t || (t.status !== "working" && t.status !== "asking" && !t.queue.length)));
-  const modelUnpicked = $derived(freshThread && !!t && !!primaryModel && primaryModel.values.length > 1 && !chosenModel[t.id]);
+  const modelUnpicked = $derived(freshThread && !!t && !!primaryModel && primaryModel.values.length > 1 && !agents.chosenModel[t.id]);
   const needsModel = $derived(freshThread && modelUnpicked);
   // Without a thread nobody knows yet what the agent offers. Preload lazily when the user interacts with the composer so opening a project to browse code/canvas never spawns an agent process.
   let wants = $state(false);
@@ -571,7 +579,7 @@
     try {
       await agents.act("option", { option, value });
       if (isPrimary && tid) {
-        chosenModel = { ...chosenModel, [tid]: true };
+        agents.chosenModel = { ...agents.chosenModel, [tid]: true };
         if (hintKind === "choose-model" || hintKind === "loading-models") clearHint();
       }
       return true;
@@ -585,6 +593,7 @@
 <div class="composer">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="field" ondragover={(e) => { if (e.dataTransfer?.types.includes("Files") || e.dataTransfer?.types.includes(WEFT_FILES_MIME)) { e.preventDefault(); if (e.dataTransfer.types.includes(WEFT_FILES_MIME)) e.dataTransfer.dropEffect = "copy"; } }} ondrop={dropFiles}>
+  {#if none && !found.length && draft.text}<div class="found"><p class="none" role="status">{none}</p></div>{/if}
   {#if found.length}
     <div class="found" id="found" role="listbox" aria-label="Add">
       {#each found as f, i (i)}
@@ -694,7 +703,7 @@
   .option { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 5px 0 8px; overflow: hidden; border: 1px solid var(--edge); border-radius: 2px; background: var(--field); color: var(--ink); white-space: nowrap; }
   .option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .option:hover:enabled { background: var(--raised); border-color: var(--ink-hi); color: var(--ink-hi); }
-  .option.warn, .option.warn:hover:enabled { border-color: var(--weld); color: var(--weld); }
+  .option.warn, .option.warn:hover:enabled { border-color: var(--ink-hi); color: var(--ink-hi); }
   .option:disabled { cursor: default; border-color: var(--edge-off); color: var(--off); }
   .option i { flex: none; font-size: 14px; }
   .icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 2px; }
@@ -732,6 +741,7 @@
   .chip button:hover { background: var(--hover-2); }
   .warn { margin: 0; color: var(--weld); font-size: 12px; }
   .found { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 19px); z-index: 8; max-height: min(264px, calc(100vh - 220px)); overflow: auto; padding: 4px 0; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
+  .none { margin: 0; padding: 4px 10px; color: var(--ink-3); }
   .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 10px; text-align: left; cursor: pointer; }
   .row span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
