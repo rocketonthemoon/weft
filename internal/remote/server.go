@@ -1033,6 +1033,7 @@ func (m *Manager) mountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /remote/api/thread", m.handleThread)
 	mux.HandleFunc("GET /remote/api/thread/image", m.handleThreadImage)
 	mux.HandleFunc("GET /remote/api/thread/file", m.handleThreadFile)
+	mux.HandleFunc("GET /remote/api/thread/site-icon", m.handleSiteIcon)
 	mux.HandleFunc("GET /remote/api/thread/printed", m.handlePrinted)
 	mux.HandleFunc("POST /remote/api/thread/stop-sub", m.handleStopSub)
 	mux.HandleFunc("POST /remote/api/gate/answer", m.handleGateAnswer)
@@ -1657,6 +1658,33 @@ func (m *Manager) handleThreadImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (m *Manager) handleSiteIcon(w http.ResponseWriter, r *http.Request) {
+	if _, ok := m.authDevice(w, r, ScopeRead, false, false); !ok {
+		return
+	}
+	data, kind, err := m.cfg.Host.SiteIcon(r.Context(), r.URL.Query().Get("threadId"), r.URL.Query().Get("site"))
+	ServeIcon(w, data, kind, err)
+}
+
+// ServeIcon sends the logo of a site. That a site has none is no fault.
+func ServeIcon(w http.ResponseWriter, data []byte, kind string, err error) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Cache-Control", "private, no-store")
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "There is no such source.")
+		return
+	}
+	if len(data) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Content-Type", kind)
 	_, _ = w.Write(data)
 }
 

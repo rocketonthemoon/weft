@@ -3,6 +3,7 @@
   import { onDestroy, tick, type Snippet } from "svelte";
   import type { Entry, Tool } from "../live/agentTypes.ts";
   import Coded from "../live/Coded.svelte";
+  import Linked from "../live/Linked.svelte";
   import { memory } from "../live/memory.ts";
   import Says from "../live/Says.svelte";
   import { sought, sources } from "../live/sources.ts";
@@ -112,7 +113,7 @@
         <i aria-hidden="true" class="codicon codicon-{copied === what ? 'check' : 'copy'}"></i>
       </button>
     </div>
-    <pre class="mono" class:out={what === "Output"}>{#if what === "Command"}<Coded text={s} />{:else}{s}{/if}</pre>
+    <pre class="mono" class:out={what === "Output"}>{#if what === "Command"}<Coded text={s} />{:else}<Linked text={s} />{/if}</pre>
   </div>
 {/snippet}
 
@@ -120,17 +121,17 @@
   {#if one}
     <div class="one">
       {#if how}<p class="how"><StatusDot status={how.dot} label="" /><span class:bad={how.dot === "failed"}>{how.says}</span></p>{/if}
-      {#if one.type === "text" || one.type === "compact"}<Says text={one.text ?? ""} />{:else if !t}<p class="thought">{one.text}</p>{/if}
+      {#if one.type === "text" || one.type === "compact"}<Says text={one.text ?? ""} />{:else if !t}<p class="thought"><Linked text={one.text ?? ""} /></p>{/if}
       {#if t}
         {#if command}{@render box("Command", command)}{/if}
         {#if t.dir}<p class="none">In the folder <span class="mono">{t.dir}</span></p>{/if}
         {#if t.why}<p class="none">{t.why}</p>{/if}
         {@render more(one)}
         {#if brief}
-          <div class="part"><div class="of"><span>Request</span></div><p class="asked">{sought(t)}</p></div>
+          <div class="part"><div class="of"><span>Request</span></div><p class="asked"><Linked text={sought(t)} /></p></div>
           <div class="part"><div class="of"><span>Response</span><button class="all" type="button" onclick={() => (all = true)}>Show all</button></div><Sources list={found} /></div>
         {:else if gives.length}
-          <dl>{#each gives as [k, v], i (i)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}</dl>
+          <dl>{#each gives as [k, v], i (i)}<div><dt>{k}</dt><dd><Linked text={String(v)} /></dd></div>{/each}</dl>
         {/if}
         {#if brief}{:else if output}{@render box("Output", output)}{:else if !busy(one) && !t.output && !one.tool?.pictures && !t.diffs?.length}<p class="none">It gave no output.</p>{/if}
       {/if}

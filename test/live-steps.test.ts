@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
 import { extractArtifacts } from "../ui/src/live/artifacts.ts";
 import { tense } from "../ui/src/live/tense.ts";
-import { sources } from "../ui/src/live/sources.ts";
+import { firstSites, sources } from "../ui/src/live/sources.ts";
 import { compacted, folded, gave, gives, has, now, part, requests, rows, ruleWords, step, stepsOf, together, turn, fields } from "../ui/src/live/steps.ts";
 
 let id = 0;
@@ -213,4 +213,18 @@ test("a search of the web says what for, and names the pages it found once", () 
   assert.deepEqual(sources([found, read, own, pages]).map((s) => `${s.title} | ${s.site}`), ["Tides | a.example", "Hvar | b.example", "Ferries | youtube.com", "Ferries 2 | youtube.com", "c.example/a | c.example", "d.example | d.example"]);
   assert.equal(sources([found])[1].url, "https://b.example/hvar_(island)");
   assert.deepEqual(sources([{ tool: { ...found.tool!, status: "failed" } }, tool("read", { output: "Tides (https://a.example/)" })]), []);
+});
+
+test("the logos at an answer are those of three different sites", () => {
+  const of = (...sites: string[]) => sites.map((site) => ({ title: site, site, url: `https://www.${site}/x` }));
+  assert.deepEqual(firstSites(of("a.example", "docs.a.example", "b.example", "c.example", "d.example")), ["www.a.example", "www.b.example", "www.c.example"]);
+  assert.deepEqual(firstSites([]), []);
+});
+
+test("a source has the best name and the whole address that the searches gave", () => {
+  const found = { tool: { id: "1", title: "", status: "completed", kind: "fetch", input: { query: "x" }, output: [
+    "Published: Oct 16, 2025 (https://a.example/blog?hl=vi)", "View (https://b.example/cross-)", "same document (https://c.example/same?authuser=1)",
+    "View (https://b.example/cross-document)", "Same-document views (https://c.example/same)"].join("\n") } } as unknown as Entry;
+  assert.deepEqual(sources([found]).map((s) => `${s.title} ${s.url}`), ["a.example/blog https://a.example/blog?hl=vi", "View https://b.example/cross-document", "Same-document views https://c.example/same?authuser=1"]);
+  assert.equal(sources([found]).length, 3, "what is kept of a step stays as it was");
 });

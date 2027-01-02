@@ -513,6 +513,8 @@ type Host interface {
 	HandedFile(ctx context.Context, threadID string, entryID, idx int) (OpenedFile, error)
 	// ThreadImage gives a picture of a message, or with step one that a step of the agent gave.
 	ThreadImage(ctx context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error)
+	// SiteIcon gives the logo of a site among the sources of a thread. It is empty if the site has none.
+	SiteIcon(ctx context.Context, threadID, site string) ([]byte, string, error)
 	PendingGate(ctx context.Context, projectID int64, threadID string, entryID int, redact bool) (GateView, bool, error)
 	AnswerGate(ctx context.Context, in GateAnswerInput) error
 	StopThread(ctx context.Context, id string) error

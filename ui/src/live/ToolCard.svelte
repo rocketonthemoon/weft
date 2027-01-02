@@ -8,6 +8,7 @@
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
   import Coded from "./Coded.svelte";
+  import Linked from "./Linked.svelte";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
   import Says from "./Says.svelte";
@@ -154,7 +155,7 @@
 
 {#snippet box(what: string, text: string)}
   <div class="part"><div class="of"><span>{what}</span><button class="icon" aria-label="Copy the {what.toLowerCase()}" title="Copy" onclick={() => oncopy?.(text)}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
-    <pre class="more">{#if what === "Command"}<Coded {text} />{:else}{text}{/if}</pre></div>
+    <pre class="more">{#if what === "Command"}<Coded {text} />{:else}<Linked {text} />{/if}</pre></div>
 {/snippet}
 
 {#snippet behind()}
@@ -175,7 +176,7 @@
   {@const opts = tool.choices.filter((c) => c.kind === "question_option")}
   <div class="cards asks qcard" role="group" aria-label="Question from {by}">
     <div class="who"><State is="asks" /><h3>{by} asks you</h3>{#if q.multi}<span class="qhint">Choose one or more</span>{/if}</div>
-    <p class="qtext">{q.text}</p>
+    <p class="qtext"><Linked text={q.text} /></p>
     <div class="qopts">
       {#each opts as c, i (c.id)}
         {#if q.multi}
@@ -203,7 +204,7 @@
   </div>
 {:else if tool.question}
   <div class="qdone">
-    <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span>{tool.question.text}</span></div>
+    <div class="qdone-head"><i aria-hidden="true" class="codicon codicon-question"></i><span><Linked text={tool.question.text} /></span></div>
     {#if tool.question.answer}<div class="qdone-ans"><State is="done" /><span>{tool.question.answer}</span></div>{/if}
   </div>
 {:else if tool.choices?.length}

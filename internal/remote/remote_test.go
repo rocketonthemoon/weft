@@ -96,6 +96,17 @@ type seekable struct{ *bytes.Reader }
 
 func (seekable) Close() error { return nil }
 
+func (f *fakeHost) SiteIcon(_ context.Context, threadID, site string) ([]byte, string, error) {
+	switch {
+	case threadID != "t1":
+	case site == "logo.example.com":
+		return []byte("logo"), "image/png", nil
+	case site == "plain.example.com":
+		return nil, "", nil
+	}
+	return nil, "", os.ErrNotExist
+}
+
 func (f *fakeHost) ThreadImage(_ context.Context, threadID string, entryID, idx int, step bool) ([]byte, string, error) {
 	if step != (entryID == 3) {
 		return nil, "", os.ErrNotExist
@@ -2302,4 +2313,19 @@ func TestIdempotencyFingerprintAndSingleflight(t *testing.T) {
 		t.Fatalf("expected singleflight 1 NewThread call, got %d", host.newCalls)
 	}
 	host.mu.Unlock()
+}
+
+func TestSiteIconForAPhone(t *testing.T) {
+	mgr, _, _, _, _ := newTestEnv(t)
+	h := mgr.Handler()
+	tok, _ := pairAndApprove(t, mgr, ScopeRead, "reader")
+	for _, c := range []struct {
+		q, tok, kind string
+		want         int
+	}{{"threadId=t1&site=logo.example.com", "", "", 401}, {"threadId=t1&site=logo.example.com", tok, "image/png", 200}, {"threadId=t1&site=plain.example.com", tok, "", 204}, {"threadId=t2&site=logo.example.com", tok, "", 404}, {"threadId=t1&site=evil.example.com", tok, "", 404}} {
+		rr := doReq(h, http.MethodGet, "/remote/api/thread/site-icon?"+c.q, c.tok, nil, nil)
+		if rr.Code != c.want || c.kind != "" && rr.Header().Get("Content-Type") != c.kind || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %d %v", c.q, rr.Code, rr.Header())
+		}
+	}
 }

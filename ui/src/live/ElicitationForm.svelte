@@ -2,6 +2,7 @@
   // What an agent asks with fields to fill in. The phone app shows the same form in a card of its own (`inside`).
   import { untrack } from "svelte";
   import type { Elicitation, ElicitationField } from "./agentTypes.ts";
+  import Linked from "./Linked.svelte";
   import State from "./State.svelte";
 
   let { elicitation, by, pending, inside = false, readonly = false, onanswer }: {
@@ -172,7 +173,7 @@
     {#if !inside}
       <div class="who"><State is="asks" /><h3>{elicitation.title || `${by} asks you`}</h3></div>
     {:else if elicitation.title}<h3>{elicitation.title}</h3>{/if}
-    <p class="emsg">{elicitation.message}</p>
+    <p class="emsg"><Linked text={elicitation.message} /></p>
     {#if elicitation.description}<p class="edesc">{elicitation.description}</p>{/if}
 
     <div class="efields">

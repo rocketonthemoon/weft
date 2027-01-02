@@ -68,21 +68,31 @@ export function parseRemoteImageUrl(raw: string): { href: string; host: string }
   }
 }
 
+type Linked = { kind: "text"; text: string } | { kind: "link"; text: string; to: string };
+// An address in an agent's text, where one in quotes belongs to code, and one in any other text, such as what a command printed.
+const inText = /(?<![\w/="'.@-])(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\x00-\x1f\x7f]+/gi;
+const inAny = /(?<=^|[^\w/.@-]|\x1b\[[\d;]*m)(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\\\x00-\x1f\x7f]+/gi;
+
 /** Text, in which a web address can be opened. What ends the sentence, or closes the bracket around it, is not part of it. */
-function words(s: string): Inline[] {
-  const out: Inline[] = [];
+function words(s: string, re = inText): Linked[] {
+  const out: Linked[] = [];
   let at = 0;
-  for (const m of s.matchAll(/(?<![\w/="'])https?:\/\/[^\s<>"'`]+/g)) {
+  for (const m of s.matchAll(re)) {
+    if (m[0].length > 4000) continue; // data, not an address
     let to = m[0].replace(/[.,;:!?]+$/, "");
     while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?]+$/, "");
-    if (!URL.canParse(to)) continue;
+    const address = /^www\./i.test(to) ? `https://${to}` : to;
+    if (!URL.canParse(address)) continue;
     if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
-    out.push({ kind: "link", text: to, to });
+    out.push({ kind: "link", text: to, to: address });
     at = m.index + to.length;
   }
   if (at < s.length) out.push({ kind: "text", text: s.slice(at) });
   return out;
 }
+
+/** Text that is no Markdown, in parts: what can be opened, and the rest as it is. */
+export const linked = (s: string) => words(s, inAny);
 
 export function inline(s: string): Inline[] {
   const out: Inline[] = [];

@@ -197,6 +197,14 @@ test("the phone shares the file itself", async () => {
 });
 
 test("a search of the web, and the pages that the answer stands on", async () => {
+  // One site has a logo, the other has none. No test asks the real web.
+  const logo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const asked = [];
+  for (const p of [win, phone]) await p.route(/\/site-icon\?/, (r) => {
+    const site = new URL(r.request().url()).searchParams.get("site");
+    asked.push(site);
+    return site === "www.tides.example" ? r.fulfill({ contentType: "image/png", body: logo }) : r.fulfill({ status: 204 });
+  });
   await win.locator(".composer textarea").fill("sought tides of Split\nsay The tide is low.");
   await win.locator(".composer textarea").press("Enter");
   const here = win.locator(".thread").getByRole("button", { name: "2 sources" });
@@ -204,13 +212,22 @@ test("a search of the web, and the pages that the answer stands on", async () =>
   const list = win.locator(".thread").getByRole("list", { name: "Sources" });
   assert.deepEqual(await list.getByRole("link").allInnerTexts(), ["Tides of Split", "Ferries to Hvar"]);
   await win.locator(".thread").getByText("tides of Split", { exact: true }).first().waitFor();
+  const has = (x) => x.locator("li").evaluateAll((l) => l.map((li) => !!li.querySelector("img")?.naturalWidth && !li.querySelector(".codicon-globe")));
+  await until(async () => `${await has(list)}` === "true,false", "one logo, and a globe for the other");
+  assert.equal(await here.locator("b.there").count(), 1);
+  assert.equal(await here.locator(".codicon-globe").count(), 0);
   await shoot("sources-window");
+  // A link opens in the person's own browser.
+  await weft.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (a) => { globalThis.opened.push(a); }; });
+  await list.getByRole("link").first().click();
+  assert.deepEqual(await until(() => weft.evaluate(() => globalThis.opened.length && globalThis.opened), "it opens"), ["https://www.tides.example/split?hl=en"]);
   await phone.getByRole("button", { name: "2 sources" }).click();
   const sheet = phone.getByRole("dialog", { name: "Sources" });
   const links = sheet.getByRole("link");
   assert.equal(await links.count(), 2);
   assert.equal(await links.first().getAttribute("href"), "https://www.tides.example/split?hl=en");
   assert.equal(await links.first().getAttribute("rel"), "noopener noreferrer");
+  await until(async () => `${await has(sheet)}` === "true,false", "one logo on the phone too");
   await shoot("sources-phone", phone);
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await sheet.waitFor({ state: "detached" });
@@ -244,4 +261,17 @@ test("on a wide page it stands beside the thread", async () => {
   await viewer(phone, "Front").getByRole("button", { name: "Close", exact: true }).click();
   await viewer(phone, "Front").waitFor({ state: "detached" });
   assert.deepEqual(wrong, []);
+});
+
+test("a web address can be opened wherever it is in the text", async () => {
+  await win.locator(".composer textarea").fill("say Look at `https://a.example/code` and www.b.example, please.\nrun echo '{\"url\":\"https://c.example/x\"}'");
+  await win.locator(".composer textarea").press("Enter");
+  const mine = ["https://a.example/code", "https://www.b.example", "https://c.example/x"];
+  for (const [where, own] of [[win.locator(".thread"), ".request"], [phone.locator("main"), ".msg-body"]]) {
+    const hrefs = (x) => x.locator("a").evaluateAll((l) => l.map((a) => a.getAttribute("href")));
+    await until(async () => `${await hrefs(where.locator(own).last())}` === `${mine}`, `the links of ${own}`);
+    await until(async () => (await hrefs(where)).filter((h) => h === mine[0]).length >= 2, "the link in the answer");
+  }
+  await shoot("links-window");
+  await shoot("links-phone", phone);
 });

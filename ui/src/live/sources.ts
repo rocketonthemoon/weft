@@ -3,6 +3,18 @@ import type { Entry, Tool } from "./agentTypes.ts";
 
 export interface Source { title: string; site: string; url: string }
 
+/** The name by which a site is asked for its logo. */
+export const hostOf = (s: Source) => new URL(s.url).hostname;
+/** The sites of the first sources, at most three, each once: parts of one site have the same logo. */
+export function firstSites(list: Source[]): string[] {
+  const all = new Map<string, string>();
+  for (const s of list) {
+    const key = s.site.split(".").slice(-2).join(".");
+    if (all.size < 3 && !all.has(key)) all.set(key, hostOf(s));
+  }
+  return [...all.values()];
+}
+
 /** What the agent searched the web for. "" if it did something else. */
 export function sought(t: Tool): string {
   const q = t.weft === "web" ? t.input?.search : !t.weft && t.kind === "fetch" && !t.input?.url ? t.input?.query : "";
@@ -28,7 +40,7 @@ function of(t: Tool): Source[] {
     if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) return [];
     if (title.includes("://") || sought(t) && /\.(md|txt)$/.test(u.pathname)) return []; // a copy for machines, or an index of them
     const site = u.hostname.replace(/^www\./, "");
-    return [{ title: title || (site + u.pathname).replace(/\/$/, ""), site, url: u.href }];
+    return [{ title: title.replace(/^(?:published|updated|last updated):.*$/i, "") || (site + u.pathname).replace(/\/$/, ""), site, url: u.href }];
   });
   known.set(t, out);
   return out;
@@ -43,8 +55,15 @@ export function sources(list: Pick<Entry, "tool">[]): Source[] {
       const u = new URL(s.url);
       // The same page in another language or for another visitor is no other source. One that has its name in the query is.
       const key = `${s.site}${u.pathname.replace(/\/$/, "")}${/^\/(watch|item|search|index\.\w+)?$/.test(u.pathname) ? u.search : ""}`;
-      // Two lines that read the same are of no use to the person either.
-      if (!all.has(key) && ![...all.values()].some((x) => x.title === s.title && x.site === s.site)) all.set(key, s);
+      const had = all.get(key);
+      if (had) { // a search can know a page by several names, some of them only made from its address
+        if (!/\p{Lu}/u.test(had.title) && /\p{Lu}/u.test(s.title)) had.title = s.title;
+        continue;
+      }
+      // Two lines that read the same are of no use to the person either. If one address is the other cut off, the whole one counts.
+      const same = [...all].find(([, x]) => x.title === s.title && x.site === s.site);
+      if (!same) all.set(key, { ...s });
+      else if (key.startsWith(same[0])) same[1].url = s.url;
     }
   }
   return [...all.values()];

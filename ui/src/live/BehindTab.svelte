@@ -4,6 +4,7 @@
   import type { Agents } from "./agents.svelte.ts";
   import type { Entry } from "./agentTypes.ts";
   import Coded from "./Coded.svelte";
+  import Linked from "./Linked.svelte";
   import { how, nameOfTask } from "./behind.ts";
   import Says from "./Says.svelte";
   import State from "./State.svelte";
@@ -86,7 +87,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="out" role="region" aria-label="What it prints" tabindex="0" bind:this={box} onscroll={() => (atEnd = box!.scrollTop + box!.clientHeight > box!.scrollHeight - 24)}>
       {#if cut}<p class="none">Only the end shows. The rest is longer than weft keeps.</p>{/if}
-      {#if lines.length}<pre class:plain={cut}>{#each lines as l, i (i)}<span>{l}{"\n"}</span>{/each}</pre>{:else}<p class="none">{going ? "It has printed nothing yet." : "It printed nothing."}</p>{/if}
+      {#if lines.length}<pre class:plain={cut}>{#each lines as l, i (i)}<span>{#if /:\/\/|www\./i.test(l)}<Linked text={l} />{:else}{l}{/if}{"\n"}</span>{/each}</pre>{:else}<p class="none">{going ? "It has printed nothing yet." : "It printed nothing."}</p>{/if}
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

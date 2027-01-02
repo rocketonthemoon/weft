@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mentions } from "./mention.ts";
-  import { getContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
+  import { getContext, setContext, tick, untrack, type ComponentProps, type Snippet } from "svelte";
   import { parts, type Agents, type Entry, type Request, type Thread, type Waiting } from "./agents.svelte.ts";
   import { shell, type Checks, type Process } from "./api.ts";
   import type { Bar } from "./Bars.svelte";
@@ -10,7 +10,10 @@
   import VariationBar from "./VariationBar.svelte";
   import { compacted, gives, has, folded, lastOf, now, part, requests, rows, step, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
-  import { sources } from "./sources.ts";
+  import Linked from "./Linked.svelte";
+  import SiteLogo from "./SiteLogo.svelte";
+  import SiteLogos from "./SiteLogos.svelte";
+  import { hostOf, sources } from "./sources.ts";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
@@ -42,6 +45,7 @@
   } = $props();
 
   /** The files that went with a request and are not named in it. */
+  setContext("site", (site: string) => `/live/site-icon?thread=${encodeURIComponent(agents.open)}&site=${encodeURIComponent(site)}`);
   const loose = (e: Entry) => (e.files ?? []).filter((f) => !mentions(e.text ?? "", f));
 
   // What is left of the plan. Only the provider knows it, so the agent is asked each time.
@@ -556,7 +560,7 @@
         {:else if e.type === "user" && e.auto}
           {@const more = parts(e.text ?? "")[1]}
           <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>{told(e)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
-            {#if openThought[e.id]}<div class="thinking"><span class="words more">{more}</span></div>{/if}</div>
+            {#if openThought[e.id]}<div class="thinking"><span class="words more"><Linked text={more} /></span></div>{/if}</div>
         {:else if e.type === "user"}
           <div class="request" class:changing={again?.id === e.id}>
             {#if e.marks?.length}<Marks list={e.marks} />{/if}
@@ -581,8 +585,8 @@
               <div class="tools"><button onclick={() => (again = null)}>Cancel</button><button class="go" disabled={!again.text.trim()} onclick={() => sendAgain(e)}>Send again</button></div>
             {:else}
               {#if e.from}<small class="sender"><i aria-hidden="true" class="codicon codicon-hubot"></i>From {e.from}, not from you</small>{/if}
-              {@const [says, more] = parts(e.text ?? "")}<span class="words">{says}</span>
-              {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more">{more}</span>{/if}{/if}
+              {@const [says, more] = parts(e.text ?? "")}<span class="words"><Linked text={says} /></span>
+              {#if more}<button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>Details<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>{#if openThought[e.id]}<span class="words more"><Linked text={more} /></span>{/if}{/if}
               <div class="over">
                 {#if e.undo && !agents.busy}<button class="icon" aria-label="Undo the changes from here" title="Undo the changes from here on" onclick={() => act("undo", { entry: e.id })}><i aria-hidden="true" class="codicon codicon-discard"></i></button>{/if}
                 <button class="icon" aria-label="Change and send again" title="Change and send again" onclick={() => (again = { id: e.id, text: e.text ?? "" })}><i aria-hidden="true" class="codicon codicon-edit"></i></button>
@@ -608,7 +612,7 @@
           <ToolCard tool={e.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${e.id}&idx=${i}`} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
           {@const idea = gives(e.tool)}
           {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
-        {:else}<p class="note">{e.text}</p>{/if}
+        {:else}<p class="note"><Linked text={e.text ?? ""} /></p>{/if}
 {/snippet}
 
 {#snippet ended(e: Entry, did: Entry[])}
@@ -620,8 +624,8 @@
     {@const shows = !!openThought[-e.id - 0.5]}
     <div class="fold end">{#if did.length}<button class="thought" aria-expanded={shows} title="Every step of this turn" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.5] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>Worked for {took(ms)}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>{#if shows}<div class="thinking">{#each did as x (x.id)}{@render entry(x, "all ")}{/each}</div>{/if}{:else}<span class="note">Worked for {took(ms)}</span>{/if}</div>{/if}
   {#if from.length}
-    <div class="fold"><button class="thought" aria-expanded={lists} title="The pages that the agent found and read" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.25] = !lists; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}><i aria-hidden="true" class="codicon codicon-globe"></i>{from.length === 1 ? "1 source" : `${from.length} sources`}<i aria-hidden="true" class="codicon codicon-chevron-{lists ? 'down' : 'right'}"></i></button>
-      {#if lists}<ul class="sources" aria-label="Sources">{#each from as s (s.url)}<li><a href={s.url} title={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><small>{s.site}</small></li>{/each}</ul>{/if}</div>
+    <div class="fold"><button class="thought" aria-expanded={lists} title="The pages that the agent found and read" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.25] = !lists; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}><SiteLogos list={from} />{from.length === 1 ? "1 source" : `${from.length} sources`}<i aria-hidden="true" class="codicon codicon-chevron-{lists ? 'down' : 'right'}"></i></button>
+      {#if lists}<ul class="sources" aria-label="Sources">{#each from as s (s.url)}<li><SiteLogo site={hostOf(s)} size={18} /><a href={s.url} title={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><small>{s.site}</small></li>{/each}</ul>{/if}</div>
   {/if}
 {/snippet}
 
@@ -973,7 +977,7 @@
   .now .code { font: 12px/19px var(--mono); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
   .sources { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
-  .sources li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .sources li { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .sources a { min-width: 0; overflow: hidden; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-overflow: ellipsis; white-space: nowrap; }
   .sources a:hover { color: var(--ink-hi); }
   .sources small { flex: none; }

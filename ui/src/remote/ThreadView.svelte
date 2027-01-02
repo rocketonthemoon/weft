@@ -70,6 +70,8 @@
   import ElicitationForm from "../live/ElicitationForm.svelte";
   import Sources from "./Sources.svelte";
   import { sources } from "../live/sources.ts";
+  import Linked from "../live/Linked.svelte";
+  import SiteLogos from "../live/SiteLogos.svelte";
   import StepSheet from "./StepSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageSheet from "./UsageSheet.svelte";
@@ -548,6 +550,8 @@
   setContext("file", (path: string) => {
     void handleFileChipClick(path);
   });
+
+  setContext("site", (site: string) => `/remote/api/thread/site-icon?threadId=${encodeURIComponent(thread.id)}&site=${encodeURIComponent(site)}`);
 
   async function copyAssistantText(entryId: number, text: string) {
     try {
@@ -2756,7 +2760,7 @@
           {:else}
             <p class="fold-head">{time}</p>
           {/if}
-          {#if from.length}<button class="from" type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = `sources ${row.end.id}`)}><i aria-hidden="true" class="codicon codicon-globe"></i>{from.length === 1 ? "1 source" : `${from.length} sources`}</button>{/if}
+          {#if from.length}<button class="from" type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = `sources ${row.end.id}`)}><SiteLogos list={from} />{from.length === 1 ? "1 source" : `${from.length} sources`}</button>{/if}
           {#if answer}{@render copyAnswer(answer)}{/if}
           </div>
         </div>
@@ -2768,7 +2772,7 @@
         <article class="request">
           <span class="sr">You</span>
           {#if entry.text}
-            <div class="msg-body">{entry.text}</div>
+            <div class="msg-body"><Linked text={entry.text} /></div>
           {/if}
           {#if (entry.imageCount ?? 0) > 0}
             {@render entryImages(entry)}
@@ -2907,7 +2911,7 @@
               <span class="pill">Choose one or more</span>
             {/if}
           </div>
-          <p class="gate-question">{q?.text || gate.words || gate.title || "Choose an answer:"}</p>
+          <p class="gate-question"><Linked text={q?.text || gate.words || gate.title || "Choose an answer:"} /></p>
 
           {#if opts.length}
             <div class="q-opts">
@@ -3077,7 +3081,7 @@
     {#if onWay}
       <article class="request">
         <span class="sr">You</span>
-        {#if onWay.text}<div class="msg-body">{onWay.text}</div>{/if}
+        {#if onWay.text}<div class="msg-body"><Linked text={onWay.text} /></div>{/if}
         {#if onWay.pictures}<small>{onWay.pictures === 1 ? "1 picture" : `${onWay.pictures} pictures`}</small>{/if}
       </article>
     {/if}
@@ -5005,8 +5009,6 @@
     font-size: 14px;
     font-variant-numeric: tabular-nums;
   }
-
-  .turn-line .from i { font-size: 15px; }
 
   .turn-line .msg-copy-btn {
     margin-right: -4px;

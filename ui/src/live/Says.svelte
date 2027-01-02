@@ -3,6 +3,7 @@
   import { getContext, onDestroy } from "svelte";
   import { checkBlock, fileLink, growing, highlightCode, parseMermaid, runBlock, type AlertKind, type Block, type Inline, type MermaidDiagram, type MermaidNode } from "./markdown.ts";
   import { parseExplicitBlock } from "./artifacts.ts";
+  import Linked from "./Linked.svelte";
   import { fileIcon } from "./icons.ts";
   import type { Process } from "./api.ts";
 
@@ -90,10 +91,10 @@
 
 {#snippet inl(parts: Inline[])}
   {#each parts as p, i (i)}
-    {#if p.kind === "code"}<code>{p.text}</code>
+    {#if p.kind === "code"}<code>{#if /^https?:\/\/\S+$/i.test(p.text)}<Linked text={p.text} />{:else}{p.text}{/if}</code>
     {:else if p.kind === "bold"}<strong>{@render inl(p.parts)}</strong>
-    {:else if p.kind === "italic"}<em>{p.text}</em>
-    {:else if p.kind === "strike"}<del>{p.text}</del>
+    {:else if p.kind === "italic"}<em><Linked text={p.text} /></em>
+    {:else if p.kind === "strike"}<del><Linked text={p.text} /></del>
     {:else if p.kind === "blockedImage"}
       {@const label = p.text ? `Image blocked: ${p.text} (${p.host})` : `Image blocked (${p.host})`}
       {#if p.to}
