@@ -399,6 +399,7 @@ export function hands({ win, app, tell, ask }) {
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
   const sessions = new Set();
+  let uses = 0; // how often a page was taken under control
   const focusEmulatedSessions = new Set();
   let mainFocusEmulated = false;
   control.on("message", (_, method, p) => {
@@ -430,9 +431,17 @@ export function hands({ win, app, tell, ask }) {
     if (control.isAttached()) await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
   };
   async function sessionOf(name) {
-    if (!control.isAttached()) {
+    uses++;
+    // Now and then the browser never answers the first command after an attach. Another attach helps. Without a limit here
+    // the agent would be stuck on every page, until weft starts again.
+    for (let tries = 1; !control.isAttached(); tries++) {
       control.attach("1.3");
-      await control.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+      try {
+        await send(undefined, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 1500);
+      } catch (e) {
+        if (control.isAttached()) control.detach();
+        if (tries === 3) throw e;
+      }
     }
     const want = `${name}\n${app()}`;
     const deadline = Date.now() + 4000;
@@ -505,18 +514,16 @@ export function hands({ win, app, tell, ask }) {
   let arrived; // weft's page has put the last one in its place
   let lining = false;
   const coming = []; // letters on their way to weft's own page, matched in FIFO order
-  const astray = []; // those that a page got in the way of: the focus went there before they were through
   /** A letter is on its way to weft's own page. Resolves when it is there, or when nothing was heard of it in time. */
-  const onItsWay = (key, ms, lost = () => {}) => {
+  const onItsWay = (key, ms) => {
     const wait = { key };
     wait.there = new Promise((ok) => {
       const timer = setTimeout(() => wait.ok(), ms);
-      wait.ok = (gone = false) => {
+      wait.ok = () => {
         const i = coming.indexOf(wait);
         if (i < 0) return;
         coming.splice(i, 1);
         clearTimeout(timer);
-        if (gone) lost();
         ok();
       };
     });
@@ -527,22 +534,18 @@ export function hands({ win, app, tell, ask }) {
   const passes = (input) => {
     const k = keyOf(input);
     if (input.type !== "keyDown" || !isLetter(k) || place()) return;
-    onItsWay(k.key, 600, () => { if (writing) { astray.push(k); if (!lining && !returning) inLine(); } });
+    onItsWay(k.key, 600);
   };
-  /** Waits for the letters before the ones in this list, and puts those that went astray at its front. */
-  const after = async (list) => {
-    while (coming.length) await coming[0].there;
-    list.unshift(...astray.splice(0));
-  };
+  const allThere = async () => { while (coming.length) await coming[0].there; };
   const modifier = /^(Shift|Control|Alt|Meta|AltGraph)$/;
   // AltGr is no shortcut: it writes, such as @ on many keyboards. Windows calls it Control and Alt.
   const keyOf = (input) => { const altgr = input.modifiers?.includes("altgr"); return { key: input.key, control: input.control && !altgr, meta: input.meta, alt: input.alt && !altgr, shift: input.shift }; };
   const isLetter = (k) => [...k.key].length === 1 && !k.control && !k.meta && !k.alt;
   async function inLine(k) {
-    if (k) line.push(k);
+    line.push(k);
     if (lining) return;
     lining = true;
-    await after(line);
+    await allThere();
     while (line.length) {
       const next = line.shift();
       const at = place();
@@ -604,7 +607,7 @@ export function hands({ win, app, tell, ask }) {
   async function hand() {
     if (!returning || handing) return;
     handing = true;
-    await after(queue);
+    await allThere();
     while (queue.length) await strike(queue.shift());
     handing = false;
     if (!acting) borrowed = ""; // else the next step has it already
@@ -688,8 +691,8 @@ export function hands({ win, app, tell, ask }) {
     touch(name) { touched.add(name); },
     /** A key that a page had taken is where the person writes now. */
     took() { arrived?.(); },
-    /** A letter has arrived in weft's own page. gone: a page had the focus by then, so it is nowhere. */
-    came(key, gone = false) { coming.find((c) => c.key === key)?.ok(gone); },
+    /** A letter has arrived in weft's own page. */
+    came(key) { coming.find((c) => c.key === key)?.ok(); },
     /** The page is being used by the agent right now, so what happens there is not the person's. */
     acts: (name) => acting === name,
     /** A link that would open a window or leave the app. For an agent it opens nothing; it hears where it goes. */
@@ -1241,10 +1244,11 @@ export function hands({ win, app, tell, ask }) {
     /** No agent uses a page any more. */
     rest() {
       if (!acting && control.isAttached()) {
+        const then = uses;
         const clean = [...focusEmulatedSessions].map((sid) => disableFocusEmulation(sid));
         clean.push(disableFocusEmulation(undefined));
         Promise.allSettled(clean).finally(() => {
-          if (!acting && control.isAttached()) control.detach();
+          if (!acting && uses === then && control.isAttached()) control.detach(); // not if the agent has begun again meanwhile
         });
       }
     },

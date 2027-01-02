@@ -130,6 +130,9 @@ export function fileLink(to: string, fallbackText = ""): { path: string; line: n
 }
 
 const codeTokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(0x[\da-fA-F]+|\d+(?:\.\d+)?(?:px|rem|em|vh|vw|ms|s|%)?)\b|\b(async|await|break|case|catch|class|const|continue|default|defer|def|else|enum|export|extends|false|finally|fn|for|from|func|function|go|if|impl|import|in|interface|let|match|mut|new|nil|null|package|private|protected|pub|public|range|return|select|static|struct|super|switch|this|throw|true|try|type|typeof|undefined|var|void|while|yield)\b|\b([A-Z][A-Za-z0-9_]*)\b/g;
+// In these "#" is no comment, but a colour, a private field or an id.
+const noHash = /^(?:[cm]?[jt]sx?|javascript|typescript|css|scss|less|pcss|html?|xml|vue|svelte|astro|go|rust|rs|java|kotlin|kt|swift|c|h|cpp|cc|hpp|cs|json|jsonc|weft)$/i;
+const noHashRe = new RegExp(codeTokenRe.source.replace("|#[^\\n]*", ""), "g");
 
 /** Lightweight, zero-dependency syntax tokenizer for fenced code blocks. Produces safe token spans, never HTML. */
 export function highlightCode(text: string, lang: string): CodeToken[] {
@@ -139,12 +142,12 @@ export function highlightCode(text: string, lang: string): CodeToken[] {
   }
   const tokens: CodeToken[] = [];
   let at = 0;
-  for (const m of text.matchAll(codeTokenRe)) {
+  for (const m of text.matchAll(noHash.test(trimmed) ? noHashRe : codeTokenRe)) {
     if (m.index > at) tokens.push({ kind: "plain", text: text.slice(at, m.index) });
     if (m[1] !== undefined) tokens.push({ kind: "com", text: m[1] });
     else if (m[2] !== undefined) tokens.push({ kind: "str", text: m[2] });
     else if (m[3] !== undefined) tokens.push({ kind: "num", text: m[3] });
-    else if (m[4] !== undefined) tokens.push({ kind: "kw", text: m[4] });
+    else if (m[4] !== undefined) tokens.push({ kind: /^(?:css|scss|less|pcss)$/i.test(trimmed) ? "plain" : "kw", text: m[4] });
     else tokens.push({ kind: "type", text: m[5] });
     at = m.index + m[0].length;
   }
