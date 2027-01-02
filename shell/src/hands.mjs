@@ -399,6 +399,7 @@ export function hands({ win, app, tell, ask }) {
   // The control of the frames. Each has a session of its own.
   const { debugger: control } = wc;
   const sessions = new Set();
+  let uses = 0; // how often a page was taken under control
   const focusEmulatedSessions = new Set();
   let mainFocusEmulated = false;
   control.on("message", (_, method, p) => {
@@ -430,9 +431,17 @@ export function hands({ win, app, tell, ask }) {
     if (control.isAttached()) await send(undefined, "Emulation.setFocusEmulationEnabled", { enabled: false }, 1000).catch(() => {});
   };
   async function sessionOf(name) {
-    if (!control.isAttached()) {
+    uses++;
+    // Now and then the browser never answers the first command after an attach. Another attach helps. Without a limit here
+    // the agent would be stuck on every page, until weft starts again.
+    for (let tries = 1; !control.isAttached(); tries++) {
       control.attach("1.3");
-      await control.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+      try {
+        await send(undefined, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 1500);
+      } catch (e) {
+        if (control.isAttached()) control.detach();
+        if (tries === 3) throw e;
+      }
     }
     const want = `${name}\n${app()}`;
     const deadline = Date.now() + 4000;
@@ -1235,10 +1244,11 @@ export function hands({ win, app, tell, ask }) {
     /** No agent uses a page any more. */
     rest() {
       if (!acting && control.isAttached()) {
+        const then = uses;
         const clean = [...focusEmulatedSessions].map((sid) => disableFocusEmulation(sid));
         clean.push(disableFocusEmulation(undefined));
         Promise.allSettled(clean).finally(() => {
-          if (!acting && control.isAttached()) control.detach();
+          if (!acting && uses === then && control.isAttached()) control.detach(); // not if the agent has begun again meanwhile
         });
       }
     },

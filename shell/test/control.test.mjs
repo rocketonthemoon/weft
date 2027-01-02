@@ -435,6 +435,27 @@ test("what is typed while a message is being sent stays", async () => {
   await wrong.waitFor({ state: "detached" }); // it is over once it works
 });
 
+test("the agent goes on when the browser does not answer as weft takes a page under control", async () => {
+  const { of } = await names("/book.html");
+  await weft.evaluate(({ BrowserWindow }) => {
+    const control = BrowserWindow.fromId(1).webContents.debugger;
+    const send = control.sendCommand;
+    if (control.isAttached()) control.detach();
+    globalThis.silent = 0;
+    control.sendCommand = function (what, ...rest) {
+      if (what !== "Target.setAutoAttach") return send.call(this, what, ...rest);
+      control.sendCommand = send;
+      globalThis.silent++;
+      return new Promise(() => {});
+    };
+  });
+  const type = (text) => ask(`tool page_do ${JSON.stringify({ page: "/book.html", steps: [{ do: "type", element: of("field “Note"), text }] })}`);
+  assert.match(await type("one"), /Done\./);
+  assert.equal(await weft.evaluate(() => globalThis.silent), 1, "the browser did not stay silent, so this test shows nothing");
+  assert.match(await type("two"), /Done\./);
+  assert.equal(await page("Book").getByLabel("Note").inputValue(), "two");
+});
+
 test("a click of the person takes the page over, until they let the agent go on", async () => {
   const { of } = await names("/book.html");
   const wait = 'tool page_wait {"text":"never there","seconds":4}';
