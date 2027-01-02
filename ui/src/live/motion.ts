@@ -15,6 +15,18 @@ export const slide = (_: Element, { from, now = false }: { from: "left" | "right
   css: (_t: number, u: number) => `translate: ${from === "below" ? `0 ${u * 100}%` : `${from === "left" ? -u * 100 : u * 100}% 0`}`,
 });
 
+/** Lets elements glide from where they were seen last. `before` is taken before the change, the rest after it. */
+export function glideAll(before: Map<Element, DOMRect>) {
+  if (still()) return;
+  for (const [el, was] of before) {
+    if (!el.isConnected || !was.width) continue;
+    moving.get(el)?.cancel();
+    const now = el.getBoundingClientRect();
+    const [dx, dy] = [was.right - now.right, was.bottom - now.bottom]; // what is pushed lies at the right or below
+    if (now.width && (Math.abs(dx) >= 1 || Math.abs(dy) >= 1)) moving.set(el, el.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: TIME, easing: EASE }));
+  }
+}
+
 const moving = new WeakMap<Element, Animation>();
 /** Lets an element glide from where it was seen last, `dx` to the right of where it is now. */
 export function glideFrom(el: Element | null | undefined, left: number, frames: Keyframe = {}) {

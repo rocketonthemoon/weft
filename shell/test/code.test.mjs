@@ -74,12 +74,12 @@ test("a file opens from its folder, and what is typed is saved and shown on the 
   await save();
   await win.getByText("Saved", { exact: true }).waitFor();
   assert.equal(read("index.html"), `${page}<footer>Typed here</footer>`);
-  await until(async () => (await (await win.locator("iframe").elementHandle()).contentFrame()).evaluate(() => !!document.querySelector("footer")), "the page has it");
+  await until(async () => (await (await win.locator("iframe:not(.old)").elementHandle()).contentFrame()).evaluate(() => !!document.querySelector("footer")), "the page has it");
 });
 
 test("a file has the whole height beside the canvas, and the page goes on below it", async () => {
   const tab = (name) => win.getByRole("tab", { name, exact: true });
-  const page = async () => (await win.locator("iframe").elementHandle()).contentFrame();
+  const page = async () => (await win.locator("iframe:not(.old)").elementHandle()).contentFrame();
   await (await page()).evaluate(() => { window.mine = 1; });
   if (!await win.locator(".term").count()) await win.getByRole("button", { name: "Terminal", exact: true }).click();
   const [code, main, terminal] = await Promise.all([win.getByRole("region", { name: "Code" }), win.locator("main"), win.locator(".term").first()].map((l) => l.boundingBox()));

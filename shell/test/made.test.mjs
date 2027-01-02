@@ -73,7 +73,7 @@ async function choose(page, nth) {
   const tool = win.locator(".tools").getByRole("button", { name: "Choose an element" });
   if ((await tool.getAttribute("aria-pressed")) !== "true") await tool.click();
   await settled(win);
-  const frames = await win.locator("iframe").elementHandles();
+  const frames = await win.locator("iframe:not(.old)").elementHandles();
   for (const f of frames) {
     const frame = await f.contentFrame();
     if (new URL(frame.url()).pathname !== page) continue;

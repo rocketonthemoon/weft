@@ -10,6 +10,7 @@
   import RemoteSettings from "./RemoteSettings.svelte";
   import { remote } from "./remote.svelte.ts";
   import * as core from "./api.ts";
+  import { place } from "./places.ts";
   import Shortcuts from "./Shortcuts.svelte";
   import { shortcuts, sought } from "./shortcuts.ts";
   import { size } from "./history.ts";
@@ -224,7 +225,7 @@
       <nav aria-label="Parts of the settings" bind:this={parted}>
         {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{:else if p === "remote" && remote.badge}<b class="{remote.badge.kind}" class:dot={remote.badge.dot} title={remote.badge.title}>{#if remote.badge.dot}<span class="sr">{remote.badge.title}</span>{:else}{remote.badge.text}{/if}</b>{/if}</button>{/each}
       </nav>
-      <div class="scroll">{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
+      <div class="scroll" use:place={asked.length ? "" : `settings ${at}`}>{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>
         {#if asked.length}
           <h1 class="sr">Search results</h1>
           {#each found as s, i (s.id)}{#if s.section !== found[i - 1]?.section}<h2 class="sec" class:next={i > 0}>{names[s.section]}</h2>{/if}{@render row(s)}{/each}
@@ -307,7 +308,7 @@
   nav b.madder { background: var(--madder); color: var(--panel); }
   nav b.lichen { background: var(--lichen); color: var(--panel); }
   nav b.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 0; }
-  .scroll { flex: 1; min-width: 0; overflow: auto; }
+  .scroll { flex: 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; }
   .page { max-width: 760px; padding: 20px 32px 48px; }
   .page.broad { max-width: 1064px; }
   h1, h2.sec { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--ink-hi); overflow-wrap: anywhere; }

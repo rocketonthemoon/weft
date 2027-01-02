@@ -5,7 +5,7 @@
 interface Layer {
   close: () => void;
   /** It stands beside the thread, and has the focus only now and then: Escape closes it from anywhere. */
-  beside: boolean;
+  beside: () => boolean;
   /** Back closes it just now. */
   closing?: number;
 }
@@ -37,7 +37,7 @@ function even() {
 }
 
 /** `close` is what Back does, as long as the layer is there. Gives back what takes it away. */
-export function layer(close: () => void, beside = false): () => void {
+export function layer(close: () => void, beside = () => false): () => void {
   const me: Layer = { close, beside };
   layers.push(me);
   settle();
@@ -78,7 +78,7 @@ function onPop(e: PopStateEvent) {
 
 function onKey(e: KeyboardEvent) {
   const top = layers.at(-1);
-  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !top?.beside) return;
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !top?.beside()) return;
   e.preventDefault();
   top.close();
 }

@@ -1,6 +1,18 @@
 <script module lang="ts">
-  // What was seen last stands there at once when the view opens again, while weft is asked anew.
-  let last: { of: string; files: import("./api.ts").RemoteDiffFile[] } | null = null;
+  // What was seen stands there at once when the view opens again, while weft is asked anew: the files, which were folded, and the picture.
+  interface Seen { files?: import("./api.ts").RemoteDiffFile[]; tab: "changes" | "screenshot"; closed: Record<string, boolean>; shot: string; note: string }
+  const views = new Map<string, Seen>();
+  const seenOf = (id: string) => {
+    let v = views.get(id);
+    if (!v) views.set(id, (v = { tab: "changes", closed: {}, shot: "", note: "" }));
+    for (const [k, old] of views) if (views.size > 8 && k !== id) { if (old.shot) URL.revokeObjectURL(old.shot); views.delete(k); }
+    return v;
+  };
+  /** Nothing of it stays once the person is locked out or signed out. */
+  export function forgetChanges() {
+    for (const v of views.values()) if (v.shot) URL.revokeObjectURL(v.shot);
+    views.clear();
+  }
 </script>
 
 <script lang="ts">
@@ -47,6 +59,7 @@
   let tab = $state<"changes" | "screenshot">("changes");
   let files = $state<RemoteDiffFile[]>([]);
   let loadingDiffs = $state(false);
+  let known = $state(false); // also that there are none
   let diffError = $state("");
   let closed = $state<Record<string, boolean>>({}); // files that the person folded
   let wrapLines = $state(false);
@@ -67,7 +80,9 @@
     diffsAbort?.abort();
     const ctrl = new AbortController();
     diffsAbort = ctrl;
-    files = last?.of === threadId ? last.files : [];
+    const seen = seenOf(threadId);
+    files = seen.files ?? [];
+    known = !!seen.files;
     loadingDiffs = true;
     diffError = "";
     try {
@@ -75,7 +90,8 @@
       if (disposed || ctrl.signal.aborted) return;
       const first = !files.length;
       files = res?.files ?? [];
-      last = { of: threadId, files };
+      seen.files = files;
+      known = true;
       if (first) void show(initialFile);
     } catch (err) {
       if (disposed || ctrl.signal.aborted) return;
@@ -103,17 +119,27 @@
     void threadId;
     void initialFile;
     untrack(() => {
-      closed = {};
+      const seen = seenOf(threadId);
+      tab = initialFile ? "changes" : seen.tab;
+      closed = seen.closed;
+      shotUrl = seen.shot;
+      shotNote = seen.note;
+      of = threadId;
       void loadDiffs();
       void show(initialFile);
     });
+  });
+
+  let of = "";
+  $effect(() => {
+    const now = { tab, closed, shot: shotUrl, note: shotNote };
+    untrack(() => { if (of === threadId && views.has(of)) Object.assign(views.get(of)!, now); });
   });
 
   onDestroy(() => {
     disposed = true;
     diffsAbort?.abort();
     shotAbort?.abort();
-    if (shotUrl) URL.revokeObjectURL(shotUrl);
   });
 
   /** Goes to a file, and opens it if it was folded. */
@@ -210,7 +236,7 @@
   </header>
 
   {#if conn !== "live"}
-    <div class="conn-banner" role="status">
+    <div class="conn-banner" class:soon={conn === "reconnecting"} role="status">
       <i aria-hidden="true" class="codicon codicon-warning"></i>
       <span>{conn === "offline" ? "Offline — changes may be stale" : "Reconnecting…"}</span>
       {#if onreconnect}
@@ -242,8 +268,8 @@
 
   <main class="content">
     {#if tab === "changes"}
-      {#if loadingDiffs && !files.length}
-        <div class="empty">
+      {#if loadingDiffs && !known}
+        <div class="empty later">
           <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
           <span>Loading changes…</span>
         </div>
@@ -396,6 +422,8 @@
     font-size: 12px;
     flex: none;
   }
+  .conn-banner.soon { position: absolute; right: 0; left: 0; z-index: 5; margin-top: 54px; animation: later 0.16s 0.8s ease-out both; }
+  .diff-view { position: relative; }
 
   .banner-retry {
     margin-left: auto;

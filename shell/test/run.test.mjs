@@ -26,7 +26,7 @@ const until = async (fn, what) => {
 };
 const button = (name) => win.getByRole("button", { name, exact: true });
 const view = () => win.getByRole("complementary");
-const page = async () => (await win.locator("iframe").first().elementHandle()).contentFrame();
+const page = async () => (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
 const says = (text) => until(async () => (await (await page()).evaluate(() => document.body.innerText)).includes(text), `the page says ${text}`);
 /** The notifications of the system since the last time. */
 const heard = () => weft.evaluate(() => globalThis.shown.splice(0).map((n) => `${n.title}: ${n.body}`));

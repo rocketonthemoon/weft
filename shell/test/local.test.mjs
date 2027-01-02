@@ -23,7 +23,7 @@ const until = async (fn, what) => {
   }
   assert.fail(`${what} (last: ${String(last)})`);
 };
-const frame = async () => (await win.locator("iframe").first().elementHandle()).contentFrame();
+const frame = async () => (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
 
 before(async () => {
   const goroot = execFileSync("go", ["env", "GOROOT"], { encoding: "utf8" }).trim();

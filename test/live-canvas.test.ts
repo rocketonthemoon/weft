@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addPage, canvasOf, emptyCanvas, fit, keep, markBadges, MAX_QUERY_VARIANTS, moved, pageKey, pagePath, removeArtboard } from "../ui/src/live/canvas.ts";
+import { addPage, canvasOf, emptyCanvas, fit, keep, markBadges, MAX_QUERY_VARIANTS, moved, pageKey, pagePath, reload, removeArtboard, standing } from "../ui/src/live/canvas.ts";
 
 test("pages stand in a square, so that all of them show as large as they can", () => {
   const c = emptyCanvas("http://localhost:3000");
@@ -151,4 +151,26 @@ test("moved does not corrupt frame.path on automatic redirect", () => {
   const switched = moved(c, homeFrame.name, `${origin}/about`, "About", true);
   assert.equal(switched?.id, about.id);
   assert.equal(homeFrame.path, "/about");
+});
+
+test("what a page showed stays until it has loaded afresh, and goes with the page", () => {
+  const c = emptyCanvas("http://localhost:3000");
+  const [a, b] = [addPage(c, "http://localhost:3000/a"), addPage(c, "http://localhost:3000/b")];
+  const names = c.frames.map((f) => f.name);
+  reload(c, a);
+  assert.deepEqual(standing(c).map((f) => f.name).slice(0, 2), names, "the old ones keep their places in the document");
+  assert.equal(standing(c).length, 3);
+  removeArtboard(c, a.id);
+  assert.deepEqual(standing(c).map((f) => f.artboard), [b.id]);
+});
+
+test("pages that were found through links are there at once the next time", () => {
+  const c = emptyCanvas("http://localhost:3000");
+  addPage(c, "http://localhost:3000/", false);
+  addPage(c, "http://localhost:3000/found", false);
+  const kept = keep(c, 1, null);
+  assert.deepEqual(kept.found, ["/", "/found"]);
+  const next = canvasOf("http://localhost:3000", [], kept);
+  assert.deepEqual(next.artboards.map((a) => a.path), ["/", "/found"]);
+  assert.deepEqual(keep(next, 1, null).found, ["/"], "one that is not found again is not kept");
 });

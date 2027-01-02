@@ -190,7 +190,7 @@
             <span>{error}</span>
             <button class="retry-inline" type="button" onclick={onretry}>Retry</button>
           </div>
-        {:else if !timeLeft}
+        {:else if !timeLeft && expiresAt}
           <div class="note-box" role="status">
             <i aria-hidden="true" class="codicon codicon-info"></i>
             <span>Checking status… if this stalls, tap Retry or Cancel.</span>

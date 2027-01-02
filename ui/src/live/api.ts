@@ -15,14 +15,14 @@ export interface State {
 }
 
 export type PageMessage =
-  | { kind: "moved"; name: string; address: string; title: string; used: boolean }
+  | { kind: "moved"; name: string; address: string; title: string; used: boolean; paper?: string }
   | { kind: "press"; name: string; agent?: boolean }
   | { kind: "back"; name: string }
   | { kind: "took"; name: string; key: string }
   | { kind: "file"; name: string }
   | { kind: "alt"; name: string; on: boolean }
   | { kind: "chord"; name: string; key: "v" | "s" | "h" | "c" }
-  | { kind: "changed"; name: string }
+  | { kind: "changed"; name: string; paper?: string }
   | { kind: "health"; name: ""; now: "fine" | "stuck" | "gone" }
   | { kind: "fullscreen"; name: ""; on: boolean }
   | { kind: "hover"; name: string; id: number; label: string; box?: Rect; parentBox?: Rect; place?: number[] }

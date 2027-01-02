@@ -1,6 +1,8 @@
 <script lang="ts">
   import { nameOfTask } from "./behind.ts";
-  import { glideFrom, slide, strips, TIME } from "./motion";
+  import { fade } from "svelte/transition";
+  import { place as keepPlace } from "./places";
+  import { glideAll, glideFrom, slide, still, strips, TIME } from "./motion";
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
   import { pull } from "./pull.ts";
@@ -594,6 +596,8 @@
   const design = new Design({ project: () => project?.id ?? 0, page: shown, frames: () => canvas.frames.map((f) => f.name), refresh });
 
   let left = $state<"canvas" | "files" | "search" | "images" | "run" | "git" | "trash">("canvas"); // the view beside the canvas
+  const leftOf = new Map<number, typeof left>(); // and the one of each project, for when it is opened again
+  $effect(() => { const now = left; untrack(() => { if (project) leftOf.set(project.id, now); }); });
   type Left = typeof left;
   let trashCount = $state(0);
   let trashTurn = 0;
@@ -878,6 +882,13 @@
     if (git.thrown === 0 && untrack(() => notice.startsWith("Changes to ") && notice.endsWith(" are discarded."))) clearNotice();
   });
   let notesHigh = $state(0);
+  // A message above the canvas pushes it down, and lets it up again.
+  let notesWere = 0;
+  $effect(() => {
+    const by = notesWere - notesHigh;
+    notesWere = notesHigh;
+    untrack(() => { if (by && settled && !still() && !covered) view?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: TIME, easing: "cubic-bezier(0.2, 0, 0, 1)" }); });
+  });
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
   let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false });
   let laid = $state(0); // counts the times that a size was settled
@@ -919,12 +930,17 @@
     untrack(() => {
       const main = settled && cloth?.querySelector(":scope > main");
       if (!main) return;
-      paneMoves = true;
-      clearTimeout(paneTimer);
-      paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      if (!still()) {
+        paneMoves = true;
+        clearTimeout(paneTimer);
+        paneTimer = window.setTimeout(() => { paneMoves = false; threads.look(); }, TIME + 20);
+      }
       const was = main.getBoundingClientRect().left;
+      // What the right pane and the terminal push aside glides with them.
+      const pushed = new Map([...cloth!.querySelectorAll(":scope > .edge:not(.up), .bar:not(.behind) > .space ~ *, .with > .tools")].map((e) => [e, e.getBoundingClientRect()]));
       tick().then(() => {
         const by = was - main.getBoundingClientRect().left;
+        if (!by) glideAll(pushed);
         if (!by || !cloth) return;
         glideFrom(cloth.querySelector(":scope > aside"), was - size("left"), { visibility: "visible" });
         glideFrom(cloth.querySelector(":scope > .edge.up"), was - 13);
@@ -1621,7 +1637,7 @@
       mark = null;
       design.forget();
       side = "agent";
-      left = "canvas";
+      left = (project && leftOf.get(project.id)) || "canvas";
       follow = false;
       git.clear();
       picking = asking = editing = going = calling = false;
@@ -1658,9 +1674,10 @@
     const place = processes.findIndex((p) => p.id === chosen);
     if (place > 0 && !s.processes.some((p) => p.id === chosen)) chosen = s.processes[Math.min(place, s.processes.length) - 1]?.id ?? "";
     processes = s.processes;
-    if (s.app === canvas.origin) {
+    // With a project its pages go at once, also if the app is still on its way to a stop.
+    if (s.app === canvas.origin && !(other && !project)) {
       // The app started again at the same address: its pages are of before.
-      if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) model.reload(canvas, a);
+      if (s.app && !wasUp && processes.some((p) => p.address === s.app)) for (const a of [...canvas.artboards]) loadAgain(a);
       // Another branch can have other pages.
       if (s.app && s.project && !isOther(s) && JSON.stringify(s.routes) !== JSON.stringify(canvas.routes)) {
         canvas.routes = s.routes;
@@ -1678,6 +1695,8 @@
       active = 0;
       return;
     }
+    papers = { ...kept?.papers };
+    onShow = new Set();
     canvas = model.canvasOf(s.app, s.routes, kept);
     active = (canvas.artboards.find((a) => a.path === kept?.active) ?? canvas.artboards[0])?.id ?? 0;
     const was = kept?.cam;
@@ -1699,6 +1718,7 @@
   // A page that weft put in the middle stays there, whole, until the person moves the canvas or aims at something on it.
   let middle: { id: number; z: number; cam: model.Camera } | null = null;
   function roomChanged() {
+    if (covered) return; // without its bar the canvas has more room, and nobody sees it. It gets its bar back when it comes
     const a = middle && canvas.artboards.find((x) => x.id === middle!.id);
     if (!a || commenting || choosing || altHeld || middle!.cam.x !== cam.x || middle!.cam.y !== cam.y || middle!.cam.z !== cam.z) return overview();
     if (view.clientWidth && view.clientHeight) inMiddle(a, middle!.z);
@@ -1710,8 +1730,10 @@
   async function overview() {
     await tick();
     if (byHand) return;
+    const next = model.start(canvas.artboards, view.clientWidth, view.clientHeight - toolRoom);
+    if (next.x === cam.x && next.y === cam.y && next.z === cam.z) return;
     glide();
-    cam = model.start(canvas.artboards, view.clientWidth, view.clientHeight - toolRoom);
+    cam = next;
   }
 
   /** Does something in the core, and shows the result or what went wrong. */
@@ -1804,7 +1826,7 @@
   let kept: Partial<model.Kept> | null = null;
   let keptText = "";
   // While weft takes a picture, the canvas stands somewhere else for a moment.
-  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? model.keep(canvas, active, byHand && !gliding ? $state.snapshot(taking && seenAs ? seenAs.cam : cam) : null) : null);
+  const canvasNow = () => (canvas.origin && (canvas.artboards.length || canvas.removed.length) && (!ownApp || canvas.origin === ownApp) ? { ...model.keep(canvas, active, byHand && !gliding ? $state.snapshot(taking && seenAs ? seenAs.cam : cam) : null), papers: $state.snapshot(papers) } : null);
   function keepCanvas() {
     clearTimeout(keepTimer);
     const now = untrack(canvasNow);
@@ -1916,11 +1938,11 @@
     return list;
   });
   async function pagesAgain() {
-    canvas.frames = []; // first, so that nothing is loaded into a process that ends
+    canvas.frames = canvas.before = []; // first, so that nothing is loaded into a process that ends
     await tick();
     await core.shell?.endPages();
     health = "fine";
-    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+    for (const a of [...canvas.artboards]) loadAgain(a);
   }
 
   function fromPage(m: core.PageMessage) {
@@ -1940,6 +1962,8 @@
       loads[m.name] = (loads[m.name] ?? 0) + 1;
       since[m.name] = Date.now();
       delete fell[m.name];
+      paperOf(frame, m.paper);
+      shows(frame);
       built++;
       stills.changed(m.name, true);
       const to = model.moved(canvas, m.name, m.address, m.title, m.used);
@@ -1949,6 +1973,7 @@
       }
       if (m.name === front) survey(m.name);
     } else if (m.kind === "changed") {
+      paperOf(frame, m.paper);
       changesReady = false;
       tookUp = Date.now();
       if (Date.now() - (since[m.name] ?? 0) < 4000) built++;
@@ -1990,6 +2015,27 @@
   const lastLoad: Record<string, number> = {};
   // The page in front loads first, then the others, two at a time: a server that builds each page when it is asked for would else build all of them at once, and none would show.
   let begun = $state.raw(new Set<string>());
+  // The colour behind each page. It stands where a page is not drawn yet, so that none flashes white.
+  let papers = $state<Record<string, string>>({});
+  let onShow = $state.raw<ReadonlySet<string>>(new Set()); // the frames that show their page
+  function paperOf(f: model.Frame, colour?: string) {
+    const path = canvas.artboards.find((a) => a.id === f.artboard)?.path;
+    if (path && colour && papers[path] !== colour) papers[path] = colour;
+  }
+  /** Loads a page afresh. What it showed stays until then, unless that was nothing. If the person asks for it the page may be stuck, and then it holds up
+   *  the new one, which shares its process: so it goes first. */
+  function loadAgain(a: model.Artboard, asked = false) {
+    model.reload(canvas, a);
+    canvas.before = canvas.before.filter((f) => (asked ? f.artboard !== a.id : fell[f.name] !== "failed"));
+  }
+  /** The page has arrived: once it is drawn, what stood in its place goes. */
+  function shows(f: model.Frame) {
+    if (onShow.has(f.name)) return;
+    setTimeout(() => {
+      onShow = new Set([...onShow, f.name].filter((n) => canvas.frames.some((x) => x.name === n)));
+      if (canvas.before.some((b) => b.artboard === f.artboard)) canvas.before = canvas.before.filter((b) => b.artboard !== f.artboard);
+    }, 120);
+  }
   let late = $state.raw(new Set<string>()); // nobody waits for these any longer
   $effect(() => {
     void built;
@@ -2021,20 +2067,22 @@
   function frameLoaded(name: string) {
     const before = lastLoad[name] ?? 0;
     lastLoad[name] = Date.now();
-    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) fell[name] = "failed"; }, 2500);
+    setTimeout(() => { if (canvas.frames.some((f) => f.name === name) && !((since[name] ?? 0) > before)) { fell[name] = "failed"; const at = canvas.frames.find((f) => f.name === name)!.artboard; canvas.before = canvas.before.filter((b) => b.artboard !== at); } }, 2500);
   }
   const fate = (a: model.Artboard) => fell[canvas.frames.find((f) => f.artboard === a.id)?.name ?? ""];
   const says = { slow: "still loading", failed: "did not load" };
 
   const surveying: Record<string, { timer: number; again: boolean }> = {};
   /** Reads the layers of a page soon: several reasons at once are one. */
+  let surveyed = 0;
   function survey(name: string, again = true) {
     const s = surveying[name];
     if (s) return void (s.again ||= again);
     const mine = (surveying[name] = { again, timer: window.setTimeout(() => {
       delete surveying[name];
+      surveyed = Date.now();
       if (name === front) design.survey(name, mine.again).catch(fail);
-    }, 250) });
+    }, Date.now() - surveyed > 1000 ? 0 : 250) }); // at once, unless there are many
   }
   const front = $derived((canvas.frames.find((f) => f.artboard === active) ?? canvas.frames[0])?.name ?? "");
   $effect(() => {
@@ -2698,7 +2746,7 @@
   async function hardReloadCanvas() {
     changesReady = false;
     await core.shell?.clearCache?.();
-    for (const a of [...canvas.artboards]) model.reload(canvas, a);
+    for (const a of [...canvas.artboards]) loadAgain(a, true);
   }
   async function refreshCss(files: string[]) {
     const active = canvas.frames;
@@ -2723,7 +2771,7 @@
           changesReady = true;
           return;
         }
-        for (const a of boards) if (canvas.artboards.includes(a)) model.reload(canvas, a);
+        for (const a of boards) if (canvas.artboards.includes(a)) loadAgain(a);
       });
     };
     const cssOnly = !anyway && !!files?.length && files.every((f) => /\.css$/i.test(f));
@@ -3089,7 +3137,7 @@
   function reloadArtboard(a: model.Artboard) {
     const projId = project?.id;
     void (core.shell?.clearCache?.() ?? Promise.resolve()).finally(() => {
-      if (project?.id === projId && canvas.artboards.includes(a)) model.reload(canvas, a);
+      if (project?.id === projId && canvas.artboards.includes(a)) loadAgain(a, true);
     });
   }
   const both = (a: model.Artboard) => `${a.title ? `${a.path}\n${a.title}` : a.path}\nLeft/Right arrows for page actions`;
@@ -3149,7 +3197,7 @@
     <span class="space"></span>
     <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge"></span>{/if}</button>
   </nav>
-  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list}>
+  <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list} use:keepPlace={project ? `${project.id} ${left}` : ""}>
     {#if left === "files" && project}
       {#key project.id}<Files {code} kinds={git.kinds} drawn={draw.path} project={project.name} folder={project.folder} fresh={[saves, agents.look, agents.busy]} onopen={openFile} ongoto={goTo} onwrote={wrote} onerror={fail} onnote={say} onreveal={canReveal ? revealPath : undefined} ongone={(n) => (trashCount = n)} />{/key}
     {:else if left === "search" && project}
@@ -3196,9 +3244,11 @@
     {#if draw.path}
       <h2 class="next">Layers of {draw.path.slice(draw.path.lastIndexOf("/") + 1).replace(/\.weft$/i, "")}</h2>
       <DrawLayers {draw} />
-    {:else if design.layers.length && design.frame === front}
-      <h2 class="next cut" title={canvas.artboards.find((a) => a.id === active)?.path}>Layers of <span class="m">{canvas.artboards.find((a) => a.id === active)?.path ?? "/"}</span></h2>
-      <Layers {design} onchoose={(id) => { toCanvas(); pick(design.frame, id).catch(fail); }} />
+    {:else if design.layers.length}
+      <!-- The list of the page before stays until the new one is read. -->
+      {@const on = artboardsById.get(canvas.frames.find((f) => f.name === design.frame)?.artboard ?? 0)?.path ?? "/"}
+      <h2 class="next cut" title={on}>Layers of <span class="m">{on}</span></h2>
+      <div inert={design.frame !== front}><Layers {design} onchoose={(id) => { toCanvas(); pick(design.frame, id).catch(fail); }} /></div>
     {/if}
     {/if}
     {/if}
@@ -3289,11 +3339,13 @@
             </div>
           </div>
         {/each}
-        {#each canvas.frames as f (f.name)}
+        {#each model.standing(canvas) as f (f.name)}
           {@const a = artboardsById.get(f.artboard)}
+          {@const old = canvas.before.includes(f)}
           {#if a}
             <!-- svelte-ignore a11y_missing_attribute, a11y_no_noninteractive_tabindex (a title would lie over the page as a tooltip) -->
-            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            <iframe name={f.name} src={begun.has(f.name) ? f.src : undefined} aria-label={a.title || a.path} tabindex={appHidden || a.id !== active ? -1 : 0} class:on={a.id === active} class:old inert={old} style:background={papers[a.path]} class:near={model.GAP_Y * cam.z < 26} class:failed={fell[f.name] === "failed"} style:translate={stills.resting.has(f.name) ? "0 -200000px" : undefined} {@attach awaited} onload={() => { if (begun.has(f.name)) frameLoaded(f.name); }} style:left="{a.x}px" style:top="{a.y}px" width={model.WIDTH} height={model.HEIGHT} allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; focus-without-user-activation 'none'"></iframe>
+            {#if !old && !onShow.has(f.name) && !fell[f.name]?.startsWith("f") && !taking && !canvas.before.some((b) => b.artboard === a.id)}<div class="paper" out:fade={{ duration: still() ? 0 : 140 }} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" style:background={papers[a.path]}></div>{/if}
             {#if stills.pics.has(f.name) && !taking}
               <!-- svelte-ignore a11y_no_static_element_interactions (the page itself is there for the keys and for screen readers) -->
               <img class="still" class:gone={!stills.resting.has(f.name)} src={stills.pics.get(f.name)!.url} alt="" draggable="false" onpointermove={(e) => { if (e.movementX || e.movementY) pointed = f.name; }} onpointerdown={() => (pointed = f.name)} style:left="{a.x}px" style:top="{a.y}px" style:width="{model.WIDTH}px" style:height="{model.HEIGHT}px" />
@@ -3702,6 +3754,8 @@
   iframe.failed { visibility: hidden; }
   .still { position: absolute; background: #fff; }
   .still.gone { pointer-events: none; }
+  .paper { position: absolute; background: var(--panel); outline: calc(1px * var(--u)) solid var(--line-2); pointer-events: none; }
+  iframe.old { z-index: 1; pointer-events: none; }
   /* Instead of a page that is not there, at the size of the interface. */
   .fell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; background: var(--panel); outline: 1px solid var(--line-2); text-align: center; transform: scale(var(--u)); transform-origin: 0 0; }
   .fell i { font-size: 16px; color: var(--weld); }
@@ -3731,5 +3785,5 @@
   footer .toggle.first b { min-width: 0; }
   footer .trunc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   footer i { font-size: 14px !important; }
-  @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .world.gliding, .threads.gliding path, .threads { transition: none; } }
 </style>

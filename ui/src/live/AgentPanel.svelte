@@ -113,6 +113,9 @@
   });
   // A design that was given several times shows where it was given last.
   const given = $derived(new Map(agents.entries.flatMap((e) => (gives(e.tool) ? [[gives(e.tool), e.id] as const] : []))));
+  // Where the person read in each thread. Nothing for one that they left at its end.
+  const readAt = new Map<string, { top: number; since: number | null }>();
+  let backTo: { top: number; since: number | null } | null = null; // until the thread is there again
   let since = $state<number | null>(null); // the first entry that shows, while the person reads further up
   let older = $state(false); // what comes is not new, so it is not read aloud
   const shown = $derived(part(all, since, agents.question?.id));
@@ -141,6 +144,13 @@
     seeDue ||= requestAnimationFrame(() => { seeDue = 0; if (scroller) see(); });
   }
   function flushScroll() {
+    if (backTo) {
+      if (!scroller?.isConnected || !agents.entries.length) return;
+      scroller.scrollTop = top = backTo.top;
+      backTo = null;
+      scrollPending = false;
+      return see();
+    }
     const go = scrollPending;
     scrollPending = false;
     if (!scroller?.isConnected) return;
@@ -158,9 +168,12 @@
   }
   function see() {
     const s = scroller!;
+    if (backTo) return;
     if (s.scrollHeight !== lastScrollHeight) { lastScrollHeight = s.scrollHeight; thumbRev++; }
     atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
     top = s.scrollTop;
+    if (atEnd) readAt.delete(agents.open);
+    else readAt.set(agents.open, { top, since });
     if (atEnd) since = null;
     else if (all.length > shown.length && top < s.clientHeight && !older) earlier();
     else if (shown.length) since ??= lastOf(shown[0]);
@@ -337,7 +350,7 @@
   export const begin = (agent: string) => fresh(agent);
   export const focus = () => composer?.focus();
   /** Something was sent for the person: the end of the thread shows. */
-  export function toEnd() { atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
+  export function toEnd() { backTo = null; atEnd = true; top = 0; words = ""; wrong = false; queueScroll(true, true); }
   export const needsModel = () => composer?.needsModelSelection() ?? false;
   export const promptModel = () => composer?.promptModel();
 
@@ -353,9 +366,12 @@
     const statusChanged = status !== lastStatus;
     lastStatus = status;
     if (switched) {
-      atEnd = true;
-      top = 0;
-      queueScroll(true, true);
+      // Back to where they read, unless the thread asks something: that is at its end.
+      backTo = untrack(() => (agents.calls.some((x) => x.id === open) ? null : readAt.get(open) ?? null));
+      since = backTo?.since ?? null;
+      atEnd = !backTo;
+      top = backTo?.top ?? 0;
+      queueScroll(atEnd, true);
       return;
     }
     // Who has just scrolled up stays there, also if the window did not hear of it yet.
@@ -376,9 +392,6 @@
   const isCommand = (q: Waiting) => !q.from && q.text.trim().startsWith("/");
   $effect(() => {
     void agents.open;
-    atEnd = true;
-    top = 0;
-    since = null;
     again = null;
     line = false;
     busyQueue = {};
@@ -711,7 +724,7 @@
             </div>{/if}
           {/if}
         </div>
-      {:else if t?.status === "starting"}<p class="note busy">Starting {agentName(t.agent)}{elapsedSec >= 2 ? ` · ${fmtSec(elapsedSec)}` : ""}. The first time can take a minute.</p>
+      {:else if t?.status === "starting" && (elapsedSec >= 1 || agents.entries.length)}<p class="note busy">Starting {agentName(t.agent)}{elapsedSec >= 2 ? ` · ${fmtSec(elapsedSec)}` : ""}. The first time can take a minute.</p>
       {:else if t?.stopping}<p class="note busy">Stopping</p>
       {:else if t?.status === "working" && web?.check}<ToolCard tool={{ id: "web", title: "", kind: "", status: "pending", weft: "web", words: `${web.busy === "search" ? "Search the web" : "Read"}: ${web.words}`, choices: [{ id: "stop", name: web.busy === "search" ? "Stop the search" : "Skip this page", kind: "reject" }, { id: "exa", name: "Use Exa", kind: "allow" }] }} by={web.by} may="This site wants to know that you are a person." onanswer={(c) => onweb(c as "stop" | "exa")}>
           {#snippet note()}Answer it <button class="link" onclick={onsee}>in the page</button>. Then {web!.by} goes on by itself.{/snippet}</ToolCard>
@@ -751,7 +764,7 @@
       {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
       {:else if !agents.agent}
         {@render which()}
-      {:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
+      {:else if agents.reading}{:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
       {/if}
       {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert">{t.problem}</p>{/if}
       {#if quickChoices}
@@ -863,7 +876,7 @@
       />
     {/each}
     <Composer bind:this={composer} {agents} bind:draft {pages} {activePage} {sketching} {onsketch} {onpage} {onpowers} onusage={usage} {onschedule} onnone={none} {onerror}
-      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
+      onsent={toEnd} onanswer={async (choice, instead) => { const entry = agents.question?.id; if (!entry) return; backTo = null; atEnd = true; top = 0; queueScroll(true, true); const id = agents.open; const clean = instead && { ...instead, images: instead.images.map(({ data, mime, name, page }) => ({ data, mime, ...(name ? { name } : {}), ...(page ? { page } : {}) })), marks: await Promise.all(instead.marks.map((m) => finalizeMarkForSend(m))) }; await agents.act("answer", { entry, choice, instead: clean }); if (instead) agents.sent(id, instead); }} />
   {/if}
 </aside>
 

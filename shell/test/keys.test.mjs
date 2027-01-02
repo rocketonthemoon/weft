@@ -150,6 +150,7 @@ test("a change in the Design tab says what else it changed", async () => {
 
 test("what is chosen on the page is in sight in Layers", async () => {
   await win.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
+  await until(async () => !(await win.locator("iframe.old").count()), "no page is being loaded again");
   const frame = win.locator('iframe[aria-label="Trips"]');
   await button("Choose an element").click();
   const inner = await (await frame.elementHandle()).contentFrame();
@@ -158,7 +159,7 @@ test("what is chosen on the page is in sight in Layers", async () => {
   await win.mouse.click(box.x + (at[0] * box.width) / 1280, box.y + (at[1] * box.width) / 1280);
   const row = win.getByRole("treeitem", { selected: true });
   await row.waitFor();
-  await until(() => row.evaluate((e) => { const [a, b] = [e.getBoundingClientRect(), e.closest("aside").getBoundingClientRect()]; return a.top >= b.top && a.bottom <= b.bottom; }), "its row is in sight");
+  await until(() => row.evaluate((e) => { const aside = e.closest("aside"); if (!aside) return false; const [a, b] = [e.getBoundingClientRect(), aside.getBoundingClientRect()]; return a.top >= b.top && a.bottom <= b.bottom; }), "its row is in sight");
 });
 
 test("larger text: weft remembers it, and clicks and pictures still land where they should", async () => {

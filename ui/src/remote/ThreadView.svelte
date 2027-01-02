@@ -1,6 +1,14 @@
 <script module lang="ts">
-  /** Where the person was in a thread that Changes took the place of. */
-  const places = new Map<string, number>();
+  /** Where the person was in each thread, kept in this tab. */
+  const PLACES = "weft.places";
+  const places = new Map<string, number>((() => { try { return JSON.parse(sessionStorage.getItem(PLACES) ?? "[]"); } catch { return []; } })());
+  export function keepPlaces() { try { sessionStorage.setItem(PLACES, JSON.stringify([...places].slice(-50))); } catch { /* no room or no storage */ } }
+  export function forgetPlaces() { places.clear(); try { sessionStorage.removeItem(PLACES); } catch { /* there is none */ } }
+
+  /** What was just sent stands in the thread at once, until the computer says it itself. */
+  let sent = $state.raw<Record<string, { text: string; after: number; pictures: number }>>({});
+  export function justSent(thread: string, text: string, after = 0, pictures = 0) { sent = { ...sent, [thread]: { text, after, pictures } }; }
+  export function notSent(thread: string) { const { [thread]: _, ...rest } = sent; sent = rest; }
 </script>
 
 <script lang="ts">
@@ -51,7 +59,8 @@
   import MobileSheet from "./MobileSheet.svelte";
   import { fade } from "svelte/transition";
   import { closes } from "./back.ts";
-  import { wide } from "./move.ts";
+  import { touches, wide } from "./move.ts";
+  import { MediaQuery } from "svelte/reactivity";
   import WorkSheet from "./WorkSheet.svelte";
   import ElicitationForm from "../live/ElicitationForm.svelte";
   import StepSheet from "./StepSheet.svelte";
@@ -635,6 +644,7 @@
   let workOpen = $state(false);
   let stoppingChild = $state<Record<string, boolean>>({});
   let lastCount = 0;
+  const narrow = new MediaQuery("max-width: 560px");
   let lastGateCount = 0;
   let streamNearBottom = $state(true);
   let askInView = $state(false); // who reads the question need not be led to it
@@ -646,22 +656,19 @@
   /** The thread stays at its end as it grows, until the person scrolls up. What came in since is no sign of that. */
   let follows = true;
   let wasTop = 0;
-  // Back from Changes, which took its place, it is where the person was.
-  const place = untrack(() => (every.length ? places.get(thread.id) : undefined));
-  if (place === undefined) places.delete(untrack(() => thread.id));
-  else {
-    follows = false;
-    lastCount = untrack(() => every.length + gates.length);
-    lastGateCount = untrack(() => gates.length);
-  }
-  $effect(() => {
-    if (!streamEl || place === undefined) return;
-    streamEl.scrollTop = wasTop = place;
-    untrack(updateStreamNearBottom);
+  // Back in a thread, it is where the person was, as soon as there is something to see. Unless it asks: then the question shows.
+  let placeOf = "";
+  let place: number | undefined;
+  $effect.pre(() => {
+    const id = thread.id;
+    if (id === placeOf) return;
+    placeOf = id;
+    untrack(() => { place = gates.length || thread.status === "asking" ? undefined : places.get(id); });
+    follows = place === undefined;
   });
 
   function updateStreamNearBottom() {
-    if (!streamEl) return;
+    if (!streamEl || place !== undefined) return;
     const below = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight;
     if (below < 24) follows = true;
     else if (streamEl.scrollTop < wasTop - 1) follows = false;
@@ -692,6 +699,11 @@
     streamNearBottom = true;
   }
 
+  /** Sent, and not in the thread yet. */
+  const onWay = $derived.by(() => { const s = sent[thread.id]; return s && !every.some((e) => e.type === "user" && e.id > s.after) && !(thread.queue ?? []).some((q) => !goesFirst(q)) ? s : undefined; });
+  /** While the agent starts, the message that started it waits in the queue. To the person it is sent. */
+  function goesFirst(q: { text?: string; kept?: boolean }) { return !q.kept && thread.status === "starting" && sent[thread.id]?.text === (q.text ?? "").trim(); }
+  $effect(() => { if (onWay) void tick().then(() => scrollStreamToBottom()); });
   const isStarting = $derived(thread.status === "starting");
   const isWorking = $derived(
     thread.status === "working" || thread.status === "checking",
@@ -706,7 +718,7 @@
   const isComposerEmpty = $derived(
     !draft.trim() && !attachments.length && !files.length,
   );
-  const queuedMessages = $derived(thread.queue ?? []);
+  const queuedMessages = $derived((thread.queue ?? []).filter((q) => !goesFirst(q)));
   let queueBusy = $state<Record<number, boolean>>({});
   const anyQueueBusy = $derived(Object.values(queueBusy).some(Boolean));
   let queueExpanded = $state(false);
@@ -1385,7 +1397,7 @@
         lastCount = 0;
         lastGateCount = 0;
         streamNearBottom = true;
-        follows = true;
+        follows = place === undefined;
         wasTop = 0;
       });
     }
@@ -1409,7 +1421,15 @@
     const gateCount = gates.length;
     const count = every.length + gateCount;
     void entries, liveStep, isWorking, work.length; // text that grows, and the lines at the end
-    if (streamEl) {
+    void thread.id;
+    if (place !== undefined) {
+      if (!streamEl || !count) return;
+      const to = place;
+      place = undefined;
+      streamEl.scrollTop = wasTop = to;
+      follows = false;
+      untrack(updateStreamNearBottom);
+    } else if (streamEl) {
       if (gateCount > lastGateCount) {
         queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
       } else if (follows || (lastCount === 0 && count)) {
@@ -1982,7 +2002,7 @@
         const { [key]: _txt, ...restTxt } = gateText;
         gateSelected = restSel;
         gateText = restTxt;
-        gateNotice = { ...gateNotice, [key]: { text: "Answered.", isError: false } };
+        gateNotice = { ...gateNotice, [key]: { text: "", isError: false } };
       }
       onrefresh();
     } catch (err) {
@@ -2098,6 +2118,7 @@
     sending = true;
     sendError = "";
     sendFailed = false;
+    if (!isBusy && !isStarting && !text.startsWith("/")) justSent(targetId, text, every.at(-1)?.id ?? 0, sentAttachments.length);
     const images: RemoteImageInput[] = sentAttachments.map((a) => ({
       data: a.data,
       mime: a.mime,
@@ -2113,6 +2134,7 @@
         sentFiles.length ? sentFiles : undefined,
       );
       for (const a of sentAttachments) URL.revokeObjectURL(a.previewUrl);
+      if (sent[targetId]) window.setTimeout(() => notSent(targetId), 5000); // it went somewhere else
       onDraftChange?.(targetId, "");
       onAttachmentsChange?.(targetId, []);
       onFilesChange?.(targetId, []);
@@ -2137,6 +2159,9 @@
       if (thread.id === targetId) {
         sendFailed = true;
         sendError = err instanceof Error ? err.message : "Could not send message.";
+      }
+      notSent(targetId);
+      {
       }
     } finally {
       if (thread.id === targetId) sending = false;
@@ -2374,7 +2399,7 @@
       slashDismissed = true;
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches) { // a phone's keyboard has no Shift+Enter: there the arrow sends
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches.current) { // a phone's keyboard has no Shift+Enter: there the arrow sends
       e.preventDefault();
       if (canSend) {
         const form = (e.currentTarget as HTMLTextAreaElement).form;
@@ -2383,7 +2408,6 @@
     }
   }
 
-  const touches = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   interface InlineDiffLine {
     kind: "add" | "del" | "ctx" | "hunk";
@@ -2687,7 +2711,7 @@
   </header>
 
   {#if conn !== "live"}
-    <div class="conn-banner" role="status">
+    <div class="conn-banner" class:soon={conn === "reconnecting"} role="status">
       <i aria-hidden="true" class="codicon codicon-warning"></i>
       <span>{conn === "offline" ? "Offline — showing last known state" : "Reconnecting…"}</span>
       {#if onreconnect}
@@ -2720,9 +2744,9 @@
           <button class="btn" type="button" onclick={onback}>Back to threads</button>
         </div>
       </div>
-    {:else if !entries.length && !gates.length}
-      <div class="empty">
-        <p>{loading ? "Loading…" : isStarting ? "" : "No messages yet in this thread."}</p>
+    {:else if !entries.length && !gates.length && !onWay && !isStarting && !isBusy}
+      <div class="empty" class:later={loading}>
+        <p>{loading ? "Loading…" : "No messages yet in this thread."}</p>
       </div>
     {/if}
 
@@ -3068,6 +3092,13 @@
         </section>
       {/if}
     {/each}
+    {#if onWay}
+      <article class="request">
+        <span class="sr">You</span>
+        {#if onWay.text}<div class="msg-body">{onWay.text}</div>{/if}
+        {#if onWay.pictures}<small>{onWay.pictures === 1 ? "1 picture" : `${onWay.pictures} pictures`}</small>{/if}
+      </article>
+    {/if}
 
     {#if isStarting}
       <div class="live-status" aria-live="polite">
@@ -3607,7 +3638,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
+          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : narrow.current ? "Ask for a change" : "Ask for a change. @ adds context, / shows commands"}
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -4737,6 +4768,7 @@
 
   /* On a wide screen the talk keeps the width of a page. */
   .thread-view {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100dvh;
@@ -4768,6 +4800,8 @@
     font-size: 12px;
     flex: none;
   }
+  /* Most often it is back before anyone needs to hear of it. */
+  .conn-banner.soon { position: absolute; top: calc(54px + var(--safe-t)); right: 0; left: 0; z-index: 5; animation: later 0.16s 0.8s ease-out both; }
 
   .banner-retry {
     margin-left: auto;
@@ -7357,7 +7391,7 @@
     }
   }
 
-  @media (min-width: 900px) {
+  @media (min-width: 800px) {
     .model-pop { left: max(8px, calc((100% - 784px) / 2)); }
     .guard-pop { right: max(8px, calc((100% - 784px) / 2)); }
     .stream { scrollbar-gutter: stable both-edges; } /* the column stays where it is when the bar comes */

@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  interface Item { name: string; dir?: boolean; ignored?: boolean }
+  const trees = new Map<string, { known: SvelteMap<string, Item[]>; open: SvelteMap<string, boolean> }>();
+</script>
+
 <script lang="ts">
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { tick, untrack } from "svelte";
@@ -15,11 +20,13 @@
     onreveal?: (path: string) => void; ongone?: (n: number) => void;
   } = $props();
 
-  interface Item { name: string; dir?: boolean; ignored?: boolean }
   const DRAG_MIME = "application/x-weft-files";
   const revealLabel = /Mac/.test(navigator.platform) ? "Reveal in Finder" : "Reveal in File Explorer";
-  const known = new SvelteMap<string, Item[]>();
-  const open = new SvelteMap<string, boolean>([["", true]]);
+  // The folders are as the person left them, also after another view was there.
+  const which = untrack(() => folder || project);
+  const mine = trees.get(which) ?? { known: new SvelteMap<string, Item[]>(), open: new SvelteMap<string, boolean>([["", true]]) };
+  trees.set(which, mine);
+  const { known, open } = mine;
   const selected = new SvelteSet<string>();
   let anchor = $state("");
   let making = $state<string | null>(null);

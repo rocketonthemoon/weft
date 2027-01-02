@@ -6,7 +6,7 @@
   // What opens over the screen: from below on a phone. On a wide screen, what belongs to the thread stands beside it, and the rest in the middle.
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
-  import { slide } from "../live/motion.ts";
+  import { slide, still, TIME } from "../live/motion.ts";
   import { layer } from "./back.ts";
   import { overlay, roomy, wide } from "./move.ts";
 
@@ -53,9 +53,43 @@
   let offBack: (() => void) | undefined;
   $effect(() => {
     if (!nested) return;
-    offBack = layer(() => onback?.(), beside);
+    offBack = layer(() => onback?.(), () => beside);
     return () => offBack?.();
   });
+
+  // The window became narrow or wide: what is open goes on in its new place.
+  let stood = untrack(() => beside);
+  $effect(() => {
+    if (beside === stood) return;
+    stood = beside;
+    untrack(() => {
+      if (!sheet?.open || sheet.inert) return;
+      const at = document.activeElement as HTMLElement | null;
+      sheet.close();
+      if (beside) sheet.show();
+      else sheet.showModal();
+      if (at && sheet.contains(at)) at.focus();
+    });
+  });
+
+  // From below it never gets lower while one goes from a list to one thing in it and back, and where it gets higher, it glides up.
+  function high(node: HTMLDialogElement) {
+    let was = 0;
+    const begun = performance.now();
+    const size = new ResizeObserver(() => {
+      const now = node.offsetHeight;
+      const by = now - was;
+      was = now;
+      if (wide.current) return void (node.style.minHeight = "");
+      if (onback !== undefined || at !== first) node.style.minHeight = `min(${Math.max(now, parseFloat(node.style.minHeight.slice(4)) || 0)}px, var(--app-h, 100dvh) * 0.88)`;
+      if (by > 24 && by < now && performance.now() - begun > TIME && !still()) node.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: TIME, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    });
+    size.observe(node);
+    return { destroy: () => size.disconnect() };
+  }
+  const first = untrack(() => at);
+  // Before what it shows changes, it keeps the height that it has.
+  $effect.pre(() => { void at; void onback; untrack(() => { if (sheet?.open && !wide.current) sheet.style.minHeight = `min(${sheet.offsetHeight}px, var(--app-h, 100dvh) * 0.88)`; }); });
 
   const setup = (node: HTMLDialogElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
@@ -68,7 +102,7 @@
       node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
       node.querySelector<HTMLElement>("button:not(:disabled)");
     first?.focus();
-    const off = layer(() => (onback ?? onclose)(), beside);
+    const off = layer(() => (onback ?? onclose)(), () => beside);
     return () => {
       offBack?.();
       off();
@@ -87,7 +121,6 @@
   }
 </script>
 
-{#key beside}
 <dialog
   class="sheet"
   class:side={side && wide.current}
@@ -95,7 +128,8 @@
   bind:this={sheet}
   aria-label={label}
   use:setup
-  transition:slide={{ from: side && wide.current ? "right" : "below" }}
+  use:high
+  transition:slide|global={{ from: side && wide.current ? "right" : "below" }}
   onclick={onBackdropClick}
   oncancel={(e) => {
     e.preventDefault();
@@ -134,15 +168,14 @@
     </div>
   </div>
 </dialog>
-{/key}
 
 <style>
   .sheet {
     position: fixed;
-    inset: auto 0 0 0;
+    inset: auto 0 calc(100dvh - var(--app-h, 100dvh)) 0;
     width: 100%;
     max-width: 640px;
-    max-height: 88dvh;
+    max-height: calc(var(--app-h, 100dvh) * 0.88);
     margin: auto auto 0;
     padding: 0;
     border: 1px solid var(--line-2);
@@ -170,7 +203,7 @@
   .sheet-body {
     display: flex;
     flex-direction: column;
-    max-height: 88dvh;
+    max-height: calc(var(--app-h, 100dvh) * 0.88);
     padding-right: var(--safe-r);
     padding-bottom: max(16px, var(--safe-b));
     padding-left: var(--safe-l);

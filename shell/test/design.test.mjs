@@ -57,7 +57,7 @@ const until = async (fn, what) => {
   }
   assert.fail(`${what} (last: ${last})`);
 };
-const live = async () => (await win.locator("iframe").first().elementHandle()).contentFrame();
+const live = async () => (await win.locator("iframe:not(.old)").first().elementHandle()).contentFrame();
 const styled = async (selector, property) => (await live()).evaluate(([q, p]) => getComputedStyle(document.querySelector(q))[p], [selector, property]);
 /** Where a place of an element is in the window. */
 async function spot(selector, x = 10, y = 10) {

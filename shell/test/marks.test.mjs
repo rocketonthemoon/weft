@@ -25,7 +25,7 @@ const until = async (fn, what) => {
   assert.fail(`${what} (last: ${JSON.stringify(last) ?? last}; weft says: ${await win.locator(".problem").allTextContents()})`);
 };
 const button = (name, exact = true) => win.getByRole("button", { name, exact });
-const page = async () => (await win.locator('iframe[aria-label="Harbor"]').elementHandle()).contentFrame();
+const page = async () => (await win.locator('iframe[aria-label="Harbor"]:not(.old)').elementHandle()).contentFrame();
 const box = () => win.getByRole("combobox", { name: /^Message/ });
 const rows = () => win.locator(".composer .marks li");
 const tool = () => win.locator(".tools").getByRole("button", { name: "Comment" });

@@ -346,6 +346,8 @@ func (m *Manager) mountPWA(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
+			// Their names change with what is in them, so the browser never needs to ask for one again.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			assetServer.ServeHTTP(w, r)
 		})
 	}

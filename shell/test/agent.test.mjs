@@ -125,7 +125,7 @@ test("a marked area goes to the agent with its picture, page and element", async
     const f = document.querySelector("iframe").getBoundingClientRect();
     return { x: f.x, y: f.y, zoom: f.width / document.querySelector("iframe").offsetWidth };
   });
-  const top = await (await win.locator("iframe").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
+  const top = await (await win.locator("iframe:not(.old)").elementHandle()).contentFrame().then((f) => f.evaluate(() => document.querySelector("li").getBoundingClientRect().top));
   const at = (x, y) => [li.x + x * li.zoom, li.y + y * li.zoom];
   await win.evaluate(() => addEventListener("pointerdown", (e) => (window.finger = e.pointerId), { once: true, capture: true }));
   await win.mouse.move(...at(4, top + 3));
@@ -184,7 +184,7 @@ test("changes show at once; one is rejected, the turn is undone", async () => {
   await say(`rest 2000\nwrite index.html ${page("08:15 Platform 3")}\nwrite notes.txt ONE\\ntwo\\nthree\\nfour\\nFIVE\\n\nsay **Done.** See \`index.html\`.`);
   await win.locator(".edits").getByText("2 files").waitFor();
   await win.locator(".shine").waitFor(); // light runs over the page that changed
-  const frame = () => win.locator("iframe").elementHandle().then((e) => e.contentFrame());
+  const frame = () => win.locator("iframe:not(.old)").elementHandle().then((e) => e.contentFrame());
   await until(async () => (await (await frame())?.textContent("li").catch(() => "")) === "08:15 Platform 3", "the page shows the change by itself");
   await win.locator(".shine").waitFor({ state: "detached", timeout: 12000 });
   await idle();
@@ -467,7 +467,7 @@ test("the phone shows how far subagents are, and has a way back to the newest me
   await sheet.getByText(/Stopped after/).waitFor();
   await phone.keyboard.press("Escape");
   await phone.keyboard.press("Escape");
-  await sheet.waitFor({ state: "detached" });
+  await until(async () => !(await sheet.count()), "the task and the list that it came from are gone");
   await idle();
   await say("helper 300 Read the map\nsay It reads.");
   await phone.getByRole("button", { name: "Finished: Read the map" }).click();
@@ -569,8 +569,7 @@ test("on a wide screen the threads stand at the left and the rest beside the thr
   // The steps stand beside the thread, which goes on being used.
   const steps = page.getByRole("dialog", { name: /^Worked for / });
   await steps.getByText("Found the ferry").waitFor();
-  const [thread, side] = await Promise.all([page.locator("main.stream"), steps].map(async (x) => { await until(async () => (await x.boundingBox()).x + (await x.boundingBox()).width <= 1441, "it has come in"); return x.boundingBox(); }));
-  assert.ok(thread.x + thread.width <= side.x + 1, `the steps lie over the thread: ${JSON.stringify([thread, side])}`);
+  await until(async () => { const [thread, side] = await Promise.all([page.locator("main.stream"), steps].map((x) => x.boundingBox())); return side.x + side.width <= 1441 && thread.x + thread.width <= side.x + 1; }, "the steps stand beside the thread, and not over it");
   await message.fill("write wide.txt beside");
   await page.getByRole("button", { name: "Send message" }).click();
   await page.getByRole("button", { name: "Allow once", exact: true }).click({ timeout: 3000 }).catch(() => {}); // only if it asks
