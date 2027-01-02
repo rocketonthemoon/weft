@@ -175,7 +175,7 @@ test("the zoom has a menu that also says how to move", async () => {
   await win.getByRole("button", { name: "Zoom, 100%" }).waitFor();
   await win.getByRole("button", { name: "Zoom, 100%" }).click();
   await win.keyboard.press("Escape");
-  assert.equal(await win.getByRole("menuitem").count(), 0);
+  assert.equal(await win.getByRole("menu").count(), 0); // on Windows the title always has the names of its menus
   await win.getByRole("button", { name: "Zoom, 100%" }).click();
   await win.getByRole("menuitem", { name: /All pages/ }).click();
   await until(async () => (await win.getByRole("button", { name: "Zoom, 100%" }).count()) === 0, "all pages are shown");
