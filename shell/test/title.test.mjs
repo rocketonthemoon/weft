@@ -123,11 +123,14 @@ test("nothing in the title lies over something else, at each text size and in a 
   }
   await win.evaluate(() => window.weftShell.textSize(100));
   await until(async () => (await dots()) === usual, "the page has its usual size");
-  // The page knows its new size a moment after the window has it.
+  // The page knows its new size a moment after the window has it. On a small screen the window fills it already.
   const whole = async (what, on) => {
-    const was = await win.evaluate(() => innerWidth);
     await weft.evaluate(({ BrowserWindow }, [w, o]) => { const b = BrowserWindow.getAllWindows()[0]; if (w === "full") b.setFullScreen(o); else if (o) b.maximize(); else b.unmaximize(); }, [what, on]);
-    await until(() => win.evaluate((w) => innerWidth !== w, was), `the window changes its size (${what} ${on})`);
+    await until(async () => {
+      const [is, wide, high] = await weft.evaluate(({ BrowserWindow }, w) => { const b = BrowserWindow.getAllWindows()[0], c = b.getContentBounds(); return [w === "full" ? b.isFullScreen() : b.isMaximized(), c.width, c.height]; }, what);
+      const page = await win.evaluate(() => [innerWidth, innerHeight]);
+      return is === on && Math.abs(page[0] - wide) < 2 && Math.abs(page[1] - high) < 2 || Promise.reject(new Error(JSON.stringify({ is, wide, high, page })));
+    }, `the window changes its size (${what} ${on})`);
   };
   await whole("max", true);
   await until(async () => fits(await places()), "the title fits in a maximised window");
