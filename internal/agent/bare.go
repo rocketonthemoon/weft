@@ -91,6 +91,20 @@ func (m *Manager) bare(x *Tool, input json.RawMessage) {
 	x.guess = name
 }
 
+// about gives what an agent says that its command is for, in one line.
+func about(input json.RawMessage) string {
+	var in struct {
+		Description any `json:"description"`
+	}
+	_ = json.Unmarshal(input, &in)
+	s, _ := in.Description.(string)
+	s = Plain(strings.Join(strings.Fields(s), " "))
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return s
+}
+
 // reason gives why an agent wants to do something, in its own words, and whether it would leave its sandbox for it.
 func reason(input json.RawMessage) (why string, outside bool) {
 	var in struct {

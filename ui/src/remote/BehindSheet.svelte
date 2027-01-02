@@ -3,6 +3,7 @@
   import { onDestroy, untrack, type Snippet } from "svelte";
   import type { Entry } from "../live/agentTypes.ts";
   import { how } from "../live/behind.ts";
+  import Coded from "../live/Coded.svelte";
   import Says from "../live/Says.svelte";
   import { took } from "../live/usage.ts";
   import { getPrinted, type RemoteEntry } from "./api.ts";
@@ -20,14 +21,14 @@
     onstop: () => void;
     onclose: () => void;
     onopen: (e: RemoteEntry) => void;
-    oneStep: Snippet<[RemoteEntry, string]>;
+    oneStep: Snippet<[RemoteEntry]>;
   } = $props();
 
   const e = $derived(entry as unknown as Entry);
   const is = $derived(how(e));
   const going = $derived(is === "working");
   const command = $derived(e.sub ? "" : e.tool!.command || e.tool!.title);
-  const name = $derived(e.sub ? e.tool!.title : "Background command");
+  const name = $derived(e.sub ? e.tool!.title : e.tool!.about || "Background command");
 
   let now = $state(Date.now());
   $effect(() => {
@@ -110,7 +111,7 @@
   </div>
 {/snippet}
 
-<MobileSheet label={name} {onclose}>
+<MobileSheet label={name} whole {onclose}>
   <div class="behind">
     <p class="how">
       <StatusDot status={is === "stopped" ? "loose" : is} label={is} />
@@ -122,7 +123,7 @@
     {#if wrong}<p class="none" role="status">{wrong}</p>{/if}
     {#if !e.sub}
       {@render box("Command", command)}
-      <pre class="mono">{command}</pre>
+      <pre class="mono"><Coded text={command} /></pre>
       {#if text}
         {@render box("Output", text)}
         <pre class="mono">{text}</pre>
@@ -137,7 +138,7 @@
           {#if x.type === "text"}<div class="words"><Says text={x.text ?? ""} /></div>
           {:else if x.sub || x.tool?.back}
             <button class="before" type="button" onclick={() => onopen(x)}>{x.tool?.command || x.tool?.title}</button>
-          {:else}{@render oneStep(x, "sub ")}{/if}
+          {:else}{@render oneStep(x)}{/if}
         {:else}<p class="none">{going ? "It begins." : "It did nothing."}</p>{/each}
       </div>
       {#if report}<p class="none">What it told {by}</p><div class="words"><Says text={report} /></div>{/if}

@@ -350,11 +350,37 @@ test("the phone app shows the same lines", () => withPhone("read", async (phone)
   await line.or(thread).first().waitFor();
   if (!(await line.count())) await thread.click();
   await line.click();
-  const step = phone.locator(".fold-steps .tool-card", { hasText: "echo hello" });
-  await step.getByRole("button", { name: /^Ran echo hello/ }).click();
-  await step.locator(".tool-part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  const sheet = phone.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Ran echo hello" }).click();
+  await sheet.locator(".part", { hasText: "Output" }).getByText("hello", { exact: true }).waitFor();
+  await sheet.getByRole("button", { name: "Back", exact: true }).click();
+  await until(() => sheet.getByRole("button", { name: "Ran echo hello" }).evaluate((n) => n === document.activeElement), "the way back leads to the same step");
+  await phone.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
   if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone.png") });
   assert.equal(await phone.getByRole("button", { name: /^Worked for / }).count() > 0, true);
+  const turns = phone.getByRole("button", { name: /^Worked for / }), before = await turns.count();
+  // A command goes by what the agent says that it is for. The command itself is behind it.
+  await say("look index.html\nsay I look at the page first.\nrun echo hi; for Greet the person\nrun exit 3; for Break something\nsay Both are done.");
+  for (const command of ["echo hi", "exit 3"]) { // the question shows the command itself
+    await win.locator(".asks").getByText(command, { exact: true }).waitFor();
+    await win.getByRole("button", { name: "Allow", exact: true }).click();
+  }
+  await win.locator(".thread > .says", { hasText: "Both are done." }).waitFor();
+  await idle();
+  await win.locator(".thread").getByRole("button", { name: /Break something/ }).waitFor();
+  await until(async () => (await turns.count()) > before, "the phone has the end of this turn");
+  await turns.last().click();
+  const all = sheet.locator("li");
+  await until(async () => (await all.count()) === 4, "its steps, and what it said between them");
+  assert.match(await all.nth(1).innerText(), /I look at the page first\./);
+  assert.match(await all.nth(2).innerText(), /^Greet the person/);
+  assert.match(await all.nth(3).innerText(), /Break something\s+Failed/);
+  await all.nth(2).getByRole("button").click();
+  await sheet.locator(".part", { hasText: "Command" }).getByText("echo hi", { exact: true }).waitFor();
+  await phone.keyboard.press("Escape");
+  await all.first().waitFor();
+  await phone.keyboard.press("Escape");
   await say("helper 60000 Look again; note It looks.\nbackground 8000 0 npm run long");
   const work = phone.getByRole("region", { name: "Background work" });
   await work.getByRole("button", { name: "2 running" }).click();

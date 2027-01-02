@@ -383,3 +383,17 @@ button:disabled {
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/* What the agent does now: a light goes over its words. */
+@media (prefers-reduced-motion: no-preference) {
+  .sweep {
+    --word: var(--ink-hi);
+    background: linear-gradient(100deg, var(--word) 42%, var(--ink-3) 50%, var(--word) 58%) 100% 0 / 260% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: sweep 2.2s linear infinite;
+  }
+  @keyframes sweep { to { background-position: 0 0; } }
+}
+@media (forced-colors: active) { .sweep { -webkit-text-fill-color: currentColor; background: none; } }

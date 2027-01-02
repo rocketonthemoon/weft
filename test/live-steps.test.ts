@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
 import { extractArtifacts } from "../ui/src/live/artifacts.ts";
-import { gave, gives, has, now, part, requests, rows, ruleWords, step, together } from "../ui/src/live/steps.ts";
+import { compacted, gave, gives, has, now, part, requests, rows, ruleWords, step, together, turn, fields } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
@@ -128,4 +128,35 @@ test("the pull requests that the agent opened", () => {
   assert.equal(titled('gh pr create --title "Say \\"hi\\"" --body x'), 'Say "hi"');
   assert.equal(titled("gh pr create -t 'Less space' -b x"), "Less space");
   assert.equal(titled("gh pr create --fill"), undefined);
+});
+
+test("a command goes by what the agent says that it is for", () => {
+  assert.deepEqual(step({ ...tool("execute").tool!, title: "ls -la", command: "ls -la", about: "List the files" }), { did: "", what: "List the files", code: false });
+  assert.equal(step({ ...tool("execute").tool!, title: "ls -la", command: "ls -la" }).what, "ls -la");
+  assert.ok(has(tool("execute", { about: "List the files" }), "list the"));
+  const run = (command: string) => step({ ...tool("execute").tool!, title: command, command }).what;
+  assert.equal(run("cd /a/b && npm test"), "npm test", "the folder is not what it does");
+  assert.equal(run("cd '/a b'; ls"), "ls");
+  assert.equal(run("cd /a"), "cd /a");
+  assert.equal(run("cd $(rm x) && ls"), "cd $(rm x) && ls", "what it runs on the way shows");
+});
+
+test("all of a turn: its steps and what was said between them, without the answer", () => {
+  const user = said("user"), a = tool("read"), talk = said("text"), b = tool("edit"), asked = { ...said("user"), midway: true }, c = tool("read"), answer = said("text");
+  const list = [user, a, { ...talk, text: "Now the edit" }, b, asked, c, { ...answer, text: "Done" }, said("user"), tool("read")];
+  assert.deepEqual(turn(list, user.id).map((e) => e.id), [a, talk, b, c].map((e) => e.id));
+  assert.deepEqual(turn(list, -1), []);
+});
+
+test("what went into a step reads one under the other", () => {
+  assert.deepEqual(fields({ ...tool("other").tool!, input: { delaySeconds: 60, file_path: "a", list: [1] } }), [["Delay seconds", "60"], ["File path", "a"], ["List", "[1]"]]);
+});
+
+test("a talk that was summed up says how large it was", () => {
+  const e = (is: string, more = {}) => ({ compact: { is, ...more } }) as Parameters<typeof compacted>[0];
+  assert.equal(compacted(e("done", { from: 372600 }), false), "Compacted conversation · from 372.6K tokens");
+  assert.equal(compacted(e("done"), false), "Compacted conversation");
+  assert.equal(compacted(e("running"), true), "Compacting the conversation");
+  assert.equal(compacted(e("running"), false), "Compacting the conversation was stopped", "weft was closed meanwhile");
+  assert.equal(compacted(e("failed", { error: "no room" }), false), "The conversation could not be compacted: no room");
 });

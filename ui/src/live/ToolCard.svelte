@@ -7,6 +7,7 @@
   import { gave, hands, helps, input, step } from "./steps.ts";
   import { took } from "./usage.ts";
   import { isDesign } from "./draw.svelte.ts";
+  import Coded from "./Coded.svelte";
   import State from "./State.svelte";
   import DiffLines from "./DiffLines.svelte";
   import Says from "./Says.svelte";
@@ -148,7 +149,7 @@
 
 {#snippet box(what: string, text: string)}
   <div class="part"><div class="of"><span>{what}</span><button class="icon" aria-label="Copy the {what.toLowerCase()}" title="Copy" onclick={() => oncopy?.(text)}><i aria-hidden="true" class="codicon codicon-copy"></i></button></div>
-    <pre class="more">{text}</pre></div>
+    <pre class="more">{#if what === "Command"}<Coded {text} />{:else}{text}{/if}</pre></div>
 {/snippet}
 
 {#snippet behind()}
@@ -246,7 +247,7 @@
           {#if !recalls && tool.kind === "edit" && tool.files?.length}<span class="did" class:now={busy}>{busy ? "Editing" : status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{tool.files.map((f) => short(f.path)).join(" ")}</span>
           {:else if read}<i aria-hidden="true" class="codicon codicon-{icon}"></i><span class="did" class:now={busy}>{it.did}</span>{#each read as f, i (i)}<button class="file" title="Open {f.path}" onclick={() => openFile(f.path, f.line)}>{short(f.path)}{f.line && f.line > 1 ? `:${f.line}` : ""}</button>{/each}
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:goes={!!onopen} class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
-          {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}
+          {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.about || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}
           {#if onopen}<button class="all" aria-label="Open {it.what}, {says}" title="Open {it.what}" onclick={onopen}></button>{/if}
           {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={() => turn("out")}></button>{/if}
         </div>

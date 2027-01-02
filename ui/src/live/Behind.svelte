@@ -30,7 +30,7 @@
   <button class="sum" aria-expanded={open} onclick={ontoggle}>
     <i aria-hidden="true" class="codicon codicon-chevron-{open ? 'down' : 'right'}"></i>
     <strong>{summary(list)}</strong>{#if asks}<State is="asks" /><span class="calls">{asks} {asks === 1 ? "asks" : "ask"} you</span>{/if}
-    {#if going.length && over.length}<small>{over.length} done</small>{/if}
+    {#if going.length && over.length}<small>{summary(over)}</small>{/if}
   </button>
   {#if open}
     <div class="groups">
@@ -40,7 +40,7 @@
           {#each g.list as w (w.key)}
             <li class:on={shown === w.key}>
               <button class="pick" aria-current={shown === w.key ? "true" : undefined} title={w.about || w.name} onclick={() => onopen(w)}>
-                <State is={marks[w.is]} /><span class="name" class:mono={w.group === "command"}>{w.name}</span>
+                <State is={marks[w.is]} /><span class="name" class:mono={w.code}>{w.name}</span>
                 {#if w.thread || w.is === "asks" || w.is === "failed" || w.is === "stopped"}<small class:calls={w.is === "asks"} class:bad={w.is === "failed"}>{says[w.is]}</small>{:else}<span class="sr">{says[w.is]}</span>{/if}
                 {#if time(w)}<small class="time">{time(w)}</small>{/if}
               </button>

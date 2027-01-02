@@ -40,7 +40,7 @@ type Entry struct {
 	shownAt int    // the same in UTF-16
 	textBuf []byte // accumulates streamed text without O(N^2) string copies
 	ID      int    `json:"id"`
-	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal
+	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal, compact
 
 	Text   string   `json:"text,omitempty"`
 	From   string   `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
@@ -66,7 +66,17 @@ type Entry struct {
 	Repair bool       `json:"repair,omitempty"`
 	Plan   []PlanItem `json:"plan,omitempty"`
 
+	Compact *Compact `json:"compact,omitempty"` // of a compact: Text is what the agent keeps
+
 	saved int // V as it was saved, and one more; 0 if it never was
+}
+
+// Compact is how the agent summed up the talk, to have room again.
+type Compact struct {
+	id    string // as the agent names it
+	From  int64  `json:"from,omitempty"` // tokens that it held before
+	Is    string `json:"is"`             // running, done, failed, stopped
+	Error string `json:"error,omitempty"`
 }
 
 func (e *Entry) text() string {
@@ -185,6 +195,7 @@ type Tool struct {
 	Weft             string          `json:"weft,omitempty"`             // the name of that tool
 	Design           string          `json:"design,omitempty"`           // the design file that it gives the person
 	Why              string          `json:"why,omitempty"`              // the reason that the agent gives
+	About            string          `json:"about,omitempty"`            // what a command is for, as the agent says it. Only to read: it can say anything
 	Outside          bool            `json:"outside,omitempty"`          // it wants to leave its sandbox for this
 	Command          string          `json:"command,omitempty"`          // what really runs, whatever the title says
 	Dir              string          `json:"dir,omitempty"`              // where, if that is not the project's own folder

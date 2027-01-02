@@ -1,9 +1,10 @@
 // How the steps of an agent are shown, and what the person allowed, in words.
 import type { Entry, Tool } from "./agentTypes.ts";
 import { memory } from "./memory.ts";
+import { many } from "./usage.ts";
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
-const a = (n: number, one: string, many = `${one}s`) => (n === 1 ? `${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` : `${n} ${many}`);
+const a = (n: number, one: string, more = `${one}s`) => (n === 1 ? `${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` : `${n} ${more}`);
 /** What weft's own tools did, while they do it, and what of their input says with what. */
 const own: Record<string, [did: string, does: string, of?: string]> = {
   page_picture: ["Took a picture of", "Taking a picture of", "page"], design_picture: ["Took a picture of", "Taking a picture of", "artboard file"], page_read: ["Read the page", "Reading the page", "page"],
@@ -49,7 +50,7 @@ export function step(t: Tool): Step {
   if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
   if (gives(t)) return say("Drew", "Drawing", gives(t));
   if (t.words) return say("", "", t.words, false);
-  if (t.back) return { did: t.back === "running" ? "Running in the background" : "Ran in the background", what: t.command || t.title, code: true };
+  if (t.back) return { did: t.about ? "In the background:" : t.back === "running" ? "Running in the background" : "Ran in the background", what: t.about || line(t.command || t.title), code: !t.about };
   if (helps(t)) return say("Subagent:", t.kind === "subagent" ? "Subagent:" : "Starting a subagent:", t.title, false);
   if (!t.weft && t.title === "SubagentHandback") return say("A subagent reported back", "A subagent reports back");
   if (loads(t)) return say("Loaded tools", "Loading tools");
@@ -58,7 +59,8 @@ export function step(t: Tool): Step {
   // What the agent calls it before it says what it is for.
   if (!t.command && /^(terminal|bash|shell)$/i.test(t.title)) return say("Ran a command", "Running a command");
   if (/^read file$/i.test(t.title)) return say("Read a file", "Reading a file");
-  if (t.kind === "execute" || t.command) return say("Ran", "Running", t.command || t.title);
+  if (t.about) return say("", "", t.about, false);
+  if (t.kind === "execute" || t.command) return say("Ran", "Running", line(t.command || t.title));
   if (t.kind === "read") return say("Read", "Reading", bare(/^read(ing)?( file)?:?\s+/i));
   if (t.kind === "search") return say("Searched", "Searching", bare(/^(grep|search(ing|ed)?|find|glob)( for)?:?\s+/i));
   if (t.kind === "fetch") return say("Read", "Reading", bare(/^(fetch(ing)?|read(ing)?|open(ing)?):?\s+/i));
@@ -75,6 +77,19 @@ export function gave(output = ""): string {
 }
 /** What the agent gave a tool, a line for each. */
 export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+
+/** The same, to be read one under the other: "Delay seconds", "60". Nothing if the step's own words say all of it. */
+export const fields = (t: Tool): [name: string, value: string][] => {
+  const all = Object.entries(t.input ?? {});
+  if (all.length < 2 && step(t).what) return [];
+  return all.map(([k, v]) => {
+    const name = k.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
+    return [name.charAt(0).toUpperCase() + name.slice(1), typeof v === "string" ? v : JSON.stringify(v)];
+  });
+};
+
+/** A command as a line of a list: where it runs is not what it does. The whole of it is one press away, and stands in every question. */
+export const line = (command: string) => command.replace(/^\s*cd\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"'`$()]+)\s*(?:&&|;|\n)\s*(?=\S)/, "");
 
 /** Several steps in a row, in one line: "Ran 3 commands, read 6 files, thought 4 times". */
 export function together(list: Entry[]): string {
@@ -120,6 +135,14 @@ export const now = (list: Entry[]) => list.findLast(works);
 /** Steps that are one line together. What failed, what asks, what changes files and what leaves the project stands by itself. */
 const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
 
+/** What a thread says of a talk that its agent summed up, to have room again. */
+export function compacted(e: Pick<Entry, "compact">, busy: boolean): string {
+  const c = e.compact!;
+  if (c.is === "done") return `Compacted conversation${c.from ? ` · from ${many(c.from)} tokens` : ""}`;
+  if (c.is === "running" && busy) return "Compacting the conversation";
+  return c.is === "failed" ? `The conversation could not be compacted${c.error ? `: ${c.error}` : ""}` : "Compacting the conversation was stopped";
+}
+
 export interface Fold { id: number; fold: Entry[] }
 /** The end of a turn, with the request that began it and all that was done for it. */
 export interface End { id: number; end: Entry; did: Entry[] }
@@ -157,6 +180,15 @@ export function rows(list: Entry[], each = false): Row[] {
 }
 
 export const lastOf = (r: Row) => ("fold" in r ? r.fold.at(-1)!.id : r.id);
+/** All of a turn, as a list to read: its steps, and what the agent said between them. Its answer at the end is no step. */
+export function turn(list: Entry[], asked: number): Entry[] {
+  const from = list.findIndex((e) => e.id === asked);
+  if (from < 0) return [];
+  const next = list.findIndex((e, i) => i > from && e.type === "user" && !e.midway);
+  const did = list.slice(from + 1, next < 0 ? undefined : next).filter((e) => e.tool || e.type === "thought" || (e.type === "text" && e.text));
+  return did.slice(0, did.findLastIndex((e) => e.type !== "text") + 1);
+}
+
 /** The rows that show: the last ones, or all from an entry on. The one that asks the person is always among them. */
 export function part(all: Row[], since: number | null, asks?: number, most = 200) {
   const from = since === null ? all.length - most : all.findIndex((r) => lastOf(r) >= since);
@@ -172,7 +204,7 @@ export function has(e: Entry, words: string): boolean {
   if (e.files?.some((f) => f.toLowerCase().includes(q))) return true;
   const t = e.tool;
   if (t) {
-    if (t.title?.toLowerCase().includes(q) || t.words?.toLowerCase().includes(q) || t.command?.toLowerCase().includes(q) || t.dir?.toLowerCase().includes(q) || t.why?.toLowerCase().includes(q) || t.output?.toLowerCase().includes(q)) return true;
+    if (t.title?.toLowerCase().includes(q) || t.words?.toLowerCase().includes(q) || t.command?.toLowerCase().includes(q) || t.dir?.toLowerCase().includes(q) || t.why?.toLowerCase().includes(q) || t.about?.toLowerCase().includes(q) || t.output?.toLowerCase().includes(q)) return true;
     if (t.files) for (const f of t.files) if (f.path.toLowerCase().includes(q)) return true;
     if (t.diffs) for (const d of t.diffs) if (d.path.toLowerCase().includes(q)) return true;
   }

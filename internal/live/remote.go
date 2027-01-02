@@ -799,6 +799,11 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			Ended: e.Ended, Waited: e.Waited, Midway: e.Midway,
 			Files: e.Files, Of: e.Of,
 		}
+		if e.Compact != nil {
+			cp := *e.Compact
+			cp.Error, _ = remote.RedactText(cp.Error, redact)
+			ev.Compact, _ = json.Marshal(cp)
+		}
 		if e.Auto == "woke" {
 			ev.Auto = e.Auto
 		}
@@ -834,6 +839,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			cp.Output, _ = remote.RedactText(cp.Output, redact)
 			cp.Words, _ = remote.RedactText(cp.Words, redact)
 			cp.Why, _ = remote.RedactText(cp.Why, redact)
+			cp.About, _ = remote.RedactText(cp.About, redact)
 			// Never expose always-allow choices in serialized tool payload either.
 			safeChoices := make([]agent.Choice, 0, len(cp.Choices))
 			for _, c := range cp.Choices {

@@ -135,6 +135,7 @@ func launch(ctx context.Context, c Config, dir string, env []string, client acp.
 			Terminal:    true,
 			// It shows subagents by themselves, and what the agent's own commands print while they run.
 			Subagents: &acp.SubagentCapabilities{},
+			Session:   &acp.ClientSessionCapabilities{Compaction: &acp.CompactionCapabilities{}},
 			Meta:      acp.Meta{"terminal_output": json.RawMessage("true"), "terminal_output_delta": json.RawMessage("true")},
 		},
 	})

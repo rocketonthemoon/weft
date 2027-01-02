@@ -242,6 +242,7 @@ export interface RemoteToolInfo {
   path?: string;
   output?: string;
   why?: string;
+  about?: string;
   outside?: boolean;
   words?: string;
   weft?: string;
@@ -268,6 +269,7 @@ export interface RemoteEntry {
   /** The subagent that did this. */
   of?: string;
   auto?: string;
+  compact?: { from?: number; is: "running" | "done" | "failed" | "stopped"; error?: string };
   plan?: { text: string; status: string }[];
   checks?: { name: string; status: string; output?: string }[];
   files?: string[];

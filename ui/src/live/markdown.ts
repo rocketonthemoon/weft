@@ -134,12 +134,45 @@ const codeTokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(
 const noHash = /^(?:[cm]?[jt]sx?|javascript|typescript|css|scss|less|pcss|html?|xml|vue|svelte|astro|go|rust|rs|java|kotlin|kt|swift|c|h|cpp|cc|hpp|cs|json|jsonc|weft)$/i;
 const noHashRe = new RegExp(codeTokenRe.source.replace("|#[^\\n]*", ""), "g");
 
+const shellPart = /"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$(?:\{[^}\n]*\}|\w+|[@#?*!$-])|\\[\s\S]|\s|[^\s"'$;&|()<>\\#]+|[\s\S]/g;
+const shellWords = new Set("if then elif else fi for in do done while until case esac function return export local set cd exit break continue source".split(" "));
+/** A command for a shell. Its words count as such only where a command begins, and # only where a word does. */
+function shell(text: string): CodeToken[] {
+  const out: CodeToken[] = [];
+  const add = (kind: CodeToken["kind"], s: string) => { const last = out.at(-1); if (kind === "plain" && last?.kind === "plain") last.text += s; else out.push({ kind, text: s }); };
+  let begins = true; // a command can begin here
+  let word = false; // within a word
+  let past = 0; // a comment goes to here
+  for (const m of text.matchAll(shellPart)) {
+    const s = m[0];
+    if (m.index < past) continue;
+    if (/^[\s;&|()]$/.test(s)) {
+      add("plain", s);
+      if (s.trim() || s === "\n") begins = true;
+      word = false;
+      continue;
+    }
+    if (s === "#" && !word) {
+      const end = text.indexOf("\n", m.index);
+      past = end < 0 ? text.length : end;
+      add("com", text.slice(m.index, past));
+      continue;
+    }
+    const key: boolean = !word && shellWords.has(s) && (begins || s === "in");
+    add(key ? "kw" : s.length > 1 && /^["']/.test(s) ? "str" : s.length > 1 && s[0] === "$" ? "type" : "plain", s);
+    begins = (key && /^(?:if|then|elif|else|do|while|until)$/.test(s)) || (begins && /^\w+=/.test(s));
+    word = true;
+  }
+  return out;
+}
+
 /** Lightweight, zero-dependency syntax tokenizer for fenced code blocks. Produces safe token spans, never HTML. */
 export function highlightCode(text: string, lang: string): CodeToken[] {
   const trimmed = lang.trim();
   if (!text || text.length > 40_000 || !trimmed || /^(text|txt|plain|log|output|diff)$/i.test(trimmed)) {
     return [{ kind: "plain", text }];
   }
+  if (/^(?:sh|bash|zsh|shell)$/i.test(trimmed)) return shell(text);
   const tokens: CodeToken[] = [];
   let at = 0;
   for (const m of text.matchAll(noHash.test(trimmed) ? noHashRe : codeTokenRe)) {

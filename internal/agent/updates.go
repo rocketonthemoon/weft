@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -156,6 +157,36 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		m.patch(t, e, acp.ToolCallUpdate{ToolCallId: x.ToolCallId, Title: x.Title, Kind: x.Kind, Status: x.Status, Content: x.Content, Locations: x.Locations, RawInput: x.RawInput}, diffs)
 		m.looked(t, e, seen)
 		m.entryChanged(t, e)
+	case u.CompactionUpdate != nil:
+		x := u.CompactionUpdate
+		e := m.compacts(t, of, string(x.CompactionId))
+		if s, ok := x.Summary.Value(); ok {
+			e.Text = ""
+			for _, b := range s {
+				e.keeps(b)
+			}
+		}
+		why, _ := x.Error.Value()
+		e.Compact.Error = short(Plain(why))
+		switch x.Status {
+		case acp.CompactionStatusInProgress:
+			e.Compact.Is = "running"
+		case acp.CompactionStatusCompleted:
+			e.Compact.Is = "done"
+		case acp.CompactionStatusFailed:
+			e.Compact.Is = "failed"
+		default:
+			e.Compact.Is = "stopped"
+		}
+		if e.Compact.Is != "running" && e.Ended == 0 {
+			e.Ended = time.Now().UnixMilli()
+		}
+		m.entryChanged(t, e)
+	case u.CompactionSummaryChunk != nil:
+		x := u.CompactionSummaryChunk
+		e := m.compacts(t, of, string(x.CompactionId))
+		e.keeps(x.Content)
+		m.entryChanged(t, e)
 	case u.Plan != nil:
 		e := t.last(of, "plan")
 		if e == nil {
@@ -168,6 +199,28 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		m.entryChanged(t, e)
 	}
 	return nil
+}
+
+// compacts finds or begins what shows that the agent sums up the talk. The caller holds m.mu.
+func (m *Manager) compacts(t *thread, of, id string) *Entry {
+	for _, e := range slices.Backward(t.entries) {
+		if e.Of == of && e.Compact != nil && e.Compact.id == id {
+			return e
+		}
+	}
+	e := &Entry{Type: "compact", Of: of, Began: time.Now().UnixMilli(), Compact: &Compact{id: id, Is: "running"}}
+	if of == "" {
+		m.hears(t, "", true)
+		e.Compact.From = t.head.Used
+	}
+	return t.add(e)
+}
+
+// keeps adds to what the agent keeps of the talk.
+func (e *Entry) keeps(b acp.ContentBlock) {
+	if b.Text != nil && len(e.Text)+len(b.Text.Text) <= mostSaid {
+		e.Text += b.Text.Text
+	}
 }
 
 const (
@@ -289,7 +342,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		defer func() {
 			x.Title, x.Kind, x.Words, x.weft, x.Files, x.Diffs, x.Output, x.Input = was.Title, was.Kind, was.Words, was.weft, was.Files, was.Diffs, was.Output, was.Input
 			x.Why, x.Outside, x.guess, x.Question, x.QuestionFallback, x.Elicitation = was.Why, was.Outside, was.guess, was.Question, was.QuestionFallback, was.Elicitation
-			x.Command, x.Dir, x.More = was.Command, was.Dir, was.More
+			x.Command, x.Dir, x.More, x.About = was.Command, was.Dir, was.More, was.About
 		}()
 	}
 	if v, ok := u.Title.Value(); ok && (x.guess == "" || Plain(v) != x.guess) {
@@ -317,6 +370,7 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		x.Input = inputOf(v)
 		if d, ok := asksFor(u); ok && x.weft == "" {
 			x.Command, x.Dir, x.More = Plain(d.words), Plain(m.folderForLocked(t, d.dir)), Plain(d.more)
+			x.About = about(v)
 		}
 	}
 	if x.Command != "" || slices.Contains([]string{"edit", "delete", "move"}, x.Kind) {
@@ -500,7 +554,7 @@ func (t *thread) behind(of, id string) *Entry {
 
 // ended says how something behind the talk ended.
 func (x *Tool) ended() string {
-	name := short(strings.SplitN(x.Title, "\n", 2)[0])
+	name := short(cmp.Or(x.About, strings.SplitN(x.Title, "\n", 2)[0]))
 	switch {
 	case x.Back == backFailed || x.Back == "" && x.Status == "failed":
 		return "Failed: " + name

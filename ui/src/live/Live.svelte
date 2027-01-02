@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nameOfTask } from "./behind.ts";
   import { glideFrom, slide, strips, TIME } from "./motion";
   import { onMount, setContext, tick, untrack } from "svelte";
   import * as core from "./api.ts";
@@ -816,7 +817,7 @@
   let taskShown = $state(0);
   const taskTabs = $derived(tasks.length ? tasks.filter((x) => x.thread === agents.open).flatMap((x) => agents.every.find((e) => e.id === x.id) ?? []) : []);
   const task = $derived(taskTabs.find((e) => e.id === taskShown));
-  const taskNames = $derived(Object.fromEntries(taskTabs.map((e) => { const name = e.sub ? e.tool!.title : (e.tool!.command || e.tool!.title).split("\n")[0]; return [`task ${e.id}`, [name, e.sub ? "hubot" : "terminal", `Close ${name}`] as [string, string, string]]; })));
+  const taskNames = $derived(Object.fromEntries(taskTabs.map((e) => { const name = nameOfTask(e); return [`task ${e.id}`, [name, e.sub ? "hubot" : "terminal", `Close ${name}`] as [string, string, string]]; })));
   function openTask(e: Entry) {
     if (!tasks.some((x) => x.thread === agents.open && x.id === e.id)) tasks = [...tasks, { thread: agents.open, id: e.id }];
     bring(`task ${e.id}`);

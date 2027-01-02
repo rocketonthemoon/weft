@@ -334,6 +334,15 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			_, _ = fmt.Sscan(rest, &in, &out, &cache)
 			used = &acp.Usage{InputTokens: in, OutputTokens: out, CachedReadTokens: &cache, TotalTokens: in + out + cache}
 			send(acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: in + out + cache, Size: 200000}})
+		case "compact": // sums up the talk, as Claude does when it runs out of room
+			at := acp.CompactionId(id)
+			send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusInProgress}})
+			if rest == "fails" {
+				send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusFailed, Error: acp.PatchSet("no room for it")}})
+				break
+			}
+			send(acp.SessionUpdate{CompactionSummaryChunk: &acp.SessionUpdateCompactionSummaryChunk{CompactionId: at, Content: acp.TextBlock("raw")}})
+			send(acp.SessionUpdate{CompactionUpdate: &acp.SessionCompactionUpdate{CompactionId: at, Status: acp.CompactionStatusCompleted, Summary: acp.PatchSet([]acp.ContentBlock{acp.TextBlock(rest)})}})
 		case "quota":
 			tellQuota(rest)
 		case "say":
@@ -499,7 +508,11 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 }
 
 func (a *Agent) run(ctx context.Context, session acp.SessionId, id acp.ToolCallId, command string, send func(acp.SessionUpdate), say func(string)) {
-	raw, _ := json.Marshal(map[string]string{"command": command})
+	in := map[string]string{"command": command}
+	if cmd, what, ok := strings.Cut(command, "; for "); ok { // says what it is for, as Claude does
+		command, in = cmd, map[string]string{"command": cmd, "description": what}
+	}
+	raw, _ := json.Marshal(in)
 	res, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: session,
 		ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(command), Kind: acp.PatchSet(acp.ToolKindExecute), RawInput: acp.PatchSet(json.RawMessage(raw))},
 		Options:  []acp.PermissionOption{{OptionId: "yes", Name: "Yes", Kind: "allow_once"}, {OptionId: "all", Name: "Yes to every command", Kind: "allow_always"}, {OptionId: "no", Name: "No", Kind: "reject_once"}}})

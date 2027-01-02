@@ -8,12 +8,18 @@
     label,
     subtitle = "",
     headerActions,
+    whole = false,
+    onback,
     onclose,
     children,
   }: {
     label: string;
     subtitle?: string;
     headerActions?: Snippet;
+    /** The label may take several lines. */
+    whole?: boolean;
+    /** From one thing back to the list that it is in. The keys and the phone's own way back do the same. */
+    onback?: () => void;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -52,18 +58,23 @@
   onclick={onBackdropClick}
   oncancel={(e) => {
     e.preventDefault();
-    onclose();
+    (onback ?? onclose)();
   }}
   onkeydown={(e) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onclose();
+      (onback ?? onclose)();
     }
   }}
 >
   <div class="sheet-body">
-    <div class="sheet-head">
+    <div class="sheet-head" class:whole>
+      {#if onback}
+        <button class="icon-btn" type="button" aria-label="Back" title="Back" onclick={onback}>
+          <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
+        </button>
+      {/if}
       <div class="sheet-title">
         <h2>{label}</h2>
         {#if subtitle}
@@ -147,6 +158,9 @@
     font-weight: 600;
     color: var(--ink-hi);
   }
+
+  .whole h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; white-space: normal; overflow-wrap: anywhere; }
+  .sheet-head:has([aria-label="Back"]) { padding-left: 2px; }
 
   .sheet-sub {
     flex: 1 1 0;
