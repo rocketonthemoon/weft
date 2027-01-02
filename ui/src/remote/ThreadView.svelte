@@ -1455,7 +1455,7 @@
     if (!composerEl) return;
     if (typeof CSS !== "undefined" && CSS.supports("field-sizing", "content")) return;
     composerEl.style.height = "auto";
-    composerEl.style.height = `${Math.min(120, Math.max(44, composerEl.scrollHeight))}px`;
+    composerEl.style.height = `${Math.min(144, Math.max(62, composerEl.scrollHeight))}px`;
   });
 
   function formatBytes(bytes: number): string {
@@ -7107,9 +7107,9 @@
   .composer-input {
     width: 100%;
     min-width: 0;
-    min-height: 36px;
-    max-height: 120px;
-    padding: 8px 12px 4px;
+    min-height: 62px;
+    max-height: 144px;
+    padding: 12px 12px 6px;
     border: 0;
     border-radius: 0;
     background: transparent;
