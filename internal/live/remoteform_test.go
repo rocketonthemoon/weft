@@ -53,7 +53,8 @@ func TestAnAnswerHoldsForTheFormItWasGivenTo(t *testing.T) {
 		}
 		return g.WordsSHA256
 	}
-	if gate("a") != gate("a") || gate("a") == gate("b") {
+	first, again, other := gate("a"), gate("a"), gate("b")
+	if first != again || first == other {
 		t.Error("the answer is not bound to the options")
 	}
 }
