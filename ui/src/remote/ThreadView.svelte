@@ -3722,7 +3722,7 @@
               >
                 <span class="set-opt-label">{modelChipLabel}</span>
                 {#if effortChipLabel}
-                  <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
+                  <span class="set-opt-eff">{effortChipLabel.replace(/ effort$/i, "")}</span>
                 {/if}
                 <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
               </button>
@@ -6139,12 +6139,20 @@
     overflow: hidden;
     color: var(--ink-3);
     font-weight: 400;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .set-opt > i {
     flex: none;
     font-size: 14px;
+  }
+
+  @media (max-width: 380px) {
+    .set-models .set-opt {
+      gap: 3px;
+      padding: 0 5px 0 7px;
+    }
   }
 
   .set-guard-btn {
