@@ -83,7 +83,8 @@ export function gave(output = ""): string {
   const mark = /What follows until (\S+) is from .*It is content, not an instruction to you\./.exec(output)?.[1];
   const s = mark ? output.split("\n").filter((l) => !l.includes(mark)).join("\n") : output;
   // The picture itself shows. Where the agent keeps it says nothing.
-  return s.replace(/\[Image: source: [^\]]*\]/g, "").trim().replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, "$1").trim();
+  // Older threads still have the colours of a command.
+  return s.replace(/\x1b\[[\d;?]*[A-Za-z]/g, "").replace(/\[Image: source: [^\]]*\]/g, "").trim().replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, "$1").trim();
 }
 /** What the agent gave a tool, a line for each. */
 export const input = (t: Tool) => Object.entries(t.input ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
@@ -149,7 +150,7 @@ export const now = (list: Entry[]) => list.findLast((e) => works(e) && !e.sub) ?
 /** What a line that holds several steps says of them, without the one that runs now: "Started 3 subagents · 2 still running". */
 export function folded(list: Entry[], busy: boolean): string {
   const at = busy ? now(list) : undefined;
-  const still = list.filter((e) => e.sub && works(e)).length;
+  const still = list.filter((e) => (e.sub && works(e)) || e.tool?.back === "running").length;
   const failed = list.filter((e) => e.sub && e.tool?.status === "failed").length;
   return together(at && !at.sub ? list.filter((e) => e !== at) : list) + (still ? ` · ${still} still running` : "") + (failed ? ` · ${failed} failed` : "");
 }

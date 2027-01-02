@@ -366,7 +366,7 @@
   /** With a mouse and keys, the focus goes on to where the person goes on. On a phone that would open the keyboard. */
   const keys = matchMedia("(hover: hover) and (pointer: fine)");
   async function focusOn(what: string) {
-    if (!keys.matches) return;
+    if (!keys.matches && /textarea/.test(what)) return;
     await tick();
     document.querySelector<HTMLElement>(what)?.focus();
   }
@@ -2721,6 +2721,7 @@
     font-size: 12px;
     color: var(--ink-3);
     line-height: 17px;
+    white-space: normal;
     overflow-wrap: anywhere; /* two folders of one name are told apart by all of it */
   }
 

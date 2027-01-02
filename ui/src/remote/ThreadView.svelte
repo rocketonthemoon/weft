@@ -1433,7 +1433,15 @@
   // The message box or the phone's keyboard takes room from it.
   $effect(() => {
     if (!streamEl || typeof ResizeObserver === "undefined") return;
-    const o = new ResizeObserver(() => follows && scrollStreamToBottom(false));
+    const o = new ResizeObserver(() => {
+      // The field that the person types in stays in sight when the keyboard comes.
+      const field = document.activeElement as HTMLElement | null;
+      if (field?.matches("input, select, textarea") && streamEl!.contains(field)) {
+        const at = field.getBoundingClientRect(), all = streamEl!.getBoundingClientRect();
+        if (at.bottom > all.bottom - 16) streamEl!.scrollTop += at.bottom - all.bottom + 16;
+        else if (at.top < all.top + 40) streamEl!.scrollTop -= all.top + 40 - at.top;
+      } else if (follows) scrollStreamToBottom(false);
+    });
     o.observe(streamEl);
     return () => o.disconnect();
   });
@@ -1922,6 +1930,7 @@
     if (gate.verb === "delete") return "May it delete this?";
     if (gate.verb === "move") return "May it move this?";
     if (gate.path) return "May it change this file?";
+    if (safeChoices(gate).allowChoices.length > 1) return `${activeAgentLabel} asks you`;
     return "May it do this?";
   }
 
@@ -1935,14 +1944,15 @@
         !/allow\s+always/i.test(c.name),
     );
     const reject = raw.find((c) => c.kind.startsWith("reject") || /reject|deny/i.test(c.name));
-    const allow = raw.find((c) => c.kind === "allow_once" || /allow\s*once|allow|proceed/i.test(c.name));
-    return { rejectChoice: reject, allowChoice: allow }; // only what the computer offers can be answered
+    const once = raw.filter((c) => c.kind === "allow_once");
+    const named = raw.find((c) => c !== reject && /allow|proceed/i.test(c.name));
+    return { rejectChoice: reject, allowChoices: once.length ? once : named ? [named] : [] }; // only what the computer offers can be answered
   }
 
   function questionOptions(gate: RemoteGate): { id: string; label: string; nonce?: string }[] {
     if (gate.choices?.length) {
       const opts = gate.choices.filter(
-        (c) => c.kind === "question_option" || c.kind === "option" || !c.kind.startsWith("reject"),
+        (c) => !c.kind.startsWith("reject") && c.kind !== "question_custom", // one's own words go into the field below
       );
       if (opts.length) return opts.map((c) => ({ id: c.id, label: c.name, nonce: c.nonce }));
     }
@@ -2201,6 +2211,14 @@
     closeComposerPopovers();
     queueMenu = id;
     void tick().then(() => enabledMenuItems(queueMenuEl)[0]?.focus());
+  }
+  /** It opens upward from the message box, and is never higher than what can be seen above that. */
+  function roomAbove(node: HTMLElement) {
+    const fit = () => (node.style.maxHeight = `${Math.max(96, node.getBoundingClientRect().bottom - (streamEl?.getBoundingClientRect().top ?? 0) + 40)}px`);
+    fit();
+    const o = new ResizeObserver(fit);
+    if (streamEl) o.observe(streamEl);
+    return { destroy: () => o.disconnect() };
   }
   function closeQueueMenu(restoreFocus = false) {
     const id = queueMenu;
@@ -2869,7 +2887,7 @@
       {:else if entry.type === "note" || entry.type === "goal"}
         <div class="on-thread note-entry">
           <span class="msg-label">{entry.type === "goal" ? "Goal" : "Note"}</span>
-          <span>{entry.text ?? ""}</span>
+          <span><Linked text={entry.text ?? ""} /></span>
         </div>
       {/if}
       {/if}
@@ -3003,7 +3021,7 @@
           {/if}
         </section>
       {:else}
-        {@const { rejectChoice, allowChoice } = safeChoices(gate)}
+        {@const { rejectChoice, allowChoices } = safeChoices(gate)}
         <section
           class="gate-card"
           class:outside={!!gate.outside}
@@ -3040,7 +3058,7 @@
             <p class="gate-meta">In <code class="mono">{gate.dir}</code></p>
           {/if}
           {#if gate.why}
-            <p class="gate-meta">{gate.why}</p>
+            <p class="gate-meta"><Linked text={gate.why} /></p>
           {/if}
 
           <div class="gate-actions">
@@ -3054,18 +3072,18 @@
                 {gate.text ? rejectChoice.name : "Reject"}
               </button>
             {/if}
-            {#if allowChoice}
+            {#each allowChoices as allowChoice (allowChoice.id)}
               <button
                 class="btn btn-primary btn-allow"
                 type="button"
                 disabled={!canApprove || busy}
                 onclick={() => handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
               >
-                {gate.text ? allowChoice.name : "Allow once"}
+                {gate.text || allowChoices.length > 1 ? allowChoice.name : "Allow once"}
               </button>
-            {/if}
+            {/each}
           </div>
-          {#if !rejectChoice && !allowChoice}<p class="gate-ro">Answer this on your computer.</p>{/if}
+          {#if !rejectChoice && !allowChoices.length}<p class="gate-ro">Answer this on your computer.</p>{/if}
 
           {#if !canApprove}
             <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
@@ -3152,7 +3170,7 @@
     {#if thread.status === "broken" && thread.problem}
       <div class="err-strip" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
-        <span>{thread.problem}</span>
+        <span><Linked text={thread.problem} /></span>
       </div>
     {/if}
   </main>
@@ -3190,7 +3208,7 @@
 
   {#if !canPrompt && queuedMessages.length}
     <ul class="waits-too" aria-label="Messages that wait">
-      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small>{q.text || "(attachment)"}</li>{/each}
+      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small><Linked text={q.text || "(attachment)"} /></li>{/each}
     </ul>
   {/if}
 
@@ -3364,7 +3382,7 @@
         {#if menuOf}
           {@const q = menuOf /* gone once the menu is closed: take what you need first */}
           <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
-          <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
+          <div bind:this={queueMenuEl} use:roomAbove use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
             {#if queueReady && isBusy && !q.kept}
               <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, true); }}>
                 <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
@@ -4217,7 +4235,8 @@
     icon={toolIcon}
     far={(e) => stepsOf(e as unknown as Entry, every as unknown as Entry[])}
     onpick={(e) => { if (e) openStep(e, steps?.line); else steps = { line: steps?.line }; }}
-    onclose={() => (steps = null)}
+    from={behindOne && stepOne ? () => (steps = null) : undefined}
+    onclose={() => { steps = null; if (behindOne && stepOne) { behindId = null; workOpen = false; } }}
     more={moreOf}
   />
 {/if}
@@ -4966,10 +4985,10 @@
     background: var(--hover-2);
   }
 
-  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: 30dvh; overflow-y: auto; }
+  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: calc(var(--app-h, 100dvh) * 0.3); overflow-y: auto; }
 
   /* It lies over the rows, which can be many, right above the message box. */
-  .queue-menu {
+  .plus-menu.queue-menu {
     right: 0;
     bottom: 0;
     left: auto;

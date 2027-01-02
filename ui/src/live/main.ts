@@ -4,14 +4,11 @@ import "./live.css";
 import "./icons.css";
 import { mount } from "svelte";
 import Live from "./Live.svelte";
-import { shell } from "./api.ts";
+import { openAway } from "./away.ts";
 
-// A link of weft's own opens in the person's browser, where they are signed in. One to an app on this computer opens in a window of weft.
-addEventListener("click", (e) => {
-  const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[target=_blank]") : null;
-  if (!a || e.defaultPrevented || a.protocol !== "https:" || !shell?.openWeb) return;
-  e.preventDefault();
-  void shell.openWeb(a.href);
+for (const press of ["click", "auxclick"] as const) addEventListener(press, (e) => {
+  const a = e.target instanceof Element && e.button < 2 ? e.target.closest<HTMLAnchorElement>("a[target=_blank]") : null;
+  if (a && !e.defaultPrevented && openAway(a.href)) e.preventDefault();
 });
 
 mount(Live, { target: document.getElementById("app")! });

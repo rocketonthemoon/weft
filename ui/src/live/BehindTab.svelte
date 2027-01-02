@@ -98,8 +98,8 @@
         {#each shown as x (x.id)}
           {#if x.type === "text"}<div class="words"><Says text={x.text ?? ""} /></div>
           {:else if x.type === "thought"}<div><button class="thought" aria-expanded={!!thoughts[x.id]} onclick={() => (thoughts[x.id] = !thoughts[x.id])}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughts[x.id] ? 'down' : 'right'}"></i></button>{#if thoughts[x.id]}<div class="thinking"><Says text={x.text ?? ""} /></div>{/if}</div>
-          {:else if x.type === "plan"}<ul class="plan">{#each x.plan ?? [] as p, i (i)}<li class={p.status}>{p.text}</li>{/each}</ul>
-          {:else if x.tool}<ToolCard tool={x.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${x.id}&idx=${i}`} bind:open={opened} began={x.began} oncopy={copy} by="{name}, a subagent," onopen={x.sub || x.tool.back ? () => onopen(x) : undefined} onanswer={(choice, custom) => { agents.act("answer", { entry: x.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }).catch(onerror); }} />
+          {:else if x.type === "plan"}<ul class="plan">{#each x.plan ?? [] as p, i (i)}<li class={p.status}><Linked text={p.text} /></li>{/each}</ul>
+          {:else if x.tool}<ToolCard tool={x.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${x.id}&idx=${i}`} at="{x.id} " bind:open={opened} began={x.began} oncopy={copy} by="{name}, a subagent," onopen={x.sub || x.tool.back ? () => onopen(x) : undefined} onanswer={(choice, custom) => { agents.act("answer", { entry: x.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }).catch(onerror); }} />
           {/if}
         {:else}<p class="none">{going ? "It begins." : "It did nothing."}</p>{/each}
       </div>
@@ -111,9 +111,9 @@
 <style>
   section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
   .top { display: flex; align-items: center; flex: none; gap: 10px; height: 48px; padding: 0 18px; }
-  h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--ink-hi); font-size: 14px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+  h2 { flex: 0 9999 auto; min-width: min(100%, 7em); margin: 0; overflow: hidden; color: var(--ink-hi); font-size: 14px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
   h2.mono { font: 600 13px/20px var(--mono); }
-  small { flex: none; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  small { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink-3); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .bad { color: var(--madder); }
   .stop { flex: none; height: 28px; margin-left: auto; padding: 0 14px; border: 1px solid var(--edge-2); border-radius: 2px; color: var(--ink-hi); }
   .stop:hover:enabled { border-color: var(--ink-hi); background: var(--hover); }

@@ -19,6 +19,12 @@
     const s = (await why?.(v).catch(() => "")) || (film ? "This film can't be played here." : "This picture can't be shown here.");
     if (v === view) no = s;
   }
+  // The connection is back.
+  $effect(() => {
+    const again = () => (no = "");
+    window.addEventListener("weft-back", again);
+    return () => window.removeEventListener("weft-back", again);
+  });
 </script>
 
 <div class="stage" class:large>

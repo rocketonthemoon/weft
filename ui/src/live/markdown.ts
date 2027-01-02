@@ -70,8 +70,8 @@ export function parseRemoteImageUrl(raw: string): { href: string; host: string }
 
 type Linked = { kind: "text"; text: string } | { kind: "link"; text: string; to: string };
 // An address in an agent's text, where one in quotes belongs to code, and one in any other text, such as what a command printed.
-const inText = /(?<![\w/="'.@-])(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\x00-\x1f\x7f]+/gi;
-const inAny = /(?<=^|[^\w/.@-]|\x1b\[[\d;]*m)(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\\\x00-\x1f\x7f]+/gi;
+const inText = /(?<![\w/="'.@-])(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`⟨。、，！？；：（）「」『』《》【】\x00-\x1f\x7f]+/gi;
+const inAny = /(?<=^|[^\w/.@-]|\x1b\[[\d;]*m)(?:https?:\/\/|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`\\⟨。、，！？；：（）「」『』《》【】\x00-\x1f\x7f]+/gi;
 
 /** Text, in which a web address can be opened. What ends the sentence, or closes the bracket around it, is not part of it. */
 function words(s: string, re = inText): Linked[] {
@@ -79,8 +79,8 @@ function words(s: string, re = inText): Linked[] {
   let at = 0;
   for (const m of s.matchAll(re)) {
     if (m[0].length > 4000) continue; // data, not an address
-    let to = m[0].replace(/[.,;:!?]+$/, "");
-    while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?]+$/, "");
+    let to = m[0].replace(/[.,;:!?*]+$/, "");
+    while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?*]+$/, "");
     const address = /^www\./i.test(to) ? `https://${to}` : to;
     if (!URL.canParse(address)) continue;
     if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
@@ -96,7 +96,7 @@ export const linked = (s: string) => words(s, inAny);
 
 export function inline(s: string): Inline[] {
   const out: Inline[] = [];
-  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(\s*(?:<([^>\s]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
   let at = 0;
   for (const m of s.matchAll(re)) {
     if (m.index > at) out.push(...words(s.slice(at, m.index)));
@@ -116,7 +116,7 @@ export function inline(s: string): Inline[] {
       } else {
         out.push({ kind: "text", text: m[0] });
       }
-    } else out.push({ kind: "link", text: m[8], to: m[9] });
+    } else out.push({ kind: "link", text: m[8], to: m[9] ?? m[10] });
     at = m.index + m[0].length;
   }
   if (at < s.length) out.push(...words(s.slice(at)));

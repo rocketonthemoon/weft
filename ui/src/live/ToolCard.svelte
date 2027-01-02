@@ -1,6 +1,6 @@
 <script lang="ts">
   // Something the agent did or wants to do: a line that says it, and what is behind it once it is opened.
-  import { getContext } from "svelte";
+  import { getContext, tick } from "svelte";
   import type { Snippet } from "svelte";
   import type { Tool } from "./agents.svelte.ts";
   import { memory } from "./memory.ts";
@@ -45,7 +45,11 @@
 
   // Open is what the person opened, or everything while they look at each step.
   const isOpen = (k: string) => open[`${at}${tool.id} ${k}`] ?? full;
-  const turn = (k: string) => (open[`${at}${tool.id} ${k}`] = !isOpen(k));
+  const turn = (k: string, e: MouseEvent) => {
+    const card = (e.currentTarget as HTMLElement).closest(".card");
+    if (!(open[`${at}${tool.id} ${k}`] = !isOpen(k))) return;
+    void tick().then(() => card?.scrollIntoView({ block: "nearest" })); // the last step of a thread opens below the edge
+  };
 
   const icons: Record<string, string> = { read: "eye", search: "search", fetch: "globe", think: "lightbulb", execute: "terminal", edit: "edit", delete: "trash", move: "arrow-right", switch_mode: "arrow-swap" };
   const own: Record<string, string> = { terminal: "terminal", git: "git-branch", web: "globe", page: "browser", canvas: "browser", agents: "hubot", thread: "hubot", comment: "comment", comments: "comment", app: "debug-restart" };
@@ -241,7 +245,7 @@
   <div class="cards">
     {#each tool.diffs ?? [] as d, i (i)}
       <div class="card plain">
-        <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={() => turn(`d${i}`)}>
+        <button class="head" aria-expanded={isOpen(`d${i}`)} title={d.path} onclick={(e) => turn(`d${i}`, e)}>
           <span class="did" class:now={busy}>{recalls && (busy || tool.status === "completed") ? it.did : busy ? "Editing" : tool.status === "completed" ? "Edited" : "Edit"}</span><span class="name mono">{short(d.path)}</span>
           {#if says && tool.status !== "completed" && !busy}<span class="says bad">{says}</span>{/if}
           <span class="plus">+{d.plus}</span>{#if d.minus}<span class="minus">−{d.minus}</span>{/if}{#if busy}<State is="working" />{/if}
@@ -257,7 +261,7 @@
           {:else}<i aria-hidden="true" class="codicon codicon-{icon}"></i>{#if it.did}<span class="did" class:now={busy}>{it.did}</span>{/if}{#if it.what}<span class="name" class:goes={!!onopen} class:mono={it.code} class:whole={isOpen("out") && !it.code} bind:this={name} bind:clientWidth={wide}>{it.what}</span>{/if}{/if}
           {#if busy}<span class="sr">{says}</span><State is="working" />{#if began && now - began >= 1000}<span class="says time">{took(Math.floor((now - began) / 1000) * 1000)}</span>{/if}{:else if went === "completed" && (it.did || tool.about || tool.kind === "edit")}<span class="sr">{says}</span>{:else if says}<span class="says" class:bad={!/completed|stopped/.test(went)}>{says}</span>{/if}
           {#if onopen}<button class="all" aria-label="Open {it.what}, {says}" title="Open {it.what}" onclick={onopen}></button>{/if}
-          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={() => turn("out")}></button>{/if}
+          {#if opens}<i aria-hidden="true" class="codicon codicon-chevron-{isOpen('out') ? 'down' : 'right'} twist"></i><button class="all" aria-expanded={isOpen("out")} aria-label="{[it.did, it.what].filter(Boolean).join(' ')} {says}" title={title} onclick={(e) => turn("out", e)}></button>{/if}
         </div>
         {#if opens && isOpen("out")}<div class="behind">{@render behind()}</div>{/if}
       </div>
@@ -308,11 +312,11 @@
   .asks { gap: 0; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); }
   .may { margin: 9px 0; }
   /* What it wants to do scrolls by itself, so that the question and its answers stay in sight. */
-  .asks { overflow-y: auto; scrollbar-width: thin; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
+  .asks { overflow-y: auto; max-height: max(150px, calc(var(--high, 100vh) - 44px)); }
   :global(.low) .asks { max-height: max(150px, calc(var(--high) - 20px)); margin-block: 6px 0; padding-block: 14px 8px; }
   :global(.low) .asks .may { margin: 0 0 6px; }
   :global(.low) .asks:has(.may:not(:empty)) .who h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(10px); }
+  :global(.low) .asks:has(.may:not(:empty)) .who { height: 0; overflow: visible; transform: translateY(3px); }
   :global(.low) .asks .may:not(:empty) { margin-left: 35px; }
   .why { margin: 0 0 8px; color: var(--ink-3); overflow-wrap: anywhere; }
   .why strong { color: var(--ink-hi); font-weight: 600; }

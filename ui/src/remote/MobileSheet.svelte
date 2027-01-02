@@ -1,5 +1,12 @@
 <script module lang="ts">
   let front = 20;
+  /** What had the focus before each sheet opened. */
+  const opener = new WeakMap<Element, HTMLElement>();
+  /** Where the focus goes back to. Of several sheets that close together, that is what opened the first. */
+  function backTo(e: HTMLElement | null | undefined) {
+    for (let d = e?.closest("dialog"); d && !d.open; d = e?.closest("dialog")) e = opener.get(d);
+    return e?.isConnected ? e : undefined;
+  }
 </script>
 
 <script lang="ts">
@@ -96,6 +103,8 @@
 
   const setup = (node: HTMLDialogElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
+    if (before) opener.set(node, before);
+    node.classList.toggle("again", !!document.querySelector("dialog.sheet:modal")); // the page is dark already
     if (node.matches(":popover-open")) node.hidePopover();
     node.removeAttribute("popover");
     if (beside) node.show();
@@ -110,12 +119,12 @@
       offBack?.();
       off();
       node.close();
-      if (!node.isConnected) { if (before?.isConnected) before.focus(); return; }
+      if (!node.isConnected) { backTo(before)?.focus(); return; }
       // It slides away over the rest, which can be used already.
       node.inert = true;
       node.setAttribute("popover", "manual");
       node.showPopover?.();
-      if (before?.isConnected) before.focus();
+      backTo(before)?.focus();
     };
   });
 
@@ -191,6 +200,7 @@
     background: var(--scrim);
   }
 
+  .sheet:global(.again)::backdrop { background: color-mix(in srgb, var(--scrim) 35%, transparent); }
   @media (prefers-reduced-motion: no-preference) {
     .sheet::backdrop { animation: shade 0.22s ease-out; }
     .sheet:global(.going)::backdrop { animation: shade 0.22s ease-in reverse both; }

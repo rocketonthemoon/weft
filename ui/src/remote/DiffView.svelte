@@ -17,7 +17,7 @@
 
 <script lang="ts">
   // What a thread changed, file under file, and a picture of weft's window.
-  import { onDestroy, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { highlightCode } from "../live/markdown.ts";
   import { find, langOf, nameOf, parts } from "./changes.ts";
   import MobileSheet from "./MobileSheet.svelte";
@@ -66,6 +66,9 @@
   let choosing = $state(false);
   let more = $state(false);
   const heads: Record<string, HTMLElement> = {};
+  let bar: HTMLElement | undefined = $state();
+  // Who opened it with the keys goes on in it.
+  onMount(() => { if (!document.activeElement?.matches("input, textarea, select")) bar?.querySelector<HTMLElement>('[aria-label="Close"], [aria-label="Back to thread"]')?.focus({ preventScroll: true }); });
   let shotUrl = $state("");
   let shotLoading = $state(false);
   let shotError = $state("");
@@ -204,7 +207,7 @@
 </script>
 
 <div class="diff-view">
-  <header class="top-bar">
+  <header class="top-bar" bind:this={bar}>
     {#if !beside}
       <button class="icon-btn" type="button" aria-label="Back to thread" onclick={onback}>
         <i aria-hidden="true" class="codicon codicon-arrow-left"></i>

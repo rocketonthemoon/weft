@@ -1,7 +1,7 @@
 // One terminal for each process. They live outside of the components, so that output is kept while none is shown.
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { shell } from "./api.ts";
+import { openAway } from "./away.ts";
 import { fontName, usual, type Values } from "./settings.ts";
 
 interface Entry { term: Terminal; fit: FitAddon }
@@ -37,13 +37,11 @@ function keys(e: KeyboardEvent, term: Terminal) {
   return true;
 }
 
-/** A link opens in the person's own browser, where they are signed in: some sign-in pages refuse to work elsewhere. */
 function follow(e: MouseEvent, address: string) {
   if (e.button) return;
   const url = URL.parse(address);
   if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return;
-  if (shell?.openWeb && url.protocol === "https:") shell.openWeb(url.href);
-  else window.open(url.href, "_blank", "noopener");
+  if (!openAway(url.href)) window.open(url.href, "_blank", "noopener");
 }
 
 const looks = (v: Values) => ({ fontSize: v["terminal.fontSize"], fontFamily: `${fontName(v["terminal.fontFamily"])}"JetBrains Mono Variable", Menlo, Monaco, Consolas, "Courier New", monospace`, cursorBlink: v["terminal.cursorBlink"], scrollback: v["terminal.scrollback"] });

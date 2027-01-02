@@ -103,7 +103,7 @@
   $effect(() => { void agents.open; openThought = {}; edits = false; workChoice = null; stopping = new Set(); allowEditsTurn = null; autoAnswered.clear(); plan = null; menu = ""; words = ""; wrong = false; });
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   let room = $state(0);
-  const low = $derived(room > 0 && room < 560); // then what lies between the thread and the message is as small as it can be
+  const low = $derived(room > 0 && room < 640); // then what lies between the thread and the message is as small as it can be
   let line = $state(false); // all that waits to be sent shows
   $effect(() => { void agents.question?.id; untrack(() => { if (agents.question) plan = null; }); }); // what it asks is not covered
   /** What weft asked of the agent by itself, in words for the person. */
@@ -600,7 +600,7 @@
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
             {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>
         {:else if e.type === "plan"}
-          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span><span>{p.text}</span></li>{/each}</ul>
+          <ul class="steps">{#each e.plan ?? [] as p, i (i)}<li class={p.status}><span class="how">{#if p.status === "completed"}<State is="done" />{:else if p.status === "in_progress"}<State is="working" />{/if}</span><span><Linked text={p.text} /></span></li>{/each}</ul>
         {:else if e.type === "checks"}
           <ChecksCard entry={e} busy={agents.busy || agents.checking} latest={e.id === agents.entries.at(-1)?.id} by={t ? agentName(t.agent) : "the agent"} onrepair={() => act("repair", { entry: e.id })} oncheck={() => act("check")} onrun={() => onchecks(true)} />
         {:else if e.type === "goal"}<div class="reached"><State is={e.unsure ? "loose" : "done"} /><span>{e.text}{#if e.unsure && !checks?.list.some((c) => c.on)}{" "}<button class="link" onclick={() => onchecks(true)}>Choose checks</button>{/if}</span></div>
@@ -609,7 +609,7 @@
           {#if e.text && e.compact?.is === "done" && thoughtOpen(e.id)}<div class="thinking"><Says text={e.text} /></div>{/if}
         {:else if e.tool?.weft === "goal" && !agents.details}<!-- what it said of the goal stands there already -->
         {:else if e.tool}
-          <ToolCard tool={e.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${e.id}&idx=${i}`} full={agents.details} bind:open={opened} {at} began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
+          <ToolCard tool={e.tool} handed={(i) => `/live/handed?project=${agents.project}&thread=${encodeURIComponent(agents.open)}&entry=${e.id}&idx=${i}`} full={agents.details} bind:open={opened} at="{at}{e.id} " began={e.began} oncopy={copy} by={asker(e)} onopen={e.sub || e.tool.back ? () => onbehind(e) : undefined} onanswer={async (choice, custom, values) => { if (values !== undefined) { await agents.act("answer", { entry: e.id, choice, values }); focus(); return; } act("answer", { entry: e.id, choice, ...(custom ? { instead: { text: custom, images: [], about: null, marks: [], files: [] } } : {}) }); focus(); }} onallowturn={(choice) => { allowEditsTurn = currentTurnId; autoAnswered.add(e.id); act("answer", { entry: e.id, choice }); focus(); }} />
           {@const idea = gives(e.tool)}
           {#if idea && !at && given.get(idea) === e.id}{@render ideas(idea)}{/if}
         {:else}<p class="note"><Linked text={e.text ?? ""} /></p>{/if}
@@ -690,7 +690,7 @@
         {#if "fold" in e}
           {@const live = agents.busy ? now(e.fold) : undefined}
           <!-- A step that the person opened stays in sight when the next one makes it one of several. -->
-          {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.tool.id} out`])}
+          {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.id} ${x.tool.id} out`])}
           <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !live.sub && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{folded(e.fold, false)}{#if !shows && e.fold.some((x) => x.sub && how(x) === "working")}<State is="working" />{/if}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
             {#if shows}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>
             {:else}{@const saw = e.fold.flatMap((x) => (x.tool?.images ?? []).map((p, i) => ({ p, i, x })))}
@@ -734,7 +734,7 @@
             </div>
           </div>
         {/if}
-      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span>{t.problem}</span>
+      {:else if t?.status === "broken"}<div class="trouble" role="alert"><strong>{agentName(t.agent)} has a problem</strong><span><Linked text={t.problem ?? ""} /></span>
           <div class="chips">
             {#if last}<button class="choose" onclick={() => sendAgain(last, false)}>Send again</button>{/if}
             {#if /\b(rate[- ]?limit|quota|429|too many requests)\b/i.test(t.problem ?? "")}<button class="choose" onclick={() => usage()}>Check usage</button>{/if}
@@ -743,7 +743,7 @@
           </div></div>
       {:else if t?.status === "signin"}
         {@const authUrl = safeSignInUrl(t.signInUrl)}
-        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span>{t.problem}</span>{/if}
+        <div class="trouble calls" role="status"><strong>{agentName(t.agent)} wants you to sign in{#if authUrl}<small class="auth-badge" title="Sign-in URL was detected automatically">Auto-detected</small>{/if}</strong>{#if t.problem}<span><Linked text={t.problem} /></span>{/if}
           {#if authUrl}<button class="go" onclick={() => shell?.openWeb?.(authUrl).catch(onerror)}>Open sign-in page</button>{/if}
           {#each t.ways ?? [] as w (w.id)}<button class="go" title={w.about} onclick={() => act("signin", { way: w.id })}>{signIn(w.name)}</button>{#if w.about}<span>{w.about}</span>{/if}{/each}
           {#if !t.ways?.length && !authUrl}<span>No sign-in link was provided. Sign in using the terminal below, then retry.</span>{/if}
@@ -753,12 +753,12 @@
           </div>
           {#if agents.entries.at(-1)?.type === "user"}<span>Your message is sent after that.</span>{/if}
         </div>
-      {:else if t?.problem}<p class="note" role="alert">{t.problem}</p>
+      {:else if t?.problem}<p class="note" role="alert"><Linked text={t.problem} /></p>
       {:else if !agents.agent}
         {@render which()}
       {:else if agents.reading}{:else if !agents.entries.length}<p class="note">{design ? "Say what you want drawn or changed. To show a part of the design, choose it and press Ask agent." : pages.length ? "Say what you want changed. To show it, press Comment below the pages and click it, or drag over an area." : "Say what you want changed or made. Type @ to attach files, / for commands."}{#if lately}<span class="last">Last time: <button class="lately" title="Open this thread" onclick={() => show(lately.id)}>{lately.title}</button></span>{/if}</p>
       {/if}
-      {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert">{t.problem}</p>{/if}
+      {#if t?.problem && !t.signing && (t.status === "starting" || t.status === "working" || t.stopping)}<p class="note" role="alert"><Linked text={t.problem} /></p>{/if}
       {#if quickChoices}
         <div class="quick-q" role="group" aria-label="Quick replies">
           <div class="quick-head"><State is="asks" /><span>Choose an option to reply</span></div>
@@ -829,7 +829,7 @@
           {@const pileText = waitsSignIn && !over ? `${n - kept} sent once you sign in${kept ? `, ${kept} not sent` : ""}` : `${over ? n : n - kept} ${over ? "not sent" : "waiting"}${kept && !over ? `, ${kept} not sent` : ""}`}
           <div class="queued pile" class:three={n > 2} class:line>
             <button class="what" aria-expanded={line} aria-label={over ? `${n} messages not sent` : waitsSignIn ? pileText : `${n} messages wait`} title={line ? "Show them as one" : "Show each"} onclick={() => (line = !line)}>{#if !line}<span>{parts(top.text)[0]}</span>{/if}<small><span class="say">{pileText}</span><i aria-hidden="true" class="codicon codicon-chevron-{line ? 'down' : 'up'}"></i></small></button>
-            {#if ready}<button class="choose" aria-label={agents.busy && !over && !line ? "Send all now" : "Send all"} title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping || busyQueueAll} onclick={() => queueAct({ send: true })}>{line ? "Send all" : agents.busy && !over ? "Send now" : "Send"}</button>{/if}
+            {#if ready}<button class="choose" aria-label={agents.busy && !over && !line ? "Send all now" : "Send all"} title={agents.busy && !over ? "Stops the agent, and sends all" : "Sends all"} disabled={t.stopping || busyQueueAll} onclick={() => queueAct({ send: true })}>Send all</button>{/if}
             {#if !line && !top.given && !top.from}<button class="icon" aria-label="Edit" title="Edit this one" disabled={!!busyQueue[top.id] || busyQueueAll} onclick={() => take(top.id)}><i aria-hidden="true" class="codicon codicon-edit"></i></button>{/if}
           </div>
         {:else if kept}<div class="of"><span>Not sent, as the agent stopped</span></div>{/if}
@@ -980,7 +980,7 @@
   .sources li { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .sources a { min-width: 0; overflow: hidden; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-overflow: ellipsis; white-space: nowrap; }
   .sources a:hover { color: var(--ink-hi); }
-  .sources small { flex: none; }
+  .sources small { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thinking { margin: 6px 0 0; color: var(--ink-3); }
   .steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 8px 0 18px; list-style: none; }
   .steps li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-3); }

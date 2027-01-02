@@ -835,7 +835,8 @@
   let viewShown = $state("");
   const viewing = $derived(views.find((v) => v.id === viewShown));
   const viewNames = $derived(Object.fromEntries(views.map(({ id, view: v }) => [`view ${id}`, [v.name, v.type.startsWith("video/") ? "play" : "file-media", `Close ${v.name}`] as [string, string, string]])));
-  $effect(() => { void project?.id; views = []; viewShown = ""; });
+  const inThis = $derived(project?.id);
+  $effect(() => { void inThis; views = []; viewShown = ""; });
   function openView(v: View) {
     const id = v.path ? inProject(v.path) || v.path : "picture";
     views = views.some((x) => x.id === id) ? views.map((x) => (x.id === id ? { id, view: v } : x)) : [...views, { id, view: v }];
@@ -917,10 +918,17 @@
   const least = { left: 183, right: 260, bottom: 100 };
   const between = (n: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), n));
   let homeLeft = $state(false); // Home has the whole window, until the person opens a view there
-  const leftShown = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
+  // With very large text there is no room for both side panes: the one that the person wanted last stays.
+  const tight = $derived(wide < 53 + least.left + least.right + 200);
+  let wanted = $state<"left" | "right">("right");
+  // Who types in a pane keeps it.
+  $effect.pre(() => { if (tight) untrack(() => { const at = document.activeElement; if (at?.closest(".right")) wanted = "right"; else if (at?.closest(".weft > aside")) wanted = "left"; }); });
+  const leftOut = $derived(project || canvas.artboards.length ? !sizes.leftShut : homeLeft);
+  const agentOut = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
+  const leftShown = $derived(leftOut && !(tight && agentOut && wanted === "right"));
   $effect(() => { if (!home) homeLeft = false; });
   // In a narrow window the pages come first, until the person wants the agent there. Larger text makes no window narrow: it would take the pane away from who types in it.
-  const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
+  const agentShown = $derived(agentOut && !(tight && leftOut && wanted === "left"));
   const terminalShown = $derived(panel && processes.length > 0);
   // The threads stand beside the one that is open, and the right pane grows by them. Without room for that they are a menu.
   const LIST = 236;
@@ -992,7 +1000,8 @@
   function showPane(p: "left" | "right" | "bottom", shown: boolean) {
     if (p === "bottom") { useTerminal(shown); return keepLayout(); }
     if (p === "left" && home) return void (homeLeft = shown);
-    if (p === "right" ? agentShown === shown : sizes.leftShut === !shown) return;
+    if (shown) wanted = p;
+    if ((p === "right" ? agentShown : leftShown) === shown) return;
     sizes[`${p}Shut`] = !shown;
     if (p === "right") sizes.rightSet = true;
     keepLayout();
@@ -1600,7 +1609,7 @@
   function toPart(by: number) {
     const parts: [string, string][] = [
       [".weft > nav, .weft > aside", '[aria-current], [aria-selected="true"], input, button, [tabindex="0"]'],
-      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button' : draw.path ? '.design button:not([tabindex="-1"]), .tab.on .name, [role=tab]' : '.start textarea, .empty button, .tab.on .name, .tab .name, [role=tab]'],
+      ["main", covered ? '.web input, .settings input[type=search], .monaco-editor textarea, .monaco-editor [role=textbox], .over button, .over a, .over [tabindex="0"], .tab.on .name' : draw.path ? '.design button:not([tabindex="-1"]), .tab.on .name, [role=tab]' : '.start textarea, .empty button, .tab.on .name, .tab .name, [role=tab]'],
       ['section[aria-label="Terminal"]', ".term textarea, button"],
       [".right", ".part:not(.away) textarea, .part:not(.away) :is(input, button)"],
     ];

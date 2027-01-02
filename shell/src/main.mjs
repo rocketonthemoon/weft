@@ -1051,7 +1051,7 @@ ipcMain.handle("web", async (e, what, id, m) => {
 ipcMain.handle("front", (e) => { if (fromWeft(e)) toFront(); });
 // Opens a page of the web in the person's browser.
 ipcMain.handle("open-web", (e, address) => {
-  if (fromWeft(e) && typeof address === "string" && URL.parse(address)?.protocol === "https:") return shell.openExternal(address);
+  if (fromWeft(e) && typeof address === "string" && /^https?:$/.test(URL.parse(address)?.protocol)) return shell.openExternal(address);
 });
 
 // For a sharp picture weft shows a part of a page larger for a moment. The person is not to see that: until it is over, a

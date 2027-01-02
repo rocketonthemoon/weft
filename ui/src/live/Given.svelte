@@ -1,5 +1,6 @@
 <script lang="ts">
   // What an agent hands over: pictures as they are, a film or another file as a card.
+  import Linked from "./Linked.svelte";
   import { about, caption, fileOf, kindOf, named, seems, type About, type View } from "./given.ts";
   import type { Tool } from "./agentTypes.ts";
 
@@ -17,9 +18,17 @@
   type One = { path: string; url: string; a?: About; no?: string };
   const list = $derived((tool.files ?? []).map((f, i): One => ({ path: f.path, url: at(i) })));
   let known = $state.raw<Record<string, { a?: About; no?: string }>>({});
+  let tries = $state(0); // what could not be had is asked for again when the connection is back
+  let missed = false;
   $effect(() => {
+    const again = () => { if (missed) { missed = false; known = {}; tries++; } };
+    window.addEventListener("weft-back", again);
+    return () => window.removeEventListener("weft-back", again);
+  });
+  $effect(() => {
+    void tries;
     let over = false;
-    for (const { url } of list) about(url).then((a) => over || (known = { ...known, [url]: { a } }), (e) => over || (known = { ...known, [url]: { no: e.message } }));
+    for (const { url } of list) about(url).then((a) => over || (known = { ...known, [url]: { a } }), (e) => { missed = true; if (!over) known = { ...known, [url]: { no: e.message } }; });
     return () => (over = true);
   });
   const all = $derived(list.map((f) => ({ ...f, ...known[f.url] })));
@@ -41,12 +50,12 @@
 </script>
 
 <div class="given">
-  {#if says}<p>{says}</p>{/if}
+  {#if says}<p><Linked text={says} /></p>{/if}
   {#if pictures.length}
     <div class="pictures" class:many={pictures.length > 1}>
       {#each pictures as f (f.url)}
         <button class="file picture" type="button" aria-label="Open {named(f.path)}" title={f.path} onclick={(e) => open(f, e)}>
-          {#if f.a}<img class="thumb" src={f.url} alt={named(f.path)} onerror={() => (known = { ...known, [f.url]: { no: "It could not be shown." } })} />{/if}
+          {#if f.a}<img class="thumb" src={f.url} alt={named(f.path)} onerror={() => { missed = true; known = { ...known, [f.url]: { no: "It could not be shown." } }; }} />{/if}
         </button>
       {/each}
     </div>
@@ -55,7 +64,7 @@
     {@const film = type(f).startsWith("video/")}
     <div class="file card" class:no={!!f.no}>
       <span class="thumb">
-        {#if film && f.a}<!-- svelte-ignore a11y_media_has_caption --><video src="{f.url}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video><i aria-hidden="true" class="codicon codicon-play"></i>
+        {#if film && f.a}<!-- svelte-ignore a11y_media_has_caption -->{#key tries}<video src="{f.url}#t=0.1" onerror={() => (missed = true)} preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>{/key}<i aria-hidden="true" class="codicon codicon-play"></i>
         {:else}<i aria-hidden="true" class="codicon codicon-{film ? 'play' : seems(f.path) ? 'file-media' : 'file-text'}"></i>{/if}
       </span>
       <span class="words"><span class="name">{named(f.path)}</span><small>{f.no ?? kindOf(f.path, f.a?.size)}</small></span>

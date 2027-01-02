@@ -7,14 +7,14 @@
   import { memory } from "../live/memory.ts";
   import Says from "../live/Says.svelte";
   import { sought, sources } from "../live/sources.ts";
-  import { fields, gave, step } from "../live/steps.ts";
+  import { fields, gave, hands, step } from "../live/steps.ts";
   import Sources from "./Sources.svelte";
   import { took } from "../live/usage.ts";
   import type { RemoteEntry } from "./api.ts";
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  let { label, list, one, working, icon, far, onpick, onclose, more }: {
+  let { label, list, one, working, icon, far, onpick, from, onclose, more }: {
     label: string;
     /** Undefined if a step was opened right from the thread. */
     list?: RemoteEntry[];
@@ -24,6 +24,8 @@
     /** How much a subagent did so far. */
     far: (e: RemoteEntry) => string;
     onpick: (e?: RemoteEntry) => void;
+    /** Back to what it was opened from, when that is no list of steps. */
+    from?: () => void;
     onclose: () => void;
     /** Its files, changes and pictures. */
     more: Snippet<[RemoteEntry]>;
@@ -65,7 +67,7 @@
 
   const t = $derived(one?.tool as unknown as Tool | undefined);
   const command = $derived(t && (t.kind === "execute" || t.command) ? t.command || t.title : "");
-  const gives = $derived(t && !command ? fields(t) : []);
+  const gives = $derived(t && !command && !hands(t as unknown as Tool) ? fields(t) : []); // what was handed over stands there itself
   const output = $derived(gave(t?.output));
   const found = $derived(t && sought(t) ? sources([{ tool: t }]) : []);
   // Of a search, what was asked and the pages it found. All that the agent gave and got is one press away.
@@ -117,7 +119,7 @@
   </div>
 {/snippet}
 
-<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${t && sought(t) ? "" : head.what || head.sub}`.trim() : label} whole side at={one?.id ?? label} {onclose} onback={one && list ? () => void back() : undefined}>
+<MobileSheet label={one?.type === "text" ? "The agent said" : one?.type === "compact" ? "What the agent keeps" : head ? `${head.did} ${t && sought(t) ? "" : head.what || head.sub}`.trim() : label} whole side at={one?.id ?? label} {onclose} onback={one && list ? () => void back() : from}>
   {#if one}
     <div class="one">
       {#if how}<p class="how"><StatusDot status={how.dot} label="" /><span class:bad={how.dot === "failed"}>{how.says}</span></p>{/if}
@@ -125,14 +127,15 @@
       {#if t}
         {#if command}{@render box("Command", command)}{/if}
         {#if t.dir}<p class="none">In the folder <span class="mono">{t.dir}</span></p>{/if}
-        {#if t.why}<p class="none">{t.why}</p>{/if}
+        {#if t.why}<p class="none"><Linked text={t.why} /></p>{/if}
         {@render more(one)}
         {#if brief}
           <div class="part"><div class="of"><span>Request</span></div><p class="asked"><Linked text={sought(t)} /></p></div>
-          <div class="part"><div class="of"><span>Response</span><button class="all" type="button" onclick={() => (all = true)}>Show all</button></div><Sources list={found} /></div>
+          <div class="part"><div class="of"><span>Response</span></div><Sources list={found} /></div>
         {:else if gives.length}
           <dl>{#each gives as [k, v], i (i)}<div><dt>{k}</dt><dd><Linked text={String(v)} /></dd></div>{/each}</dl>
         {/if}
+        {#if found.length}<button class="all" type="button" aria-expanded={all} onclick={() => (all = !all)}>{all ? "Show less" : "Show all"}</button>{/if}
         {#if brief}{:else if output}{@render box("Output", output)}{:else if !busy(one) && !t.output && !one.tool?.pictures && !t.diffs?.length}<p class="none">It gave no output.</p>{/if}
       {/if}
       {#if copied === "no"}<p class="none" role="status">Could not copy.</p>{/if}

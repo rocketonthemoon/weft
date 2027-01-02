@@ -282,6 +282,8 @@ func (c *siteIcons) of(ctx context.Context, host string) ([]byte, string, error)
 	select {
 	case <-it.done:
 		return it.data, it.kind, nil
+	case <-time.After(3 * time.Second): // it comes the next time that it is asked for
+		return nil, "", nil
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}

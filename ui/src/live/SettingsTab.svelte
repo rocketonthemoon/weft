@@ -28,7 +28,8 @@
     ["keys", "Keyboard shortcuts", "keyboard"], ["agents", "Agents", "sparkle"], ...(project ? [["access", "What agents can do", "shield"] as [Part, string, string]] : []), ["web", names.web, "globe"],
     ["files", names.files, "history"], ["notifications", names.notifications, "bell"], ["remote", "Remote", "device-mobile"], ["updates", names.updates, "cloud-download"]]);
   let parted: HTMLElement | undefined = $state(); // in a narrow window its parts are in a row, which scrolls
-  $effect(() => { void at; tick().then(() => parted?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
+  let partsWide = $state(0);
+  $effect(() => { void [at, partsWide]; tick().then(() => parted?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
   const at = $derived<Part>(parts.some(([p]) => p === part) ? part : "look");
 
   // Finding one
@@ -222,7 +223,7 @@
     <div class="file" {@attach code}></div>
   {:else}
     <div class="two">
-      <nav aria-label="Parts of the settings" bind:this={parted}>
+      <nav aria-label="Parts of the settings" bind:this={parted} bind:clientWidth={partsWide}>
         {#each parts as [p, name, icon] (p)}<button class:on={!asked.length && at === p} aria-current={!asked.length && at === p ? "true" : undefined} onclick={() => { query = ""; part = p; }}><i aria-hidden="true" class="codicon codicon-{icon}"></i><span title={name}>{name}</span>{#if p === "updates" && newer}<b title="Version {newer} is there">1</b>{:else if p === "remote" && remote.badge}<b class="{remote.badge.kind}" class:dot={remote.badge.dot} title={remote.badge.title}>{#if remote.badge.dot}<span class="sr">{remote.badge.title}</span>{:else}{remote.badge.text}{/if}</b>{/if}</button>{/each}
       </nav>
       <div class="scroll" use:place={asked.length ? "" : `settings ${at}`}>{#key asked.length ? "" : at}<div class="page" class:broad={asked.length || at === "keys"}>

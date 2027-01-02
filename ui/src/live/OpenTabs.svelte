@@ -180,7 +180,7 @@
 {/if}
 
 <style>
-  .files { display: flex; flex: none; gap: 3px; height: 40px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--seam-across) 0 29px / 100% 13px no-repeat; isolation: isolate; }
+  .files { container-type: inline-size; display: flex; flex: none; gap: 3px; height: 40px; min-width: 0; overflow-x: auto; scrollbar-width: none; background: var(--seam-across) 0 29px / 100% 13px no-repeat; isolation: isolate; }
   .tab { position: relative; display: flex; align-items: center; flex: none; height: 31px; color: var(--ink-3); }
   .first { position: sticky; left: 0; z-index: 3; }
   .first:not(.on)::before { position: absolute; inset: 0; z-index: 0; background: var(--panel); content: ""; } /* the way back is always there */
@@ -196,7 +196,8 @@
   .tab.drop-right::after { right: -2px; }
   .name { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 14px; white-space: nowrap; }
 
-  .name span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .tab:not(.first) .name span { max-width: clamp(56px, calc(100cqw - 190px), 220px); } /* beside the way back to the canvas, a name and its × always fit */
+  .name span { overflow: hidden; text-overflow: ellipsis; }
   .name i { flex: none; font-size: 16px; }
 
   .gone { text-decoration: line-through; }

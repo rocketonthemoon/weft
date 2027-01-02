@@ -588,7 +588,7 @@ func (t *terminal) text() (string, bool) {
 func (t *terminal) shown() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return end(t.last(maxShown + 1))
+	return end(term.Plain([]byte(t.last(maxShown + 1))))
 }
 
 func (t *terminal) last(n int) string {

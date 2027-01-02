@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/rocketonthemoon/weft/internal/term"
 )
 
 const maxShown = 64 << 10 // of a command's output in the thread
@@ -434,11 +436,11 @@ func (m *Manager) patch(t *thread, e *Entry, u acp.ToolCallUpdate, diffs []Diff)
 		if x.Kind == "switch_mode" && len(x.Output) > maxShown { // a plan is read from its start
 			x.Output = strings.ToValidUTF8(x.Output[:maxShown], "") + "\n\n…"
 		} else {
-			x.Output = end(x.Output)
+			x.Output = end(term.Plain([]byte(x.Output)))
 		}
 	}
-	if term := t.terminals[x.Terminal]; term != nil {
-		x.Output = term.shown()
+	if of := t.terminals[x.Terminal]; of != nil {
+		x.Output = of.shown()
 	}
 	for _, d := range x.Diffs {
 		m.touch(t, false, d.Path)

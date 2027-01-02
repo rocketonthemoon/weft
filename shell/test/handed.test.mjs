@@ -214,7 +214,7 @@ test("a search of the web, and the pages that the answer stands on", async () =>
   await win.locator(".thread").getByText("tides of Split", { exact: true }).first().waitFor();
   const has = (x) => x.locator("li").evaluateAll((l) => l.map((li) => !!li.querySelector("img")?.naturalWidth && !li.querySelector(".codicon-globe")));
   await until(async () => `${await has(list)}` === "true,false", "one logo, and a globe for the other");
-  assert.equal(await here.locator("b.there").count(), 1);
+  await until(async () => (await here.locator("b").count()) === 1, "its logo is on the button");
   assert.equal(await here.locator(".codicon-globe").count(), 0);
   await shoot("sources-window");
   // A link opens in the person's own browser.
@@ -274,4 +274,75 @@ test("a web address can be opened wherever it is in the text", async () => {
   }
   await shoot("links-window");
   await shoot("links-phone", phone);
+});
+
+const sayTo = async (text) => { await win.locator(".composer textarea").fill(text); await win.locator(".composer textarea").press("Enter"); };
+
+test("a picture's tab stays when a terminal opens, and a long name keeps its ×", async () => {
+  await win.getByRole("button", { name: "Open Front", exact: true }).first().click();
+  await viewer(win, "Front").waitFor();
+  const pane = win.getByRole("region", { name: "Terminal" }), toggle = win.getByRole("contentinfo").getByRole("button", { name: "Terminal" });
+  if (!await pane.count()) await toggle.click(); // the app's own can still be open
+  await pane.getByRole("button", { name: /New terminal/ }).click();
+  await pane.locator(".term textarea").first().waitFor({ state: "attached" });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await viewer(win, "Front").count(), 1);
+  await shoot("terminal-keeps-tab");
+  await win.getByRole("button", { name: "Close Front", exact: true }).click();
+  await toggle.click();
+});
+
+test("on the phone each answer to a question can be chosen, and what is typed in stays above the keyboard", async () => {
+  const at = new URL(phone.url()).origin;
+  const size = (w, h) => weft.evaluate(({ BrowserWindow }, [at, w, h]) => BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().startsWith(at)).setContentSize(w, h), [at, w, h]);
+  // An iPhone's keyboard lies over the page.
+  const keyboard = (k) => phone.evaluate((k) => { const v = visualViewport; if (k) Object.defineProperty(v, "height", { configurable: true, get: () => innerHeight - k }); else delete v.height; v.dispatchEvent(new Event("resize")); }, k);
+  const inside = async (l, k) => { const b = await l.boundingBox(); return b.y >= 0 && b.y + b.height <= 740 - k + 1; };
+  await win.evaluate(async () => {
+    const { devices } = await (await fetch("/live/remote/status")).json();
+    await fetch("/live/remote/device/scope", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: devices[0].id, scope: "prompt" }) });
+  });
+  await size(360, 740);
+  await until(() => phone.evaluate(() => innerWidth === 360), "the page is narrow");
+  await sayTo("choose");
+  const card = phone.locator(".gate-card").last();
+  await card.getByRole("button", { name: "Left", exact: true }).waitFor();
+  await shoot("choose-phone", phone);
+  await card.getByRole("button", { name: "Right", exact: true }).click();
+  await phone.locator("main").getByText("r", { exact: true }).waitFor();
+
+  await sayTo("elicit form");
+  const field = card.getByLabel(/service/i).first();
+  await field.focus();
+  await keyboard(300);
+  await until(() => inside(field, 300), "the field is above the keyboard");
+  await keyboard(0);
+  // In the window its answers stay in sight, and what is missing stands at its field.
+  const form = win.locator("form.ecard");
+  await form.getByText("staging", { exact: true }).click();
+  await form.getByRole("button", { name: "Send", exact: true }).click();
+  await form.locator("[data-field=service]").getByRole("alert").waitFor();
+  assert.equal(await form.getByLabel(/service/i).first().evaluate((x) => x === document.activeElement), true);
+  await shoot("form-window");
+  await form.getByRole("button", { name: "Decline", exact: true }).click();
+  await form.waitFor({ state: "detached" });
+
+  const idle = () => win.locator(".note.busy").waitFor({ state: "detached" });
+  await idle();
+  await sayTo("wait");
+  await win.locator(".note.busy").waitFor();
+  const box = phone.locator("textarea");
+  for (const s of ["one", "two", "three", "four", "five", "six"]) { await box.fill(`say ${s}`); await phone.getByRole("button", { name: "Queue message" }).click(); await until(async () => (await box.inputValue()) === "", "it is sent"); }
+  await phone.getByRole("button", { name: /6 messages/ }).first().click();
+  await box.focus();
+  await keyboard(300);
+  await until(() => inside(box, 300), "the message box is above the keyboard");
+  await phone.locator(".queue-rows").evaluate((x) => x.scrollTo(0, 9999));
+  await phone.locator(".queued.hold").last().click();
+  const menu = phone.getByRole("menu", { name: "This message" });
+  await menu.waitFor();
+  await until(() => inside(menu, 300), "the menu is on the screen");
+  await shoot("queue-keyboard-phone", phone);
+  await keyboard(0);
+  assert.deepEqual(wrong, []);
 });

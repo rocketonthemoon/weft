@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkBlock, checkName, extractQuickChoices, fileLink, growing, highlightCode, inline, linked, markdown, parseCarousel, parseMermaid, parseRemoteImageUrl, runBlock } from "../ui/src/live/markdown.ts";
+import { reaches } from "../ui/src/live/away.ts";
 
 test("an agent's text becomes parts, never markup", () => {
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4 [f](https://x.y)"), [
@@ -365,6 +366,8 @@ test("a web address in any text can be opened", () => {
     ["see https://a.example/x?y=1#z.", ["https://a.example/x?y=1#z https://a.example/x?y=1#z"]],
     ["(www.a.example/b_(c)), http://localhost:3000/", ["www.a.example/b_(c) https://www.a.example/b_(c)", "http://localhost:3000/ http://localhost:3000/"]],
     ['{"url":"https://a.example/x","y":"https://b.example\\nmore"}', ["https://a.example/x https://a.example/x", "https://b.example https://b.example"]],
+    ["見て https://a.example/x。次へ、（https://b.example/y）", ["https://a.example/x https://a.example/x", "https://b.example/y https://b.example/y"]],
+    ["**https://a.example**", ["https://a.example https://a.example"]],
     ["URL=https://a.example", ["https://a.example https://a.example"]],
     ["me@www.a.example, javascript:alert(1), www.x, file:///etc/passwd, https://", []],
     ["\x1b[36mhttps://a.example\x1b[0m", ["https://a.example https://a.example"]],
@@ -377,4 +380,18 @@ test("a web address in any text can be opened", () => {
   const began = performance.now();
   assert.equal(whole(long), long);
   assert.ok(performance.now() - began < 500);
+});
+
+test("a link with a name may have brackets and a title in its address", () => {
+  const link = { kind: "link", text: "Wiki", to: "https://a.example/Split_(city)" };
+  assert.deepEqual(inline("[Wiki](https://a.example/Split_(city))"), [link]);
+  assert.deepEqual(inline('[Wiki](https://a.example/Split_(city) "The city")'), [link]);
+  assert.deepEqual(inline("[Wiki](<https://a.example/Split_(city)>)"), [link]);
+});
+
+test("what leads to this computer is a link only here", () => {
+  assert.equal(reaches("http://localhost:3000/", "localhost"), true);
+  assert.equal(reaches("http://localhost:3000/", "harbor.tail1.ts.net"), false);
+  assert.equal(reaches("http://[::1]:3000/", "192.168.1.4"), false);
+  assert.equal(reaches("https://a.example", "harbor.tail1.ts.net"), true);
 });

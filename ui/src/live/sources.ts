@@ -5,11 +5,13 @@ export interface Source { title: string; site: string; url: string }
 
 /** The name by which a site is asked for its logo. */
 export const hostOf = (s: Source) => new URL(s.url).hostname;
+// Names under which everybody has a site of their own.
+const shared = /(^|\.)((co|com|org|net|ac|gov|edu|or|ne|go)\.[a-z]{2}|(github|gitlab)\.io|vercel\.app|netlify\.app|pages\.dev|web\.app|blogspot\.com|substack\.com|medium\.com|wordpress\.com)$/;
 /** The sites of the first sources, at most three, each once: parts of one site have the same logo. */
 export function firstSites(list: Source[]): string[] {
   const all = new Map<string, string>();
   for (const s of list) {
-    const key = s.site.split(".").slice(-2).join(".");
+    const key = s.site.split(".").slice(shared.test(s.site) ? -3 : -2).join(".");
     if (all.size < 3 && !all.has(key)) all.set(key, hostOf(s));
   }
   return [...all.values()];

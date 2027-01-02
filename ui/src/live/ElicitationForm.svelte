@@ -34,6 +34,7 @@
 
   let draft = $state<Record<string, unknown>>(untrack(() => initialValues(elicitation)));
   let error = $state("");
+  let wrong = $state<Record<string, string>>({}); // what is wrong with each field, by its name
   let busy = $state(false);
   let lastId = untrack(() => elicitation.id ?? "");
 
@@ -43,6 +44,7 @@
       lastId = id;
       draft = initialValues(elicitation);
       error = "";
+      wrong = {};
       busy = false;
     }
   });
@@ -60,8 +62,9 @@
     draft[name] = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
   }
 
-  function buildValues(): { values?: Record<string, unknown>; err?: string } {
+  function buildValues(): { values: Record<string, unknown>; wrong: Record<string, string> } {
     const out: Record<string, unknown> = {};
+    const wrong: Record<string, string> = {};
     for (const f of elicitation.fields) {
       const label = labelOf(f);
       const raw = draft[f.name];
@@ -71,37 +74,37 @@
       }
       if (f.type === "multiselect") {
         const list = Array.isArray(raw) ? (raw as string[]) : [];
-        if (f.required && list.length === 0) return { err: `${label} is required.` };
-        if (f.minItems !== undefined && list.length < f.minItems) return { err: `${label} requires at least ${f.minItems} selection(s).` };
-        if (f.maxItems !== undefined && list.length > f.maxItems) return { err: `${label} allows at most ${f.maxItems} selection(s).` };
+        if (f.required && list.length === 0) { wrong[f.name] = `${label} is required.`; continue; }
+        if (f.minItems !== undefined && list.length < f.minItems) { wrong[f.name] = `${label} requires at least ${f.minItems} selection(s).`; continue; }
+        if (f.maxItems !== undefined && list.length > f.maxItems) { wrong[f.name] = `${label} allows at most ${f.maxItems} selection(s).`; continue; }
         if (list.length > 0 || f.required) out[f.name] = list;
         continue;
       }
       if (f.type === "number" || f.type === "integer") {
         const str = String(raw ?? "").trim();
         if (str === "") {
-          if (f.required) return { err: `${label} is required.` };
+          if (f.required) { wrong[f.name] = `${label} is required.`; continue; }
           continue;
         }
         const n = Number(str);
-        if (!Number.isFinite(n)) return { err: `${label} must be a valid number.` };
-        if (f.type === "integer" && !Number.isInteger(n)) return { err: `${label} must be a whole number.` };
-        if (f.minimum !== undefined && n < f.minimum) return { err: `${label} must be at least ${f.minimum}.` };
-        if (f.maximum !== undefined && n > f.maximum) return { err: `${label} must be at most ${f.maximum}.` };
+        if (!Number.isFinite(n)) { wrong[f.name] = `${label} must be a valid number.`; continue; }
+        if (f.type === "integer" && !Number.isInteger(n)) { wrong[f.name] = `${label} must be a whole number.`; continue; }
+        if (f.minimum !== undefined && n < f.minimum) { wrong[f.name] = `${label} must be at least ${f.minimum}.`; continue; }
+        if (f.maximum !== undefined && n > f.maximum) { wrong[f.name] = `${label} must be at most ${f.maximum}.`; continue; }
         out[f.name] = n;
         continue;
       }
       const str = String(raw ?? "");
       if (str === "") {
-        if (f.required) return { err: `${label} is required.` };
+        if (f.required) { wrong[f.name] = `${label} is required.`; continue; }
         continue;
       }
       if (f.type === "string") {
-        if (f.minLength !== undefined && [...str].length < f.minLength) return { err: `${label} must be at least ${f.minLength} characters.` };
-        if (f.maxLength !== undefined && [...str].length > f.maxLength) return { err: `${label} must be at most ${f.maxLength} characters.` };
+        if (f.minLength !== undefined && [...str].length < f.minLength) { wrong[f.name] = `${label} must be at least ${f.minLength} characters.`; continue; }
+        if (f.maxLength !== undefined && [...str].length > f.maxLength) { wrong[f.name] = `${label} must be at most ${f.maxLength} characters.`; continue; }
         if (f.pattern) {
           try {
-            if (!new RegExp(f.pattern).test(str)) return { err: `${label} does not match the required format.` };
+            if (!new RegExp(f.pattern).test(str)) { wrong[f.name] = `${label} does not match the required format.`; continue; }
           } catch {
             // server validates pattern authoritatively
           }
@@ -109,14 +112,21 @@
       }
       out[f.name] = str;
     }
-    return { values: out };
+    return { values: out, wrong };
   }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (busy || readonly) return;
-    const { values, err } = buildValues();
-    if (err) { error = err; return; }
+    const { values, wrong: bad } = buildValues();
+    wrong = bad;
+    const first = elicitation.fields.find((f) => bad[f.name]);
+    if (first) {
+      const at = [...(e.currentTarget as HTMLFormElement).querySelectorAll<HTMLElement>("[data-field]")].find((x) => x.dataset.field === first.name);
+      at?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true });
+      at?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     error = "";
     busy = true;
     try {
@@ -168,8 +178,10 @@
   </label>
 {/snippet}
 
+{#snippet fault(f: ElicitationField, id: string)}{#if wrong[f.name]}<p class="eerr" id="{id}-wrong" role="alert">{wrong[f.name]}</p>{/if}{/snippet}
+
 {#if pending}
-  <form class="ecard" class:cards={!inside} class:asks={!inside} class:inside aria-label={elicitation.title || `${by} asks you`} onsubmit={submit} novalidate>
+  <form class="ecard" class:cards={!inside} class:asks={!inside} class:inside aria-label={elicitation.title || `${by} asks you`} onsubmit={submit} oninput={(e) => { const field = (e.target as HTMLElement).closest<HTMLElement>("[data-field]")?.dataset.field; if (field) delete wrong[field]; }} novalidate>
     {#if !inside}
       <div class="who"><State is="asks" /><h3>{elicitation.title || `${by} asks you`}</h3></div>
     {:else if elicitation.title}<h3>{elicitation.title}</h3>{/if}
@@ -181,13 +193,14 @@
         {@const id = `el-${elicitation.id ?? "x"}-${f.name}`}
         {@const open = f.type === "multiselect" || (f.type === "enum" && (f.options?.length ?? 0) <= few)}
         {#if open}
-          <fieldset class="efield" aria-describedby={f.description ? `${id}-about` : undefined}>
+          <fieldset class="efield" data-field={f.name} aria-describedby="{f.description ? `${id}-about ` : ""}{id}-wrong">
             <legend class="elabel">{labelOf(f)}{#if f.required}<span class="req" aria-label="needed">*</span>{/if}{#if f.type === "multiselect"}<span class="any">Choose one or more</span>{/if}</legend>
             {#if f.description}<p class="eask" id="{id}-about">{f.description}</p>{/if}
             {#each f.options ?? [] as opt (opt.value)}{@render choice(f, opt, f.type === "multiselect")}{/each}
+            {@render fault(f, id)}
           </fieldset>
         {:else}
-          <div class="efield">
+          <div class="efield" data-field={f.name}>
             {#if f.type === "boolean"}
               <label class="echeck" for={id}>
                 <input {id} type="checkbox" disabled={readonly || busy} checked={!!draft[f.name]} onchange={(e) => { draft[f.name] = e.currentTarget.checked; }} />
@@ -196,19 +209,20 @@
             {:else}
               <label class="elabel" for={id}>{labelOf(f)}{#if f.required}<span class="req" aria-label="needed">*</span>{/if}</label>
               {#if f.type === "enum"}
-                <select {id} disabled={readonly || busy} value={String(draft[f.name] ?? "")} required={f.required} onchange={(e) => { draft[f.name] = e.currentTarget.value; }}>
+                <select {id} aria-invalid={!!wrong[f.name]} aria-describedby="{id}-wrong" disabled={readonly || busy} value={String(draft[f.name] ?? "")} required={f.required} onchange={(e) => { draft[f.name] = e.currentTarget.value; }}>
                   <option value="">Choose…</option>
                   {#each f.options ?? [] as opt (opt.value)}
                     <option value={opt.value}>{opt.title}</option>
                   {/each}
                 </select>
               {:else if f.type === "number" || f.type === "integer"}
-                <input {id} type="number" disabled={readonly || busy} step={f.type === "integer" ? "1" : "any"} min={f.minimum} max={f.maximum} required={f.required} value={String(draft[f.name] ?? "")} oninput={(e) => { draft[f.name] = e.currentTarget.value; }} />
+                <input {id} type="number" aria-invalid={!!wrong[f.name]} aria-describedby="{id}-wrong" disabled={readonly || busy} step={f.type === "integer" ? "1" : "any"} min={f.minimum} max={f.maximum} required={f.required} value={String(draft[f.name] ?? "")} oninput={(e) => { draft[f.name] = e.currentTarget.value; }} />
               {:else}
-                <input {id} type="text" disabled={readonly || busy} minlength={f.minLength} maxlength={f.maxLength} required={f.required} spellcheck="false" value={String(draft[f.name] ?? "")} oninput={(e) => { draft[f.name] = e.currentTarget.value; }} />
+                <input {id} type="text" aria-invalid={!!wrong[f.name]} aria-describedby="{id}-wrong" disabled={readonly || busy} minlength={f.minLength} maxlength={f.maxLength} required={f.required} spellcheck="false" value={String(draft[f.name] ?? "")} oninput={(e) => { draft[f.name] = e.currentTarget.value; }} />
               {/if}
             {/if}
             {#if f.description}<small class="efdesc">{f.description}</small>{/if}
+            {@render fault(f, id)}
           </div>
         {/if}
       {/each}
@@ -239,7 +253,7 @@
 {/if}
 
 <style>
-  .ecard { gap: 8px; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); overflow-y: auto; scrollbar-width: thin; max-height: max(180px, calc(var(--high, 100vh) - 44px)); }
+  .ecard { gap: 8px; margin: 16px -16px 16px -44px; padding: 20px 16px 14px 21px; background: linear-gradient(var(--weld), var(--weld)) 0 1px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 4px / 100% 1px no-repeat, linear-gradient(var(--weld), var(--weld)) 0 7px / 100% 1px no-repeat, var(--over); box-shadow: 0 0 0 3px var(--panel); overflow-y: auto; max-height: max(180px, calc(var(--high, 100vh) - 44px)); }
   .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--ink-hi); }
   .emsg { margin: 2px 0 0; color: var(--ink-hi); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
@@ -266,6 +280,8 @@
   .efdesc { font-size: 11.5px; color: var(--ink-3); }
   .eerr { margin: 2px 0 0; color: var(--madder); font-size: 12px; }
   .eacts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+  .asks .eacts { position: sticky; bottom: -14px; margin: 4px 0 -14px; padding: 8px 0 14px; background: var(--over); } /* the answer stays in sight, however long the form is */
+  [aria-invalid="true"] { border-color: var(--madder) !important; }
   .eacts button { min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; color: var(--ink-hi); }
   .eacts button:hover:enabled { background: var(--hover-2); border-color: var(--ink-hi); }
   .eacts .go { background: var(--blue); border-color: var(--blue); color: var(--on); font-weight: 600; }
