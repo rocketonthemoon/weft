@@ -571,7 +571,7 @@
               <ul class="sent-pics" aria-label="Attached pictures">
                 {#each e.images as p, i (i)}
                   <li title={[p.name || `Image ${i + 1}`, p.page].filter(Boolean).join("\n")}>
-                    <button class="sent-thumb" aria-label="Open {p.name || `image ${i + 1}`}" onclick={(k) => view?.({ url: src(p), name: p.name || `Image ${i + 1}`, type: p.mime, from: k.currentTarget.getBoundingClientRect() })}><img src={src(p)} alt={p.name || "Went with this message"} /></button>
+                    <button class="sent-thumb" aria-label="Open {p.name || `image ${i + 1}`}" onclick={() => view?.({ url: src(p), name: p.name || `Image ${i + 1}`, type: p.mime })}><img src={src(p)} alt={p.name || "Went with this message"} /></button>
                     <span class="sent-meta">
                       <strong>{#if e.images.length > 1}<b>{i + 1}</b>{/if}<span>{p.name || `Image ${i + 1}`}</span></strong>
                       {#if p.page}<small>{p.page}</small>{/if}
@@ -598,7 +598,7 @@
           </div>
         {:else if e.type === "text"}
           <Says text={e.text ?? ""} {onplan} {onpropose} />
-          {#each e.images ?? [] as p, i (i)}<button class="shown" aria-label="Open the picture" title="Open the picture" onclick={(k) => view?.({ url: src(p), name: "From the agent", type: p.mime, from: k.currentTarget.getBoundingClientRect() })}><img src={src(p)} alt="From the agent" /></button>{/each}
+          {#each e.images ?? [] as p, i (i)}<button class="shown" aria-label="Open the picture" title="Open the picture" onclick={() => view?.({ url: src(p), name: "From the agent", type: p.mime })}><img src={src(p)} alt="From the agent" /></button>{/each}
         {:else if e.type === "thought"}
           <div><button class="thought" aria-expanded={thoughtOpen(e.id)} onclick={() => (openThought[e.id] = !thoughtOpen(e.id))}>Thought<i aria-hidden="true" class="codicon codicon-chevron-{thoughtOpen(e.id) ? 'down' : 'right'}"></i></button>
             {#if thoughtOpen(e.id)}<div class="thinking"><Says text={e.text ?? ""} /></div>{/if}</div>

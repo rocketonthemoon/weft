@@ -16,6 +16,7 @@
     headerActions,
     whole = false,
     side = false,
+    bare = false,
     at,
     onback,
     onclose,
@@ -28,6 +29,8 @@
     whole?: boolean;
     /** It belongs to the thread: on a wide screen it opens from the side. */
     side?: boolean;
+    /** What it shows takes all the room, without a margin. */
+    bare?: boolean;
     /** What it shows. Where several stand beside the thread, the one that shows something new comes to the front. */
     at?: unknown;
     /** From one thing back to the list that it is in. The keys and the phone's own way back do the same. */
@@ -136,7 +139,7 @@
     (onback ?? onclose)();
   }}
 >
-  <div class="sheet-body">
+  <div class="sheet-body" class:bare>
     <div class="sheet-head" class:whole>
       {#if onback}
         <button class="icon-btn" type="button" aria-label="Back" title="Back" onclick={onback}>
@@ -252,4 +255,8 @@
     padding: 4px 16px 4px;
     -webkit-overflow-scrolling: touch;
   }
+  /* From below it is as high as the picture or the film, and always leaves the thread in sight. */
+  .bare { --media-h: auto; --media-min: calc(var(--app-h, 100dvh) * 0.45); --media-max: calc(var(--app-h, 100dvh) * 0.88 - 60px - var(--safe-b, 0px)); padding-bottom: var(--safe-b); }
+  .side .bare { --media-h: 100%; --media-min: 0; --media-max: 100%; }
+  .bare .sheet-content { display: flex; min-height: 0; padding: 0; overflow: hidden; }
 </style>

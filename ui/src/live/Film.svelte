@@ -1,15 +1,16 @@
+<script module lang="ts">
+  /** Where one stopped in each film, for when it is opened again. */
+  const places = new Map<string, number>();
+</script>
+
 <script lang="ts">
   // A film with weft's own controls. Nothing plays or fills the screen before the person wants it to.
   import { clock, spoken } from "./given.ts";
 
-  let { src, name, began, onfail, alone = false }: {
+  let { src, name, onfail }: {
     src: string;
     name: string;
-    /** For the film as soon as it is in the page. */
-    began?: (node: HTMLVideoElement) => void;
     onfail?: () => void;
-    /** Nothing around it passes the keys on to it. */
-    alone?: boolean;
   } = $props();
 
   let stage: HTMLDivElement | undefined = $state();
@@ -20,7 +21,12 @@
   let no = $state(false);
   const fails = () => (onfail ? onfail() : (no = true));
 
-  const begin = (node: HTMLVideoElement) => began?.(node);
+  function begin(node: HTMLVideoElement) {
+    const film = src; // as it leaves, nobody knows that anymore
+    const back = () => { const was = places.get(film); if (was && was < node.duration) node.currentTime = at = was; };
+    node.addEventListener("loadedmetadata", back, { once: true });
+    return { destroy: () => { if (node.ended || !node.currentTime) places.delete(film); else places.set(film, node.currentTime); } };
+  }
   const canFill = typeof document !== "undefined" && (document.fullscreenEnabled || "webkitEnterFullscreen" in HTMLVideoElement.prototype);
   const shows = $derived(paused || awake);
 
@@ -46,8 +52,8 @@
     else (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.();
   }
 
-  export const stop = () => video?.pause();
-  export function key(e: KeyboardEvent) {
+  function key(e: KeyboardEvent) {
+    if (e.key === "Escape" && filled) return e.stopPropagation(); // it ends the full screen, and closes nothing
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const on = e.target as HTMLElement;
     if ((e.key === " " && !on.closest("button")) || e.key === "k") { e.preventDefault(); play(); wake(); }
@@ -59,7 +65,7 @@
 <svelte:document onfullscreenchange={() => (filled = !!document.fullscreenElement)} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="film" class:quiet={!shows} bind:this={stage} onkeydown={alone ? key : undefined} onpointermove={(e) => { if (e.pointerType === "mouse") wake(); }}>
+<div class="film" class:quiet={!shows} bind:this={stage} onkeydown={key} onpointermove={(e) => { if (e.pointerType === "mouse") wake(); }}>
   {#if no}<p role="alert">This film can't be played here.</p>{:else}
   <!-- svelte-ignore a11y_media_has_caption, a11y_click_events_have_key_events -->
   <video bind:this={video} {src} aria-label={name} preload="metadata" playsinline use:begin bind:paused bind:duration={long}
@@ -68,7 +74,7 @@
     onwaiting={() => (waits = true)} onplaying={() => (waits = false)} oncanplay={() => { waits = false; ready = true; }} onerror={fails}></video>
   <div class="over" aria-hidden="true"></div>
   {#if waits && !paused}<i aria-hidden="true" class="wait codicon codicon-loading codicon-modifier-spin"></i>{/if}
-  <button class="play" type="button" aria-label={paused ? (ended ? "Play again" : "Play") : "Pause"} title={paused ? "Play (Space)" : "Pause (Space)"} onclick={play}><i aria-hidden="true" class="codicon codicon-{paused ? (ended ? 'debug-restart' : 'play') : 'debug-pause'}"></i></button>
+  <button class="play" type="button" data-first aria-label={paused ? (ended ? "Play again" : "Play") : "Pause"} title={paused ? "Play (Space)" : "Pause (Space)"} onclick={play}><i aria-hidden="true" class="codicon codicon-{paused ? (ended ? 'debug-restart' : 'play') : 'debug-pause'}"></i></button>
   <div class="bar">
     <div class="line"><span>{clock(at)} / {clock(long)}</span>{#if canFill}<button class="icon" type="button" aria-label={filled ? "Leave full screen" : "Full screen"} title="{filled ? 'Leave full screen' : 'Full screen'} (F)" onclick={fill}><i aria-hidden="true" class="codicon codicon-screen-{filled ? 'normal' : 'full'}"></i></button>{/if}</div>
     <input type="range" aria-label="Where the film is" aria-valuetext="{spoken(at)} of {spoken(long)}" min="0" max={long || 1} step="any" value={at} disabled={!long} style:--at="{long ? (at / long) * 100 : 0}%" oninput={(e) => go(e.currentTarget.valueAsNumber)} />
@@ -78,8 +84,9 @@
 </div>
 
 <style>
-  .film { position: relative; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--well); color: var(--ink); }
-  video { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .film { position: relative; display: grid; align-content: center; flex: 1; width: 100%; height: var(--media-h, 100%); min-width: 0; min-height: var(--media-min, 0); overflow: hidden; background: var(--well); color: var(--ink); }
+  video { display: block; width: 100%; height: var(--media-h, 100%); max-height: var(--media-max, 100%); object-fit: contain; }
+  .film:fullscreen video { height: 100%; max-height: none; }
   .icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 2px; color: var(--ink-hi); cursor: pointer; }
   .icon:hover:enabled { background: var(--hover-2); }
   p { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; }

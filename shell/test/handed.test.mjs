@@ -16,6 +16,7 @@ const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-handed-"));
 const project = path.join(tmp, "harbor");
 const fake = path.join(tmp, `fake-agent${process.platform === "win32" ? ".exe" : ""}`);
 let weft, win, phone;
+const wrong = []; // what broke in the two pages
 const shoot = async (name, page = win) => {
   if (!process.env.WEFT_SHOTS) return;
   await new Promise((r) => setTimeout(r, 500)); // it has come to rest
@@ -40,6 +41,7 @@ before(async () => {
   weft = await _electron.launch({ args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.env.WEFT_SHOTS ? ["--force-device-scale-factor=2"] : []), shellDir], env: { ...process.env, WEFT_STATE_DIR: path.join(tmp, "state") } });
   win = await windowOf(weft);
   win.setDefaultTimeout(8000);
+  win.on("pageerror", (e) => wrong.push(e.message));
   await withRightPane(win);
   await weft.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, project);
   await button("Open a folder").first().click();
@@ -61,9 +63,9 @@ before(async () => {
 after(async () => { await shut(weft, path.join(tmp, "state")); rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 
 const card = (page, name) => page.locator(".given .card", { hasText: name });
-const viewer = (page, name) => page.getByRole("dialog", { name });
-/** Plays the film, goes on in it, and closes it with Escape. */
-async function watches(page) {
+const viewer = (page, name) => (page === win ? page.locator("main").getByRole("region", { name, exact: true }) : page.getByRole("dialog", { name }));
+/** Plays the film and goes on in it. On the phone's page it closes it with Escape. */
+async function watches(page, shot) {
   const open = page.getByRole("button", { name: "Open Harbor tour", exact: true });
   await open.click();
   const d = viewer(page, "Harbor tour");
@@ -71,7 +73,7 @@ async function watches(page) {
   const at = () => video.evaluate((v) => v.currentTime);
   await d.getByText("0:00 / 0:08").waitFor();
   assert.equal(await video.evaluate((v) => v.paused), true, "it does not play by itself");
-  await shoot(`film-${page === win ? "window" : "phone"}`, page);
+  await shoot(shot, page);
   await d.getByRole("button", { name: "Play", exact: true }).click();
   await until(async () => (await at()) > 0.3, "the film plays");
   await until(() => d.locator(".film").evaluate((f) => f.classList.contains("quiet")), "the controls go away while it plays");
@@ -85,6 +87,7 @@ async function watches(page) {
   assert.match(await bar.getAttribute("aria-valuetext"), /^[56] seconds of 8 seconds$/);
   await page.keyboard.press("ArrowLeft");
   await until(async () => Math.abs((await at()) - 1) < 0.3, "five seconds back");
+  if (page === win) return;
   await page.keyboard.press("Escape");
   await d.waitFor({ state: "detached" });
   assert.equal(await open.evaluate((o) => o === document.activeElement), true, "the focus is back on the card");
@@ -99,15 +102,21 @@ test("in weft's window", async () => {
   assert.equal(await win.getByRole("button", { name: "Open Never" }).isDisabled(), true);
   await given.locator(".picture img").evaluate((i) => i.decode());
   await shoot("given-window");
-  await watches(win);
+  await watches(win, "film-window");
+  const tab = (name) => win.locator("main").getByRole("tab", { name, exact: true });
+  assert.equal(await tab("Harbor tour").getAttribute("aria-selected"), "true", "it is a tab, and the talk stays beside it");
+  assert.equal(await win.getByRole("dialog").count(), 0);
   await win.getByRole("button", { name: "Open Front", exact: true }).click();
   const d = viewer(win, "Front");
   await d.locator("img").evaluate((i) => i.decode());
   await d.getByRole("button", { name: "Actual size" }).click();
   await until(async () => (await d.locator("img").boundingBox()).width >= 511, "the picture has its own size");
   await shoot("picture-window");
-  await d.getByRole("button", { name: "Close" }).click();
-  await d.waitFor({ state: "detached" });
+  await tab("Harbor tour").click();
+  await until(() => viewer(win, "Harbor tour").locator("video").evaluate((v) => Math.abs(v.currentTime - 1) < 0.3), "the film is where one left it");
+  await win.getByRole("button", { name: "Open Front", exact: true }).click();
+  assert.equal(await tab("Front").count(), 1, "the same file has one tab");
+  for (const name of ["Front", "Harbor tour"]) { await win.getByRole("button", { name: `Close ${name}`, exact: true }).click(); await tab(name).waitFor({ state: "detached" }); }
   await win.getByRole("button", { name: "Open index.html", exact: true }).click();
   await win.getByRole("tab", { name: /index\.html/ }).waitFor();
 });
@@ -136,6 +145,7 @@ test("on the phone", async () => {
   await weft.evaluate(({ BrowserWindow }, url) => { new BrowserWindow({ width: 412, height: 800, useContentSize: true, webPreferences: { partition: "phone" } }).loadURL(url).catch(() => {}); }, `${at}#code=${code}`);
   phone = await until(() => weft.windows().find((w) => w.url().startsWith(at)), "the phone's page");
   phone.setDefaultTimeout(8000);
+  phone.on("pageerror", (e) => wrong.push(e.message));
   await phone.locator("form input").last().fill("Phone");
   await phone.locator("form button").last().click();
   const id = await until(async () => (await win.evaluate(async () => (await (await fetch("/live/remote/status")).json()).pending?.[0]?.id)), "the phone asks");
@@ -146,11 +156,15 @@ test("on the phone", async () => {
   assert.match(await card(phone, "Harbor tour").innerText(), /WEBM · \d+ KB/);
   await phone.locator(".given .picture img").evaluate((i) => i.decode());
   await shoot("given-phone", phone);
-  await watches(phone);
+  await watches(phone, "film-phone");
   // Back closes what is in front, and not the thread.
   await phone.getByRole("button", { name: "Open Front", exact: true }).click();
   await viewer(phone, "Front").locator("img").evaluate((i) => i.decode());
   await shoot("picture-phone", phone);
+  await until(async () => {
+    const [low, high] = [await viewer(phone, "Front").boundingBox(), await phone.evaluate(() => innerHeight)];
+    return Math.abs(low.y + low.height - high) < 2 && low.y > high * 0.11;
+  }, "it comes from below, and the thread stays in sight");
   await new Promise((r) => setTimeout(r, 300));
   await phone.evaluate(() => history.back());
   await viewer(phone, "Front").waitFor({ state: "detached" });
@@ -180,4 +194,22 @@ test("the phone shares the file itself", async () => {
   await phone.getByText("It is ready. Press Share once more.").waitFor();
   await share.click();
   await until(() => phone.evaluate(() => window.shared.length === 3), "it is shared at the second press");
+});
+
+test("on a wide page it stands beside the thread", async () => {
+  const at = new URL(phone.url()).origin;
+  await weft.evaluate(({ BrowserWindow }, at) => BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().startsWith(at)).setContentSize(1280, 800), at);
+  await until(() => phone.evaluate(() => innerWidth === 1280), "the page is wide");
+  await watches(phone, "film-wide");
+  await phone.getByRole("button", { name: "Open Harbor tour", exact: true }).click();
+  const d = viewer(phone, "Harbor tour");
+  await until(async () => { const b = await d.boundingBox(); return Math.abs(b.x + b.width - 1280) < 2 && b.width < 640; }, "it is the pane at the right");
+  assert.equal(await d.evaluate((x) => x.matches(":modal")), false, "the thread can be used beside it");
+  await phone.getByRole("button", { name: "Open Front", exact: true }).click();
+  await viewer(phone, "Front").locator("img").evaluate((i) => i.decode());
+  await shoot("picture-wide", phone);
+  assert.equal(await phone.getByRole("dialog").count(), 1, "one takes the place of the other");
+  await viewer(phone, "Front").getByRole("button", { name: "Close", exact: true }).click();
+  await viewer(phone, "Front").waitFor({ state: "detached" });
+  assert.deepEqual(wrong, []);
 });

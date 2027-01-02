@@ -42,7 +42,7 @@
   import GoToFile from "./GoToFile.svelte";
   import Commands, { type Command } from "./Commands.svelte";
   import WebPage from "./WebPage.svelte";
-  import Viewer from "./Viewer.svelte";
+  import ViewTab from "./ViewTab.svelte";
   import type { View } from "./given.ts";
   import { nameOf, Webs } from "./webs.svelte.ts";
   import RequestForm from "./RequestForm.svelte";
@@ -829,22 +829,35 @@
     if (!tasks.some((x) => x.thread === agents.open && x.id === e.id)) tasks = [...tasks, { thread: agents.open, id: e.id }];
     bring(`task ${e.id}`);
   }
+  // Pictures and films from the thread. Those that are no file share one tab.
+  let views = $state.raw<{ id: string; view: View }[]>([]);
+  let viewShown = $state("");
+  const viewing = $derived(views.find((v) => v.id === viewShown));
+  const viewNames = $derived(Object.fromEntries(views.map(({ id, view: v }) => [`view ${id}`, [v.name, v.type.startsWith("video/") ? "play" : "file-media", `Close ${v.name}`] as [string, string, string]])));
+  $effect(() => { void project?.id; views = []; viewShown = ""; });
+  function openView(v: View) {
+    const id = v.path ? inProject(v.path) || v.path : "picture";
+    views = views.some((x) => x.id === id) ? views.map((x) => (x.id === id ? { id, view: v } : x)) : [...views, { id, view: v }];
+    bring(`view ${id}`);
+    tick().then(() => document.querySelector<HTMLElement>(".over [data-first]")?.focus());
+  }
   const inWeb = $derived(!!webTab && !settings); // the page lies over a toast, so its bottom line says it
   $effect(() => { if (inWeb && toast.text) { const t = setTimeout(() => (toast = { text: "" }), 6000); return () => clearTimeout(t); } });
-  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) { webShown = ""; taskShown = 0; } });
-  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : task ? `task ${task.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
+  $effect(() => { if (shownDiff || reviewing || reading || scheduling || artifactOpen || code.shown) { webShown = viewShown = ""; taskShown = 0; } });
+  const facing = $derived<Front>(settings ? "settings" : webTab ? `web ${webTab.id}` : task ? `task ${task.id}` : viewing ? `view ${viewing.id}` : reviewing ? "review" : reading ? "thread" : scheduling ? "schedules" : shownDiff ? "changes" : artifactOpen ? "artifact" : code.shown && code.tabs.length ? "code" : "canvas");
   // A design is on the canvas already. Its text has a tab only while the person looks at that, or has to decide something about it.
   const fileTabs = $derived(code.tabs.filter((t) => t.path !== draw.path || facing === "code" && t.path === code.path || t.asks)); // not for a change from outside: the canvas says that, and must not move under a drag
   const covered = $derived(facing !== "canvas"); // the canvas goes on below, as it is
   const appHidden = $derived(covered || !!draw.path); // behind another tab or an open design
-  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...taskTabs.map((e): Front => `task ${e.id}`), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
+  const otherTabs = $derived<Front[]>([...(diffTab ? ["changes"] as const : []), ...(reviewTab ? ["review"] as const : []), ...(readingTab ? ["thread"] as const : []), ...(scheduleTab ? ["schedules"] as const : []), ...taskTabs.map((e): Front => `task ${e.id}`), ...views.map((v): Front => `view ${v.id}`), ...webs.tabs.map((t): Front => `web ${t.id}`), ...(settingsTab ? ["settings"] as const : [])]);
   function bring(to: Front) {
     if (to !== "canvas") collecting = false;
     if (to === "settings") return openSettings();
     settings = false;
     webShown = to.startsWith("web ") ? to.slice(4) : "";
     taskShown = to.startsWith("task ") ? Number(to.slice(5)) : 0;
-    if (taskShown) return void (artifactOpen = reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
+    viewShown = to.startsWith("view ") ? to.slice(5) : "";
+    if (taskShown || viewShown) return void (artifactOpen = reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     artifactOpen = to === "artifact";
     if (artifactOpen) return void (reviewing = reading = scheduling = false, shownDiff = null, code.shown = false);
     reviewing = to === "review";
@@ -865,6 +878,7 @@
     else if (what === "schedules") scheduling = scheduleTab = false;
     else if (what === "changes") shownDiff = diffTab = null;
     else if (what.startsWith("task ")) { const id = Number(what.slice(5)); tasks = tasks.filter((x) => x.thread !== agents.open || x.id !== id); if (taskShown === id) taskShown = 0; }
+    else if (what.startsWith("view ")) { const id = what.slice(5); views = views.filter((x) => x.id !== id); if (viewShown === id) viewShown = ""; }
     else if (what.startsWith("web ")) webs.close(what.slice(4));
   }
   const git = new Git({
@@ -1131,8 +1145,7 @@
     return /^(\/|[a-z]:)/i.test(p) || p.split("/").includes("..") ? "" : p.replace(/^\.\//, "");
   }
   setContext("file", openFile);
-  let viewing = $state.raw<View | null>(null);
-  setContext("view", (v: View) => (viewing = v));
+  setContext("view", openView);
   /** Where the agent's file is on this computer. */
   function reveal(v: View) {
     const p = (/^(\/|[a-z]:)/i.test(v.path!) ? v.path! : `${project!.folder}/${v.path}`).replaceAll("\\", "/");
@@ -3268,7 +3281,7 @@
   <div class="bar-of" style:left="{31 + (leftShown ? size("left") : 0)}px">{#if leftShown}<Thumb of={list} fresh={left} />{/if}</div>
 
   <main>
-    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} tasks={taskNames} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} folder={project?.folder ?? ""} onreveal={canReveal ? revealPath : undefined} onnote={say} onerror={fail} />
+    <OpenTabs {home} {code} files={fileTabs} front={facing} canvas={home ? { name: "Welcome", icon: "home" } : { name: "Canvas", icon: draw.path ? "symbol-color" : "browser" }} artifact={home ? undefined : { count: artifacts.length, needsFeedback: artifactNeedsFeedback }} others={otherTabs} webs={webs.tabs} tasks={{ ...taskNames, ...viewNames }} onfront={bring} onclose={shut} onfile={(p) => { if (isDesign(p) && p !== draw.path && git.kinds.get(p) !== "conflict") openDesign(p); else { code.path = p; bring("code"); } }} folder={project?.folder ?? ""} onreveal={canReveal ? revealPath : undefined} onnote={say} onerror={fail} />
     {#if draw.path}<div class="bar" class:behind={covered}>
       {#if canvas.artboards.length}<button class="back" title="Back to the app" onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-arrow-left"></i>App</button>{:else}<button class="back" title="Close the design. It stays in the project." onclick={() => draw.close()}><i aria-hidden="true" class="codicon codicon-close"></i>Close</button>{/if}
       <span class="file" title={draw.path}>{draw.path}</span><span class="says" role="status">{drawn?.state ? "" : drawn?.dirty ? "Saving" : "Saved"}</span>
@@ -3460,8 +3473,9 @@
       {#if choosing && canvas.artboards.length}<div class="layer" onpointermove={(e) => under(e).catch(fail)} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { if (e.button) return; e.stopPropagation(); under(e, true).catch(fail); }}></div>{/if}
       {#if commenting && canvas.artboards.length}<div class="layer" onpointermove={(e) => { if (collecting && !e.shiftKey) collected(); else if (!e.buttons) under(e).catch(fail); }} onpointerleave={() => (design.over = null)} onpointerdown={(e) => { e.stopPropagation(); const b = e.button === 0 && !e.shiftKey ? numberAt(e) : undefined; if (b) { e.preventDefault(); return noteOf(b); } drawMark(e, (more) => markClick(e, more)); }}></div>{/if}
       {#if draw.path}<div class="design" inert={covered} class:away={taking || closeUp} class:bare>{#key project?.id}<Drawing {draw} {code} gone={!!room.gone} space={spaceHeld} worked={() => agents.busy || Date.now() - agentWrote < 10000} wrote={wroteLast} oncode={(line) => { code.open(draw.path, line).then(() => bring("code"), fail); }} onerror={fail} onnote={(s) => say(s, true)} />{/key}</div>{/if}
-      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || task && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
+      {#if facing === "code" || facing === "artifact" || facing === "changes" || facing === "review" || facing === "thread" || facing === "schedules" || (task || viewing) && !webTab && !settings}<div class="over" class:away={taking} role="presentation" onwheel={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()}>
         {#if task && facing === `task ${task.id}`}{#key task.id}<BehindTab {agents} entry={task} onopen={openTask} onerror={fail} onnote={say} />{/key}
+        {:else if viewing && facing === `view ${viewing.id}`}{#key viewing.id}<ViewTab view={viewing.view} act={canShow} />{/key}
         {:else if facing === "review"}<Review {agents} onerror={fail} onnote={say} ondone={() => { shut("review"); say("Nothing is left to review.", true); focusFront(); }} />
         {:else if facing === "artifact"}<ArtifactView {artifacts} decisions={activeArtifactDecisions} thread={agents.open} busy={agents.busy || sendingArtifact} onproceed={proceedArtifact} onrevise={reviseArtifact} onplan={proposeRun} onpropose={propose} onnote={say} onerror={fail} design={largeIdeas} />
         {:else if facing === "thread"}<ThreadText {agents} onerror={fail} onnote={say} />
@@ -3514,7 +3528,6 @@
   <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
   {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
-  {#if viewing}<Viewer view={viewing} acts={viewing.path && canShow ? [canShow] : []} onclose={() => (viewing = null)} />{/if}
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
   {#if calling}<Commands commands={commands()} onclose={() => (calling = false)} />{/if}

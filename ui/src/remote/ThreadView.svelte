@@ -63,7 +63,7 @@
   import { keep, shareFile, sharesFiles } from "./share.ts";
   import Given from "../live/Given.svelte";
   import { bytes, named, seems, type About, type View } from "../live/given.ts";
-  import Viewer from "../live/Viewer.svelte";
+  import Look from "../live/Look.svelte";
   import { touches, wide } from "./move.ts";
   import { MediaQuery } from "svelte/reactivity";
   import WorkSheet from "./WorkSheet.svelte";
@@ -561,7 +561,13 @@
   }
 
 
-  const view = (url: string, name: string, type: string, path = name, from?: DOMRect) => (viewing = { url, name, type, from, save: `${url}${url.includes("?") ? "&" : "?"}download=1`, file: baseName(path), path });
+  /** From the thread it takes the place of what stood beside that. What opened from there stays the way back. */
+  function look(v: View, pressed?: HTMLElement) {
+    const beside = steps || behindId !== null || docSheet || endSheet || workOpen;
+    if (pressed ? !pressed.closest("dialog") : !beside) instead();
+    viewing = v;
+  }
+  const view = (url: string, name: string, type: string, path = name, pressed?: HTMLElement) => look({ url, name, type, save: `${url}${url.includes("?") ? "&" : "?"}download=1`, file: baseName(path), path }, pressed);
 
   /** Why a picture or a film does not show. */
   async function whyNot(v: View): Promise<string> {
@@ -810,6 +816,7 @@
     shut();
   }
   function shut() {
+    viewing = null;
     steps = null;
     behindId = null;
     workOpen = false;
@@ -3947,7 +3954,7 @@
 {/snippet}
 
 {#snippet given(entry: RemoteEntry)}
-  <Given tool={entry.tool as unknown as Tool} at={(i) => getThreadFileUrl(thread.id, entry.id, i)} act={acts[0]} onview={(v) => (viewing = v)} onopen={openGiven} />
+  <Given tool={entry.tool as unknown as Tool} at={(i) => getThreadFileUrl(thread.id, entry.id, i)} act={acts[0]} onview={look} onopen={openGiven} />
 {/snippet}
 
 {#snippet moreOf(entry: RemoteEntry)}
@@ -3995,7 +4002,7 @@
           type="button"
           aria-label="Open image {imgName}"
           title={imgName}
-          onclick={(e) => view(imgUrl, imgName, "image/", imgName, e.currentTarget.getBoundingClientRect())}
+          onclick={(e) => view(imgUrl, imgName, "image/", imgName, e.currentTarget)}
         >
           <img
             src={imgUrl}
@@ -4012,7 +4019,10 @@
 {/snippet}
 
 {#if viewing}
-  <Viewer view={viewing} {acts} why={whyNot} hold={(node, close) => layer(close, () => true, node)} onclose={() => (viewing = null)} />
+  <MobileSheet label={viewing.name} side bare at={viewing.url} onclose={() => (viewing = null)}>
+    {#snippet headerActions()}{#each acts as a (a.label)}<button class="icon-btn" type="button" aria-label={a.label} title={a.label} onclick={() => a.run(viewing!)}><i aria-hidden="true" class="codicon codicon-{a.icon}"></i></button>{/each}{/snippet}
+    <Look view={viewing} why={whyNot} />
+  </MobileSheet>
 {/if}
 
 {#snippet guardControl()}

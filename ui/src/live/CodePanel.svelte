@@ -268,7 +268,7 @@
     {/if}
     {#if t.past}{#key t.path}<History path={t.path} rev={t.rev} post={code.past} onchanged={onwrote} {onerror} {onnote} />{/key}
     {:else if t.no && t.rev && fileIcon(t.path) === "file-media"}<div class="picture"><img src={code.address(t.path, t.rev)} alt={short(t.path)} /></div>
-    {:else if t.no && t.rev && fileIcon(t.path) === "play"}<div class="film">{#key t.rev}<Film src={code.address(t.path, t.rev)} name={short(t.path)} alone />{/key}</div>
+    {:else if t.no && t.rev && fileIcon(t.path) === "play"}<div class="film">{#key t.rev}<Film src={code.address(t.path, t.rev)} name={short(t.path)} />{/key}</div>
     {:else if t.no}<p>{t.no}</p>{/if}
   {/if}
   <div class="editor" class:away={!!t?.no} class:out={!!t?.past || (!!t?.no && !!t.rev && /media|play/.test(fileIcon(t.path)))} bind:this={box}></div>

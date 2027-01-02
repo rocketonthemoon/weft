@@ -3,8 +3,8 @@ import type { Tool } from "./agentTypes.ts";
 
 /** What weft knows of a file before anybody opens it. */
 export interface About { name: string; size: number; type?: string; temp?: boolean }
-/** A picture or a film in front of everything. */
-export interface View { url: string; name: string; type: string; /** Where it is on the screen now: it grows out of there. */ from?: DOMRect; /** Where a copy of it comes from, and the name that has. */ save?: string; file?: string; /** Its path on this computer. */ path?: string }
+/** A picture or a film that is open. */
+export interface View { url: string; name: string; type: string; /** Where a copy of it comes from, and the name that has. */ save?: string; file?: string; /** Its path on this computer. */ path?: string }
 
 const PICTURE = /\.(png|jpe?g|webp|gif|avif)$/i;
 const FILM = /\.(mp4|m4v|webm|mov)$/i;

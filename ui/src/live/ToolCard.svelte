@@ -159,7 +159,7 @@
 
 {#snippet behind()}
   {#if got}{@render box(tool.kind === "execute" || tool.command ? "Command" : "Input", got)}{/if}
-  {#each tool.images ?? [] as p, i (i)}{@const url = `data:${p.mime};base64,${p.data}`}<button class="saw" aria-label="Open the picture" title="Open the picture" onclick={(e) => view?.({ url, name: "What the agent saw", type: p.mime, from: e.currentTarget.getBoundingClientRect() })}><img src={url} alt="What the agent saw" /></button>{/each}
+  {#each tool.images ?? [] as p, i (i)}{@const url = `data:${p.mime};base64,${p.data}`}<button class="saw" aria-label="Open the picture" title="Open the picture" onclick={() => view?.({ url, name: "What the agent saw", type: p.mime })}><img src={url} alt="What the agent saw" /></button>{/each}
   {#if output}{@render box("Output", output)}{:else if !busy && !tool.output && !tool.images?.length}<p class="none">It gave no output.</p>{/if}
 {/snippet}
 

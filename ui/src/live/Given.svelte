@@ -9,7 +9,7 @@
     at: (i: number) => string;
     /** What else one can do with a file. */
     act?: { icon: string; label: string; run: (v: View) => unknown };
-    onview: (v: View) => void;
+    onview: (v: View, pressed: HTMLElement) => void;
     /** A file that is no picture and no film. */
     onopen: (path: string, url: string, a: About) => void;
   } = $props();
@@ -27,10 +27,10 @@
   const pictures = $derived(all.filter((f) => !f.no && type(f).startsWith("image/")));
   const rest = $derived(all.filter((f) => !pictures.includes(f)));
   const says = $derived(caption(tool));
-  const view = (f: One, from?: DOMRect): View => ({ url: f.url, name: named(f.path), type: type(f), from, save: `${f.url}&download=1`, file: fileOf(f.path), path: f.path });
+  const view = (f: One): View => ({ url: f.url, name: named(f.path), type: type(f), save: `${f.url}&download=1`, file: fileOf(f.path), path: f.path });
 
   function open(f: One, e: MouseEvent) {
-    if (type(f)) onview(view(f, (e.currentTarget as HTMLElement).closest(".file")?.querySelector(".thumb")?.getBoundingClientRect()));
+    if (type(f)) onview(view(f), e.currentTarget as HTMLElement);
     else if (f.a) onopen(f.path, f.url, f.a);
   }
   let busy = $state("");

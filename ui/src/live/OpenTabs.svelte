@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Front = "canvas" | "artifact" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `task ${number}` | `web ${string}`; // the last with the thread that opened it
+  export type Front = "canvas" | "artifact" | "code" | "changes" | "review" | "thread" | "schedules" | "settings" | `task ${number}` | `view ${string}` | `web ${string}`; // the last with the thread that opened it
 </script>
 
 <script lang="ts">
