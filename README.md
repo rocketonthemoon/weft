@@ -6,12 +6,12 @@ leaves the last word to you. What changes is your code.
 It is not a design tool. A design tool draws a picture of an app that somebody has to build again. weft is what stands around
 the agent that you already have: it sees your app live on one canvas, you point at what you mean, and "done" is checked.
 
-[![weft 0.6.1 with music-app open live: mark the greeting, pick model and effort, edit styles.css, and review changes](assets/media/hero-poster.jpg)](assets/media/hero.mp4)
+[![weft with a music app on its canvas: an agent has added a shuffle button, and three files wait for review](assets/media/point.jpg)](assets/media/point.mp4)
 
-[Website](https://weftdesign.vercel.app/) | [Features](https://weftdesign.vercel.app/features.html) | [Remote & Tailscale](https://weftdesign.vercel.app/remote.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
+[Website](https://weftdesign.vercel.app/) | [On your phone](https://weftdesign.vercel.app/remote.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.6 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
-> ([get 0.6.2](#get-it)). Click any poster above or below to open the real 30fps `.mp4` walkthrough.
+> ([get 0.6.2](#get-it)). Click a picture to see its film.
 
 ## What it does
 
@@ -23,8 +23,11 @@ the agent that you already have: it sees your app live on one canvas, you point 
   (or run `/usage`), and toggle **Ask always**, **Ask for risky**, or **Full access**.
 - **It sees its work.** It can use your running app on the canvas, read its console errors, take pictures, restart it, commit, search the web, or
   delegate work to subagents. You see each step, and a click of yours takes over.
-- **Nothing runs unseen.** Subagents and commands in the background stand in a list above the message box. Open one to follow it live. A subagent can be stopped by itself.
+- **Nothing runs unseen.** Each step opens: what it ran, what came out, and the picture it looked at. Subagents and commands in the background stand in a list above the message box. Open one to follow it live. A subagent can be stopped by itself.
 - **Point at what you mean.** Drag over a part of a page, and it gets the picture, the page, the element and its line in the code.
+  Write a note on each mark, or sketch on it.
+- **See the idea first.** An agent can draw a mockup on the canvas, one artboard for each idea, before it changes code. **Build this** sends the one you
+  like back to it.
 - **Messages wait their turn.** What you write while an agent works is queued. Hold one (or open its three dots) to send it immediately, edit,
   copy or drop it, or hit **Send all**.
 - **"Done" is checked.** After a change weft runs your project's own checks, and what broke goes back to the agent. weft finds them for JavaScript, Go
@@ -40,7 +43,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
   (`127.0.0.1:4747`) reachable only over your private Tailscale network — no public ports, no cloud account.
 - **QR pairing & scoped access.** Scan a one-time 8-character QR code, approve the phone on your computer, and pick **Read-only**, **Approve**, or
   **Full prompt** per device. Revoke or Lock all devices anytime.
-- **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, the circle for the memory and `/usage`, `/`, `@`, inline colored diffs with Wrap toggle,
+- **Same pane on mobile.** Two-row composer, model & effort picker, Guard shield, the circle for the memory and `/usage`, `/`, `@`, every changed file open line by line,
   project file previews (`.md`, `.pdf`, images, downloads up to 100 MiB with secret redaction), window screenshots, camera/HEIC upload, Android Back
   gestures, and stacked queues with **Send all**.
 - Full setup guide: [weftdesign.vercel.app/remote.html](https://weftdesign.vercel.app/remote.html).
@@ -62,17 +65,16 @@ the agent that you already have: it sees your app live on one canvas, you point 
 - **Comment** on a page: click elements or drag over areas, and ask your agent about all of them in one message.
 - **Export.** Pages, artboards or one element as PNG or PDF, and pages as video.
 
-## Walkthrough videos (v0.6.1, 30fps)
+## Films
 
-All 10 real H.264 `.mp4` walkthroughs live in [`assets/media/`](assets/media/) (or watch inline on [Features](https://weftdesign.vercel.app/features.html) and [Remote & Tailscale](https://weftdesign.vercel.app/remote.html)):
+The real weft with a real agent. Waiting is cut or sped up, and nothing else is changed.
 
-| Desktop app | Remote PWA & Tailscale |
+| | |
 | --- | --- |
-| [Point, ask & verify live](assets/media/hero.mp4) (`15s`) | [Pair in seconds](assets/media/remote-pair.mp4) (`6s`) |
-| [Model, effort & access](assets/media/models.mp4) (`11s`) | [Same prompt box on your phone](assets/media/remote-composer.mp4) (`14s`) |
-| [Queue, questions & subagents](assets/media/agents.mp4) (`11s`) | [Clear diffs & screenshots](assets/media/remote-diffs.mp4) (`8s`) |
-| [Diffs, review & safe Trash](assets/media/review.mp4) (`15s`) | [View files safely](assets/media/remote-files.mp4) (`10s`) |
-| [A familiar code editor](assets/media/editor.mp4) (`13s`) | [Queue, interrupt & Send all](assets/media/remote-queue.mp4) (`21s`) |
+| [![An agent adds a shuffle button to a music app](assets/media/point.jpg)](assets/media/point.mp4)<br>Point, watch, decide | [![Two ideas for a page, drawn next to each other](assets/media/idea.jpg)](assets/media/idea.mp4)<br>See the idea first |
+| [![weft on a computer, and the same thread on a phone](assets/media/phone.jpg)](assets/media/phone.mp4)<br>Leave your desk | [![A phone is paired with weft on a computer](assets/media/connect.jpg)](assets/media/connect.mp4)<br>Connect your phone. Tailscale is a stand-in here |
+
+[The changes on a phone, line by line](assets/media/changes.mp4)
 
 ## Get it
 
