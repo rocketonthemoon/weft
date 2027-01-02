@@ -72,6 +72,7 @@
   import { Hands, No, type Errand } from "./hands.svelte.ts";
   import State from "./State.svelte";
   import Thumb from "./Thumb.svelte";
+  import TitleMenu from "./TitleMenu.svelte";
   import { Threads } from "./threads.svelte.ts";
   import { Search, type OnPage } from "./search.svelte.ts";
   import TurnOverlay from "./TurnOverlay.svelte";
@@ -3121,8 +3122,8 @@
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave use:strips bind:this={cloth} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
-  <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+  <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}{#if core.shell?.platform === "win32"}<div class="menu-of" class:beside={ready && !home}><TitleMenu /></div>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Right pane" title="Right pane (Ctrl+Alt+B)" aria-pressed={agentShown} disabled={home} onclick={() => showPane("right", !agentShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-right{agentShown ? '' : '-off'}"></i></button>
@@ -3475,7 +3476,9 @@
   .edge.up::before, .right::before, nav::before { content: ""; position: absolute; top: 0; left: 0; width: 13px; height: 36px; background: var(--seam-down); pointer-events: none; }
   .right::before { top: -36px; }
   nav::before { top: -36px; left: 42px; }
-  .mac nav::before, .mac .edge.bare::before { display: none; } /* there the window has its own buttons */
+  .edge.bare::before { display: none; } /* with the left pane shut, the line of nav is already there, 2 px beside it */
+  .mac nav::before { display: none; } /* there the window has its own buttons */
+  .win :is(nav, .edge.up, .right)::before { display: none; } /* there the title has the menus and the buttons of the window */
   .edge.joint::after { content: ""; position: absolute; left: 3px; right: 0; bottom: calc(13px + var(--down)); height: 13px; background: var(--seam-across); animation: joins 0.1s 0.14s backwards; }
   @keyframes joins { from { opacity: 0; } }
   .edge:not(.up).joint::after { left: 0; right: 3px; }
@@ -3497,6 +3500,12 @@
   .rest p { margin: 0; color: var(--ink-3); }
   header { position: relative; z-index: 3; grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-width: 0; -webkit-app-region: drag; }
   header button { -webkit-app-region: no-drag; }
+  /* On Windows the title is the bar of the window, and the system keeps its right end for the buttons of the window. */
+  .menu-of { position: absolute; left: 6px; top: 0; bottom: 0; }
+  .menu-of.beside { left: 40px; }
+  .win .panes { right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 11px); }
+  .win h1 { padding: 0 350px; }
+  @media (max-width: 780px) { .win h1 { position: absolute; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); } } /* large text in a small window: the menus and the buttons need it all */
   header.mac-title .at { left: 80px; }
   header.mac-title h1 { padding: 0 116px; }
   h1 { margin: 0; max-width: 100%; padding: 0 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink-hi); }

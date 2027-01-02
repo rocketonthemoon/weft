@@ -65,6 +65,8 @@ export interface WeftShell {
   export(job: ExportJob): Promise<Exported>;
   stopExport(): Promise<void>;
   showExport(): Promise<void>;
+  menus?(): Promise<string[]>; // the names of the app's menus, where weft shows them itself (Windows)
+  openMenu?(at: number, x: number, y: number): Promise<void>; // until it is closed
   revealPath(root: string, rel: string): Promise<boolean>;
   newer(): Promise<string>;
   getNewer(): Promise<void>;
