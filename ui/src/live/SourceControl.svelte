@@ -294,9 +294,10 @@
   .solve span { flex: 1 0 auto; color: var(--ink-3); }
   .text { min-height: 24px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .text:hover:enabled { text-decoration: underline; }
-  .do { display: flex; flex: none; opacity: 0; pointer-events: none; }
-  .row:hover .do, .row:focus-within .do { opacity: 1; pointer-events: auto; }
-  @media (hover: none) { .do { opacity: 1; pointer-events: auto; } }
+  /* They take room only when they show, so that the folder can be read. */
+  .do { display: flex; flex: none; width: 0; overflow: hidden; opacity: 0; }
+  .row:hover .do, .row:focus-within .do { width: auto; opacity: 1; }
+  @media (hover: none) { .do { width: auto; opacity: 1; } }
   .icon { display: grid; place-items: center; width: 24px; height: 22px; flex: none; border-radius: 2px; }
   .icon:hover:enabled { background: var(--hover-2); }
   b { flex: none; min-width: 7px; margin-left: 4px; font: 12px/19px var(--mono); text-align: right; }

@@ -1,6 +1,6 @@
 // Typed HTTP + WebSocket client for weft remote.
 // All POSTs include X-Weft-Remote: 1; auth rides on HttpOnly cookie (with optional in-memory Bearer fallback).
-import type { Meter, Pool, Quota } from "../live/agentTypes.ts";
+import type { Elicitation, Meter, Pool, Quota } from "../live/agentTypes.ts";
 
 export type { Meter, Pool, Quota };
 
@@ -77,6 +77,7 @@ export interface RemoteGate {
   outside?: boolean;
   choices?: RemoteChoice[];
   question?: RemoteQuestion;
+  form?: Elicitation;
   expiresAt?: string | number;
 }
 
@@ -119,6 +120,8 @@ export interface RemoteOptionValue {
   value: string;
   name: string;
   about?: string;
+  /** It can only be chosen on the computer. */
+  locked?: boolean;
 }
 
 export interface RemoteOption {
@@ -247,6 +250,9 @@ export interface RemoteToolInfo {
   weft?: string;
   files?: { path: string; line?: number }[];
   question?: RemoteQuestion;
+  elicitation?: Elicitation;
+  /** It was not done: the person said no, or stopped the agent before they answered. */
+  never?: boolean;
   choices?: RemoteChoice[];
   diffs?: RemoteToolDiff[];
   /** What the agent gave it, and how many pictures it gave back. */
@@ -306,7 +312,7 @@ export interface RemoteDiffsResponse {
 }
 
 export interface RemoteWsEvent {
-  type: "state" | "thread" | "entries" | "gate" | "locked" | "revoked" | "scope";
+  type: "state" | "thread" | "entries" | "gate" | "locked" | "revoked" | "scope" | "prefs";
   data: unknown;
 }
 
@@ -498,6 +504,7 @@ export const answerGate = (payload: {
   choice?: string;
   text?: string;
   selected?: string[];
+  values?: Record<string, unknown>;
 }) =>
   request<{ ok?: boolean; status?: string }>("POST", "/remote/api/gate/answer", {
     body: payload,

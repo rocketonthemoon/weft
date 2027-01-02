@@ -181,7 +181,8 @@ type Tool struct {
 	ID               string          `json:"id"`
 	Kind             string          `json:"kind"`
 	Title            string          `json:"title"`
-	Status           string          `json:"status"` // pending, in_progress, completed, failed, rejected
+	Status           string          `json:"status"`          // pending, in_progress, completed, failed, rejected
+	Never            bool            `json:"never,omitempty"` // it was not done: the person said no, or stopped the agent before they answered
 	Files            []Place         `json:"files,omitempty"`
 	Diffs            []Diff          `json:"diffs,omitempty"`
 	Output           string          `json:"output,omitempty"`
@@ -241,6 +242,8 @@ type OptionValue struct {
 	Value string `json:"value"`
 	Name  string `json:"name"`
 	About string `json:"about,omitempty"`
+	// Locked is only said to a phone: this can be chosen on the computer alone.
+	Locked bool `json:"locked,omitempty"`
 }
 
 // Command is a / command of the agent.

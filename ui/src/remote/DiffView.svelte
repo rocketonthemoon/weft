@@ -198,7 +198,7 @@
         <i aria-hidden="true" class="codicon codicon-ellipsis"></i>
       </button>
     {:else}
-      <button class="icon-btn" type="button" aria-label="Capture screenshot" title="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
+      <button class="icon-btn" type="button" aria-label="Capture screenshot" title="Capture screenshot" onclick={fetchShot} disabled={shotLoading || !allowScreenshots}>
         <i aria-hidden="true" class="codicon codicon-device-camera"></i>
       </button>
     {/if}
@@ -297,11 +297,11 @@
         {#if !allowScreenshots && !shotUrl && !shotNote}
           <div class="notice">
             <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-            <span>Screenshots may be disabled on your computer. Enable them in Settings › Remote to capture the desktop window.</span>
+            <span>Screenshots are turned off on your computer. Turn them on there, in Settings › Remote.</span>
           </div>
         {/if}
 
-        <div class="shot-actions">
+        {#if allowScreenshots || shotUrl}<div class="shot-actions">
           <button class="btn btn-primary" type="button" onclick={fetchShot} disabled={shotLoading}>
             {#if shotLoading}
               <i aria-hidden="true" class="codicon codicon-loading codicon-modifier-spin"></i>
@@ -317,7 +317,7 @@
               <span>{shotZoom ? "Fit" : "Actual size"}</span>
             </button>
           {/if}
-        </div>
+        </div>{/if}
 
         {#if shotNote}
           <div class="notice" role="status">
@@ -636,6 +636,7 @@
   .tok-str { color: #b7cca0; }
   .tok-num { color: #e0be9a; }
   .tok-com { color: #969693; }
+  .pline.add .tok-com, .pline.del .tok-com { color: #adada9; }
   .tok-type { color: #a5c6d4; }
 
   .pick {

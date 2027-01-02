@@ -68,12 +68,28 @@ export function parseRemoteImageUrl(raw: string): { href: string; host: string }
   }
 }
 
+/** Text, in which a web address can be opened. What ends the sentence, or closes the bracket around it, is not part of it. */
+function words(s: string): Inline[] {
+  const out: Inline[] = [];
+  let at = 0;
+  for (const m of s.matchAll(/(?<![\w/="'])https?:\/\/[^\s<>"'`]+/g)) {
+    let to = m[0].replace(/[.,;:!?]+$/, "");
+    while (/[)\]]$/.test(to) && to.split(to.endsWith(")") ? "(" : "[").length < to.split(to.at(-1)!).length) to = to.slice(0, -1).replace(/[.,;:!?]+$/, "");
+    if (!URL.canParse(to)) continue;
+    if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
+    out.push({ kind: "link", text: to, to });
+    at = m.index + to.length;
+  }
+  if (at < s.length) out.push({ kind: "text", text: s.slice(at) });
+  return out;
+}
+
 export function inline(s: string): Inline[] {
   const out: Inline[] = [];
   const re = /`([^`]+)`|\*\*(.+?)\*\*|~~([^~\s][^~]*?)~~|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|!\[([^\]]*)\]\(\s*(?:<([^>\s]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|\[([^\]]+)\]\(([^)\s]+)\)/g;
   let at = 0;
   for (const m of s.matchAll(re)) {
-    if (m.index > at) out.push({ kind: "text", text: s.slice(at, m.index) });
+    if (m.index > at) out.push(...words(s.slice(at, m.index)));
     if (m[1] !== undefined) out.push({ kind: "code", text: m[1] });
     else if (m[2] !== undefined) out.push({ kind: "bold", text: m[2], parts: inline(m[2]) });
     else if (m[3] !== undefined) out.push({ kind: "strike", text: m[3] });
@@ -93,7 +109,7 @@ export function inline(s: string): Inline[] {
     } else out.push({ kind: "link", text: m[8], to: m[9] });
     at = m.index + m[0].length;
   }
-  if (at < s.length) out.push({ kind: "text", text: s.slice(at) });
+  if (at < s.length) out.push(...words(s.slice(at)));
   return out;
 }
 

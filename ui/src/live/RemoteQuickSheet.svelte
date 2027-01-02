@@ -215,7 +215,7 @@
         <strong>{stateLabel}</strong>
         {#if tsUrl}
           <a class="ts-url" href={tsUrl} target="_blank" rel="noreferrer">{tsUrl}</a>
-        {:else}
+        {:else if stateLabel !== "Off"}
           <span class="muted">No Tailscale HTTPS URL yet</span>
         {/if}
       </div>
@@ -233,7 +233,7 @@
           <span>Remote access is locked. Open Remote settings to unlock.</span>
         </div>
       {:else if !s.enabled || !s.running}
-        <p class="hint">Remote access is off right now. Turn it on in Remote settings to pair your phone.</p>
+        <p class="hint">Turn it on to follow your agents, answer them and give them work from your phone.</p>
       {/if}
 
       {#if s.pairing}
@@ -378,7 +378,7 @@
           >Lock now</button>
         </div>
       {:else}
-        <button
+        {#if stateLabel !== "Off"}<button
           type="button"
           class="plain danger-btn"
           bind:this={lockBtn}
@@ -386,8 +386,8 @@
           onclick={openLockConfirm}
         >
           <i aria-hidden="true" class="codicon codicon-lock"></i>{s?.locked ? "Locked" : "Lock"}
-        </button>
-        <button type="button" class="plain" data-first onclick={onsettings}>Open Remote settings</button>
+        </button>{/if}
+        <button type="button" class={stateLabel === "Off" ? "go" : "plain"} data-first onclick={onsettings}>{stateLabel === "Off" ? "Turn on in settings" : "Open Remote settings"}</button>
       {/if}
     </div>
   </div>

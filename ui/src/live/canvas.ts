@@ -271,7 +271,10 @@ export function start(list: Artboard[], width: number, height: number): Camera {
   const x0 = Math.min(...list.map((a) => a.x));
   const y0 = Math.min(...list.map((a) => a.y));
   const w = Math.max(...list.map((a) => a.x + WIDTH)) - x0;
-  const z = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 47) / w, (height - 80) / HEIGHT)));
+  const wide = Math.min(1, Math.max(MIN_ZOOM, Math.min((width - 47) / w, (height - 80) / HEIGHT)));
+  // A last row that only just does not fit would lie under the tools: a little smaller, and all is there.
+  const all = (height - 72) / (Math.max(...list.map((a) => a.y + HEIGHT)) - y0);
+  const z = all >= wide * 0.75 ? Math.min(wide, all) : wide;
   return { z, x: 24 - x0 * z, y: 56 - y0 * z };
 }
 

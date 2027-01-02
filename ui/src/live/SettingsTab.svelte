@@ -251,7 +251,7 @@
           <h1>Web for agents</h1>
           {#each useful.filter((s) => s.section === at) as s (s.id)}{@render row(s)}{/each}
           <h2>Your own Exa key</h2>
-          <p>Searches with Exa are free up to a limit. Get a key at <a href="https://exa.ai" target="_blank" rel="noreferrer">exa.ai</a>. Exa gets the words of the search, and nothing else about you or your project.</p>
+          <p>Searches with Exa are free up to a limit. Get a key at <a class="away" href="https://exa.ai" target="_blank" rel="noreferrer">exa.ai</a>. Exa gets the words of the search, and nothing else about you or your project.</p>
           {#if hasKey}<p>Your key is saved in the key store of this computer.</p><button class="plain" disabled={savingKey} onclick={() => saveKey("").catch(onerror)}>Remove the key</button>
           {:else}<form onsubmit={(e) => { e.preventDefault(); saveKey(key).catch(onerror); }}><input class="words" type="password" autocomplete="off" aria-label="Your own Exa key" placeholder="Own Exa key" disabled={savingKey} bind:value={key} /><button class="plain" disabled={savingKey || !key.trim()}>Save</button></form>{/if}
           <h2>Pages that agents open</h2>
@@ -352,6 +352,8 @@
   form input { flex: 1; min-width: 0; }
   .link { display: flex; align-items: center; gap: 4px; min-height: 28px; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
   .link:hover { text-decoration: underline; }
+  .away { color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; }
+  .away:hover { text-decoration-color: currentColor; }
   @container (max-width: 620px) {
     nav { width: 176px; }
     nav button { padding: 0 8px 0 12px; }

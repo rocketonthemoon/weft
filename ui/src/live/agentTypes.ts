@@ -28,6 +28,8 @@ export interface Elicitation {
 }
 export interface Tool {
   id: string; kind: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" | "rejected" | "stopped";
+  /** It was not done: the person said no, or stopped the agent before they answered. */
+  never?: boolean;
   files?: { path: string; line?: number }[]; diffs?: Diff[]; output?: string; choices?: Choice[]; question?: Question; questionFallback?: boolean; elicitation?: Elicitation; always?: string; words?: string; weft?: string; design?: string;
   /** What it gave to look at, and what the agent gave it. */
   images?: Picture[]; input?: Record<string, unknown>;

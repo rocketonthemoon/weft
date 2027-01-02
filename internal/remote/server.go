@@ -672,6 +672,7 @@ func (m *Manager) SetPrefs(ctx context.Context, redactSecrets, allowScreenshots 
 			}
 		}
 	}
+	m.Notify("prefs", nil) // a phone that is open shows the same at once
 	m.audit.Record(ctx, "desktop", "prefs", "", "ok", fmt.Sprintf("redact=%t screenshots=%t maxDiff=%d port=%d", prefs.RedactSecrets, prefs.AllowScreenshots, prefs.MaxDiffLines, prefs.Port))
 	return m.DesktopStatus(ctx)
 }
@@ -830,7 +831,7 @@ func (m *Manager) SetDeviceScope(ctx context.Context, id, scope string) (Desktop
 	if prevScope != "" && !ScopeAllows(scope, prevScope) {
 		_ = m.cfg.Store.ExpireRemoteNoncesForDevice(ctx, id, m.now().UnixMilli())
 	}
-	m.notifyDevice(id, WSMessage{Type: "state", Data: map[string]string{"reason": "scope", "scope": scope}})
+	m.notifyDevice(id, WSMessage{Type: "scope", Data: map[string]string{"scope": scope}})
 	m.audit.Record(ctx, "desktop", "device/scope", FormatMaskedID(id), "ok", scope)
 	return m.DesktopStatus(ctx)
 }
@@ -1662,10 +1663,11 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Nonce    string   `json:"nonce"`
-		Choice   string   `json:"choice"`
-		Text     string   `json:"text"`
-		Selected []string `json:"selected"`
+		Nonce    string         `json:"nonce"`
+		Choice   string         `json:"choice"`
+		Text     string         `json:"text"`
+		Selected []string       `json:"selected"`
+		Values   map[string]any `json:"values"`
 	}
 	if err := decodeRemoteJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "Invalid JSON body.")
@@ -1728,6 +1730,7 @@ func (m *Manager) handleGateAnswer(w http.ResponseWriter, r *http.Request) {
 		WordsSHA256: rec.WordsSHA256,
 		Text:        in.Text,
 		Selected:    in.Selected,
+		Values:      in.Values,
 	})
 	if err != nil {
 		status := http.StatusConflict

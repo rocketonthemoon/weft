@@ -3142,11 +3142,11 @@
     <button aria-label="Files" title="Files" aria-pressed={leftShown && left === "files"} disabled={!project && !home} onclick={() => rail("files")}><i aria-hidden="true" class="codicon codicon-files"></i></button>
     <button aria-label="Search" title="Search (Ctrl+Shift+F)" aria-pressed={leftShown && left === "search"} disabled={!project && !home} onclick={() => (leftShown && left === "search" ? showPane("left", false) : openSearch())}><i aria-hidden="true" class="codicon codicon-search"></i></button>
     <button aria-label="Images" title="Images" aria-pressed={leftShown && left === "images"} disabled={!project && !home} onclick={() => rail("images")}><i aria-hidden="true" class="codicon codicon-file-media"></i></button>
-    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad">!</span>{/if}</button>
+    <button aria-label="Run{own.some(failed) ? ', something failed' : ''}" title="Run" aria-pressed={leftShown && left === "run"} disabled={!project && !home} onclick={() => rail("run")}><i aria-hidden="true" class="codicon codicon-run-all"></i>{#if own.some(failed)}<span class="badge bad"></span>{/if}</button>
     <button aria-label="Source Control{git.count ? `, ${git.count} changed` : ''}" title="Source Control{git.count ? `, ${git.count} changed` : ''}" aria-pressed={leftShown && left === "git"} disabled={!project && !home} onclick={() => rail("git")}><i aria-hidden="true" class="codicon codicon-source-control"></i></button>
-    <button aria-label="Trash{trashCount ? `, ${trashCount} ${trashCount === 1 ? 'item' : 'items'}` : ''}" title="Trash{trashCount ? ` (${trashCount})` : ''}" aria-pressed={leftShown && left === "trash"} disabled={!project && !home} onclick={() => rail("trash")}><i aria-hidden="true" class="codicon codicon-trash"></i>{#if trashCount}<span class="badge">{trashCount > 99 ? "99+" : trashCount}</span>{/if}</button>
+    <button aria-label="Trash{trashCount ? `, ${trashCount} ${trashCount === 1 ? 'item' : 'items'}` : ''}" title="Trash{trashCount ? ` (${trashCount})` : ''}" aria-pressed={leftShown && left === "trash"} disabled={!project && !home} onclick={() => rail("trash")}><i aria-hidden="true" class="codicon codicon-trash"></i></button>
     <span class="space"></span>
-    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge">1</span>{/if}</button>
+    <button aria-label="Settings{newer ? `, version ${newer} of weft is there` : ''}" title={newer ? `Settings. Version ${newer} of weft is there` : "Settings"} aria-pressed={settings} onclick={() => (settings ? shutSettings() : openSettings(newer ? "updates" : undefined))}><i aria-hidden="true" class="codicon codicon-settings-gear"></i>{#if newer}<span class="badge"></span>{/if}</button>
   </nav>
   <aside class:shut={!leftShown} inert={!leftShown} aria-hidden={!leftShown} style:width="{size("left")}px" aria-label={names[left]} bind:this={list}>
     {#if left === "files" && project}
@@ -3512,13 +3512,16 @@
   nav { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 4px; background: var(--seam-down) 42px 0 / 13px 100% no-repeat var(--panel); isolation: isolate; }
   nav button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink-3); }
   nav button i { font-size: 18px !important; }
-  .badge { position: absolute; right: 2px; bottom: 3px; min-width: 16px; padding: 0 4px; border-radius: 2px; background: var(--blue); color: var(--on); font-size: 9px; font-weight: 600; line-height: 16px; }
+  .badge { position: absolute; top: 5px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-hi); box-shadow: 0 0 0 2px var(--panel); } /* what it is about is in the button's name */
   nav button:hover:enabled, nav button[aria-pressed="true"] { color: var(--ink-hi); }
   /* It lies over the seam and is one with its pane. */
   nav button[aria-pressed="true"] { width: 49px; padding-right: 13px; }
   nav button[aria-pressed="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--over); box-shadow: 0 0 0 3px var(--panel); }
-  nav button[aria-pressed="true"] .badge { right: 15px; }
+  nav button[aria-pressed="true"] .badge { right: 17px; box-shadow: 0 0 0 2px var(--over); }
   nav button:disabled { opacity: 0.4; cursor: default; }
+  /* The name of the pane and its button stay while the list goes under them. */
+  aside:has(> .title) { scroll-padding-top: 42px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 100% 0 / 13px 100% no-repeat; }
+  aside > .title { position: sticky; top: 0; z-index: 2; flex: none; height: 42px; margin-bottom: -2px; padding-bottom: 2px; background: var(--seam-across) 0 29px / 100% 13px no-repeat var(--panel); }
   aside { justify-self: end; padding-right: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat local, var(--seam-down) 100% 0 / 13px 100% no-repeat; overflow: hidden auto; scrollbar-width: none; }
   .bar-of { position: absolute; top: 36px; bottom: 26px; z-index: 6; width: 9px; pointer-events: none; }
   .bar-of > :global(*) { pointer-events: auto; }
@@ -3700,7 +3703,7 @@
   /* Only its name stands above a page; what can be done with it comes with the mouse or the keyboard.
      Drawn at the size of the interface at every zoom. */
   .tab { position: absolute; display: flex; align-items: center; justify-content: space-between; height: var(--high); margin-top: calc(-1 * var(--high)); padding-bottom: 6px; color: var(--ink); font: 12px/20px var(--mono); transform: scale(var(--u)); transform-origin: 0 100%; }
-  .tab.tiny { padding-bottom: 2px; font-size: min(12px, var(--high) - 3px); line-height: calc(var(--high) - 2px); } /* many pages at once: the names fit between them */
+  .tab.tiny { padding-bottom: 3px; font-size: min(12px, var(--high) - 4px); line-height: calc(var(--high) - 3px); } /* many pages at once: the names fit between them */
   .tab .from { margin-right: -9px; padding: 0 9px; background: var(--canvas, var(--table)); color: var(--ink-2); }
   .tab.on, .tab:hover { color: var(--ink-hi); }
   .tab.on .name { font-weight: 700; }

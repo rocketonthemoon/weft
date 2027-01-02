@@ -348,3 +348,12 @@ test("local and relative markdown images continue to behave as before", () => {
     { kind: "text", text: "![](./shots/a.png)" },
   ]);
 });
+
+test("a bare web address can be opened, without what ends the sentence", () => {
+  const link = (to: string) => ({ kind: "link", text: to, to });
+  const text = (text: string) => ({ kind: "text", text });
+  assert.deepEqual(inline("See https://example.com/a_(b)?x=1. Then go on"), [text("See "), link("https://example.com/a_(b)?x=1"), text(". Then go on")]);
+  assert.deepEqual(inline("(at http://localhost:3000/)"), [text("(at "), link("http://localhost:3000/"), text(")")]);
+  assert.deepEqual(inline("https:// and xhttps://a.b"), [text("https:// and xhttps://a.b")]);
+  assert.deepEqual(inline("`https://example.com`"), [{ kind: "code", text: "https://example.com" }]);
+});

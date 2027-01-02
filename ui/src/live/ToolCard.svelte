@@ -279,6 +279,7 @@
   .plain .head.whole { align-items: flex-start; }
   .behind { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 8px; }
   .behind img { display: block; max-width: 100%; border: 1px solid var(--edge); }
+  .of .icon { display: grid; width: 24px; height: 24px; margin: -2px 0; place-items: center; }
   .of { display: flex; align-items: center; justify-content: space-between; min-height: 24px; color: var(--ink-3); }
   .behind .none { margin: 0; color: var(--ink-3); }
   .time { font-variant-numeric: tabular-nums; }
@@ -331,7 +332,7 @@
   :global(.low) .ask kbd { display: none; }
   :global(.low) .ask + p { margin-top: 5px; }
   p { margin: 9px 0 0; color: var(--ink-2); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
-  .always { white-space: normal; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; transition: opacity 150ms ease-out; }
+  .always { position: relative; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; color: var(--ink-hi); text-decoration: underline; text-underline-offset: 3px; transition: opacity 150ms ease-out; }
   code { font: 12px var(--mono); color: var(--ink); }
   .line.subtle { opacity: 0.72; }
   .qhint { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; }

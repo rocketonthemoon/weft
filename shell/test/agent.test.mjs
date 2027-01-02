@@ -83,6 +83,8 @@ test("model, effort and permission are chosen under the message, before the firs
   const [ask] = await Promise.all([win.waitForRequest(/live\/threads\/option/), win.getByRole("menu", { name: "Effort" }).getByRole("menuitemradio", { name: "High" }).click()]);
   await button("Model: Large · High").waitFor();
   await shoot("settings-row");
+  for (let i = 0; i < 2; i++) await win.getByRole("button", { name: "Right pane", exact: true }).click();
+  await button("Model: Large · High").waitFor(); // closing the pane does not forget it
   // What the agent tells meanwhile does not take the keys away from where the person is in a menu.
   await button("Model: Large · High").click();
   await until(() => win.evaluate(() => document.activeElement?.getAttribute("aria-checked") === "true"), "the keys are in the menu");
@@ -254,7 +256,7 @@ test("a command waits for an answer, and always means that command", async () =>
   await win.getByText("covers only this exact command, in this project.").waitFor();
   await shoot("ask");
   await win.getByRole("button", { name: "Reject", exact: true }).click();
-  await win.getByText("not run").waitFor();
+  await win.getByText("not run", { exact: true }).waitFor();
   await say("run echo hello");
   await win.getByRole("button", { name: "Always allow" }).click();
   await win.locator(".card").last().getByRole("button", { name: "Ran echo hello Done" }).waitFor();
@@ -472,6 +474,40 @@ test("the phone shows how far subagents are, and has a way back to the newest me
   await win.locator(".thread").getByRole("button", { name: "Finished: Read the map" }).click();
   await win.getByRole("region", { name: "Subagent Read the map" }).waitFor();
   await win.getByRole("button", { name: "Close Read the map" }).click();
+  await idle();
+}));
+
+test("a form that the agent asks is answered on the phone, and a new right reaches an open phone at once", () => withPhone("prompt", async (phone) => {
+  await idle();
+  await say("elicit");
+  const thread = phone.locator(".row-title").first(), card = phone.locator(".gate-card.q-card"), box = phone.locator("textarea");
+  await card.or(thread).first().waitFor();
+  if (!(await card.count())) await thread.click();
+  await card.getByText("Enter deploy details").waitFor();
+  await until(() => card.evaluate((n) => n.getBoundingClientRect().top >= n.closest("main").getBoundingClientRect().top), "a high question is read from its beginning");
+  assert.match(await box.getAttribute("placeholder"), /^Answer above/, "the box says what it waits for");
+  await phone.getByRole("button", { name: /^Stop\b/ }).waitFor();
+  const scope = (to) => win.evaluate(async (to) => {
+    const { devices } = await (await fetch("/live/remote/status")).json();
+    await fetch("/live/remote/device/scope", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: devices.sort((a, b) => b.createdAt - a.createdAt || b.lastSeen - a.lastSeen)[0].id, scope: to }) });
+  }, to);
+  await scope("read");
+  await card.getByText(/^Read-only device/).waitFor();
+  await until(async () => card.getByRole("button", { name: "Send", exact: true }).isDisabled(), "who only reads can't answer");
+  await scope("prompt");
+  await card.getByText(/^Read-only device/).waitFor({ state: "detached" });
+  await card.getByLabel(/service/i).first().fill("harbour");
+  await card.getByLabel(/replicas/i).first().fill("2");
+  await card.getByText("staging", { exact: true }).click();
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await idle();
+  await phone.locator(".edone", { hasText: "harbour" }).getByText("Answered").waitFor();
+  await win.locator(".edone", { hasText: "harbour" }).getByText("Answered").waitFor();
+  await say("elicit");
+  await card.getByRole("button", { name: "Decline", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await phone.locator(".edone").getByText("Declined").waitFor();
   await idle();
 }));
 

@@ -43,10 +43,10 @@ export function requests(list: Entry[]): { name: string; url: string; about?: st
 export interface Step { did: string; what: string; code: boolean }
 /** A step in words: what the agent did, and with what. */
 export function step(t: Tool): Step {
-  const busy = t.status === "pending" || t.status === "in_progress";
+  const busy = t.never || t.status === "pending" || t.status === "in_progress"; // what was not done is not told as done
   const say = (did: string, does: string, what = "", code = true): Step => ({ did: busy ? does : did, what, code });
   // "Count the files" is told as it runs, and once it has. What failed or still asks was not done, so its words stay.
-  const told = (s: string) => say("", "", t.choices?.length ? s : busy ? tense(s, "does") : t.status === "completed" ? tense(s, "did") : s, false);
+  const told = (s: string) => say("", "", t.choices?.length || t.never ? s : busy ? tense(s, "does") : t.status === "completed" ? tense(s, "did") : s, false);
   const w = t.weft ? own[t.weft] : undefined;
   const m = memory(t);
   if (m) return m.saved ? say("Saved to memory", "Saving to memory", m.names.join(", ")) : say(m.names.length ? "Read memory" : "Checked memory", m.names.length ? "Reading memory" : "Checking memory", m.names.join(", "));
@@ -63,10 +63,11 @@ export function step(t: Tool): Step {
   if (!t.command && /^(terminal|bash|shell)$/i.test(t.title)) return say("Ran a command", "Running a command");
   if (/^read file$/i.test(t.title)) return say("Read a file", "Reading a file");
   if (t.about) return told(t.about);
-  if (t.kind === "execute" || t.command) return say("Ran", "Running", line(t.command || t.title));
+  if (t.kind === "execute" || t.command) return say("Ran", t.never ? "Did not run" : "Running", line(t.command || t.title));
   if (t.kind === "read") return say("Read", "Reading", bare(/^read(ing)?( file)?:?\s+/i));
   if (t.kind === "search") return say("Searched", "Searching", bare(/^(grep|search(ing|ed)?|find|glob)( for)?:?\s+/i));
   if (t.kind === "fetch") return say("Read", "Reading", bare(/^(fetch(ing)?|read(ing)?|open(ing)?):?\s+/i));
+  if (/^asking for your input$/i.test(t.title)) return say("Asked for your input", "Asking for your input");
   return say("", "", t.title, false);
 }
 
@@ -151,7 +152,7 @@ export function stepsOf(e: Entry, every: Entry[]): string {
   return n ? `${n} ${n === 1 ? "step" : "steps"}` : "";
 }
 /** Steps that are one line together. Subagents stay together however they end, and their line says it. What else failed, what asks, what changes files and what leaves the project stands by itself. */
-const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (!!e.sub || works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
+const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && !e.tool.elicitation && (!!e.sub || works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
 
 /** What a thread says of a talk that its agent summed up, to have room again. */
 export function compacted(e: Pick<Entry, "compact">, busy: boolean): string {

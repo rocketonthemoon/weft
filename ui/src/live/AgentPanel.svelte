@@ -653,16 +653,16 @@
               {/if}
             {:else}{#if !coming}<p>No threads in this project yet.</p>{/if}{/each}
           {:else}
-            {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
-            {#if t?.canLogout && t.status !== "signin"}
-              {@const busyAuth = agents.busy || !!t.signing || t.status === "starting"}
-              <button class="item" disabled={busyAuth} title={busyAuth ? "Wait until the agent is done or stop it first" : "Sign out of this agent"} onclick={() => { menu = ""; act("logout"); }}><span>Sign out</span></button>
-            {/if}
             {#if agents.entries.length}<button class="item" onclick={() => { menu = ""; ondetails(); }}><span>{agents.details ? "Hide the details" : "Show the details"}</span><small>{detailKeys}</small></button>{/if}
             <button class="item" onclick={() => { menu = ""; draft.text = "/goal "; focus(); }}><span>Set a goal</span><small>/goal</small></button>
             <button class="item" onclick={() => { menu = ""; usage(); }}><span>Usage</span><small>/usage</small></button>
             <button class="item" onclick={() => { menu = ""; onschedule(); }}><span>Scheduled tasks</span><small>/schedule</small></button>
             <button class="item" onclick={() => { menu = ""; onsettings(); }}><span>Agent settings</span></button>
+            {#if t && !agents.busy && !t.signing && t.status !== "starting"}{#each t.ways ?? [] as w (w.id)}<button class="item" title={w.about} onclick={() => { menu = ""; act("signin", { way: w.id }); }}><span>{signIn(w.name)}</span></button>{/each}{/if}
+            {#if t?.canLogout && t.status !== "signin"}
+              {@const busyAuth = agents.busy || !!t.signing || t.status === "starting"}
+              <button class="item" disabled={busyAuth} title={busyAuth ? "Wait until the agent is done or stop it first" : "Sign out of this agent"} onclick={() => { menu = ""; act("logout"); }}><span>Sign out</span></button>
+            {/if}
           {/if}
         </div>
       {/key}{/if}
@@ -950,7 +950,7 @@
   .jump span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .jump:hover { background: var(--hover-2); border-color: var(--ink-hi); }
   .last { display: block; margin-top: 10px; }
-  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .lately { display: inline; text-align: left; color: var(--ink-hi); text-decoration: underline var(--edge); text-underline-offset: 3px; white-space: normal; overflow-wrap: anywhere; }
   .lately:hover { text-decoration-color: currentColor; }
   .jump.asks { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .jump.asks:hover { background: var(--blue-hover); }

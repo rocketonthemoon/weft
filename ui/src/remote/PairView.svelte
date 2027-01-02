@@ -29,6 +29,9 @@
   let codeInput = $state("");
   let labelInput = $state("");
   let labelEl = $state<HTMLInputElement>();
+  let codeEl = $state<HTMLInputElement>();
+  // A wrong code is typed again: the field was off while it was checked, and lost the focus.
+  $effect(() => { if (error && !busy && mode === "pair") codeEl?.focus(); });
   let prefilledFromLink = $state(false);
   let didCheckUrl = false;
   let now = $state(Date.now());
@@ -228,6 +231,7 @@
             <label for="pair-code">Pairing code</label>
             <input
               id="pair-code"
+              bind:this={codeEl}
               class="text-input code-input mono"
               type="text"
               inputmode="text"

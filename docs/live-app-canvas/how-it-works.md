@@ -677,6 +677,13 @@ All of weft is one surface with lines through the whole window, and what changes
 - **Between 900 and 1180 pixels** Changes takes the room of the list of threads, which is then behind the menu. The menu button says how many notifications wait.
 - **A thread is as it was left**: where it was scrolled to, and what was written in it, also after the page was loaded again, was locked or lost its session.
   That is kept in this tab alone. Signing out and "revoked" clear it. Photos can't be kept. A round button leads to the newest message.
+- **A question with choices is a form** (`ElicitationForm.svelte`), the same on the desktop and on the phone: each question above its choices, a short list as rows
+  with their explanations, and two buttons, Send and Decline. The phone gets it cleaned (`remoteform.go`): with "Redact secrets" on, a choice that holds a secret
+  goes by its number, and the computer puts the real one back. An answer holds only for the form that it was given to.
+- **What is changed on the computer reaches an open phone at once**: what the phone may do, and whether it gets pictures and secrets. What can be chosen only on
+  the computer, such as a mode that never asks, stands in the phone's menu as "Desktop only".
+- **On a phone's keyboard, Enter makes a new line**, and the arrow sends. On a computer, Enter sends and Shift+Enter makes a new line.
+- **What was refused is not told as done.** A command that the person rejected, or that was stopped before they answered, reads "Did not run".
 - **The phone app says only what is so.** "Locked" and "signed out" show once the computer has done it. A computer that does not answer is not "not paired": it
   says so and connects by itself. The computer sends a sign every 25 seconds; without one for 40, as when it sleeps, "live" ends. What counts as new goes by
   the computer's clock, not the phone's. What an agent asks is also said to screen readers.

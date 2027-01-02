@@ -53,6 +53,7 @@
   import { closes } from "./back.ts";
   import { wide } from "./move.ts";
   import WorkSheet from "./WorkSheet.svelte";
+  import ElicitationForm from "../live/ElicitationForm.svelte";
   import StepSheet from "./StepSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageSheet from "./UsageSheet.svelte";
@@ -636,6 +637,11 @@
   let lastCount = 0;
   let lastGateCount = 0;
   let streamNearBottom = $state(true);
+  let askInView = $state(false); // who reads the question need not be led to it
+  function lookForAsk() {
+    const view = streamEl?.getBoundingClientRect();
+    askInView = !!view && [...streamEl!.querySelectorAll(".gate-card")].some((n) => { const b = n.getBoundingClientRect(); return b.top < view.bottom - 60 && b.bottom > view.top + 60; });
+  }
 
   /** The thread stays at its end as it grows, until the person scrolls up. What came in since is no sign of that. */
   let follows = true;
@@ -662,6 +668,7 @@
     wasTop = streamEl.scrollTop;
     if (follows) places.delete(thread.id);
     else places.set(thread.id, wasTop);
+    lookForAsk();
     streamNearBottom = follows || below < 180; // on its way there it counts as there
   }
 
@@ -670,6 +677,15 @@
     if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
     } else {
+      const card = [...streamEl.querySelectorAll<HTMLElement>(".gate-card")].at(-1);
+      const top = card ? card.getBoundingClientRect().top - streamEl.getBoundingClientRect().top + streamEl.scrollTop : 0;
+      if (card && streamEl.scrollHeight - top > streamEl.clientHeight) {
+        // A question that is higher than the screen is read from its beginning.
+        streamEl.scrollTop = wasTop = top - 12;
+        follows = streamNearBottom = false;
+        lookForAsk();
+        return;
+      }
       streamEl.scrollTop = streamEl.scrollHeight;
     }
     follows = true;
@@ -680,6 +696,8 @@
   const isWorking = $derived(
     thread.status === "working" || thread.status === "checking",
   );
+  /** It can be stopped, and a message waits for it: also while it asks. */
+  const isBusy = $derived(isWorking || thread.status === "asking");
   const queueReady = $derived(
     thread.status !== "starting" && thread.status !== "signin",
   );
@@ -1915,10 +1933,7 @@
     );
     const reject = raw.find((c) => c.kind.startsWith("reject") || /reject|deny/i.test(c.name));
     const allow = raw.find((c) => c.kind === "allow_once" || /allow\s*once|allow|proceed/i.test(c.name));
-    return {
-      rejectChoice: reject ?? { id: "reject_once", name: "Reject", kind: "reject_once", nonce: gate.nonce },
-      allowChoice: allow ?? { id: "allow_once", name: "Allow once", kind: "allow_once", nonce: gate.nonce },
-    };
+    return { rejectChoice: reject, allowChoice: allow }; // only what the computer offers can be answered
   }
 
   function questionOptions(gate: RemoteGate): { id: string; label: string; nonce?: string }[] {
@@ -1941,7 +1956,7 @@
 
   async function handleAnswer(
     gate: RemoteGate,
-    payload: { nonce?: string; choice?: string; text?: string; selected?: string[] },
+    payload: { nonce?: string; choice?: string; text?: string; selected?: string[]; values?: Record<string, unknown> },
   ) {
     const targetId = thread.id;
     const key = gateKey(gate);
@@ -1960,6 +1975,7 @@
         choice: payload.choice,
         text: payload.text,
         selected: payload.selected,
+        values: payload.values,
       });
       if (thread.id === targetId) {
         const { [key]: _sel, ...restSel } = gateSelected;
@@ -1980,7 +1996,7 @@
       }
       if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.status === 410)) {
         if (thread.id === targetId) {
-          gateNotice = { ...gateNotice, [key]: { text: "Already answered or expired.", isError: true } };
+          gateNotice = { ...gateNotice, [key]: { text: /expired|already used/i.test(err.message) ? "Not sent: the question was renewed meanwhile. Answer once more." : err.message, isError: true } };
         }
         onrefresh();
       } else if (thread.id === targetId) {
@@ -2358,7 +2374,7 @@
       slashDismissed = true;
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touches) { // a phone's keyboard has no Shift+Enter: there the arrow sends
       e.preventDefault();
       if (canSend) {
         const form = (e.currentTarget as HTMLTextAreaElement).form;
@@ -2366,6 +2382,8 @@
       }
     }
   }
+
+  const touches = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   interface InlineDiffLine {
     kind: "add" | "del" | "ctx" | "hunk";
@@ -2852,7 +2870,25 @@
       {@const gkey = gateKey(gate)}
       {@const busy = !!submittingGate[gkey]}
       {@const notice = gateNotice[gkey]}
-      {#if isQuestionGate(gate)}
+      {#if gate.form}
+        <section class="gate-card q-card" role="group" aria-label="{activeAgentLabel} asks: {gate.form.message}">
+          <div class="gate-head"><StatusDot status="asking" label="Question" /><h2>{activeAgentLabel} asks you</h2></div>
+          <ElicitationForm
+            inside
+            elicitation={gate.form}
+            by={activeAgentLabel}
+            pending
+            readonly={!canApprove || busy}
+            onanswer={(choice, values) => handleAnswer(gate, { nonce: gate.choices?.find((c) => c.id === choice)?.nonce, choice, values })}
+          />
+          {#if !canApprove}
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
+          {/if}
+          {#if notice?.text}
+            <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>{notice.text}</p>
+          {/if}
+        </section>
+      {:else if isQuestionGate(gate)}
         {@const q = gate.question}
         {@const opts = questionOptions(gate)}
         {@const selected = gateSelected[gkey] ?? []}
@@ -2998,25 +3034,28 @@
           {/if}
 
           <div class="gate-actions">
-            <button
-              class="btn btn-reject"
-              type="button"
-              disabled={!canApprove || busy}
-              onclick={() =>
-                handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
-            >
-              {gate.text ? rejectChoice.name : "Reject"}
-            </button>
-            <button
-              class="btn btn-primary btn-allow"
-              type="button"
-              disabled={!canApprove || busy}
-              onclick={() =>
-                handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
-            >
-              {gate.text ? allowChoice.name : "Allow once"}
-            </button>
+            {#if rejectChoice}
+              <button
+                class="btn btn-reject"
+                type="button"
+                disabled={!canApprove || busy}
+                onclick={() => handleAnswer(gate, { nonce: rejectChoice.nonce, choice: rejectChoice.id })}
+              >
+                {gate.text ? rejectChoice.name : "Reject"}
+              </button>
+            {/if}
+            {#if allowChoice}
+              <button
+                class="btn btn-primary btn-allow"
+                type="button"
+                disabled={!canApprove || busy}
+                onclick={() => handleAnswer(gate, { nonce: allowChoice.nonce, choice: allowChoice.id })}
+              >
+                {gate.text ? allowChoice.name : "Allow once"}
+              </button>
+            {/if}
           </div>
+          {#if !rejectChoice && !allowChoice}<p class="gate-ro">Answer this on your computer.</p>{/if}
 
           {#if !canApprove}
             <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
@@ -3096,7 +3135,7 @@
     {/if}
   </main>
 
-  {#if gates.length > 0 && !streamNearBottom}
+  {#if gates.length > 0 && !streamNearBottom && !askInView}
     <button
       class="gate-jump"
       type="button"
@@ -3106,7 +3145,7 @@
       <span>Needs your answer</span>
       <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
     </button>
-  {:else if !streamNearBottom}
+  {:else if !streamNearBottom && !gates.length}
     <div class="to-end">
       <button type="button" aria-label="Go to the newest message" title="Go to the newest message" transition:fade={{ duration: 120 }} onclick={() => { scrollStreamToBottom(true); streamEl?.focus({ preventScroll: true }); }}>
         <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
@@ -3133,7 +3172,9 @@
     </ul>
   {/if}
 
-  {#if canPrompt}
+  {#if gone && isComposerEmpty}
+    <!-- Nothing can be sent here any more. Words that were written stay, to be copied. -->
+  {:else if canPrompt}
     {#if attachError}
       <div class="attach-err" role="alert">
         <i aria-hidden="true" class="codicon codicon-warning"></i>
@@ -3245,13 +3286,13 @@
                 <button
                   class="btn queue-btn"
                   type="button"
-                  aria-label={isWorking && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
-                  title={isWorking && !allKept ? "Stops the agent, and sends all" : "Sends all"}
+                  aria-label={isBusy && !allKept && !queueExpanded ? "Send all now" : "Send all queued messages"}
+                  title={isBusy && !allKept ? "Stops the agent, and sends all" : "Sends all"}
                   disabled={!!thread.stopping || anyQueueBusy}
                   onclick={() => handleQueueAction(0, true)}
                 >
                   <span>{queueBusy[0] ? "Sending…" : "Send all"}</span>
-                  {#if isWorking && !allKept}<small>Stops the agent</small>{/if}
+                  {#if isBusy && !allKept}<small>Stops the agent</small>{/if}
                 </button>
               </div>
             {/if}
@@ -3288,7 +3329,7 @@
                   {@render words()}
                   <i aria-hidden="true" class="codicon codicon-{rowBusy ? 'loading codicon-modifier-spin' : 'ellipsis'}"></i>
                 </button>
-                {#if queueReady && !(isWorking && !q.kept)}
+                {#if queueReady && !(isBusy && !q.kept)}
                   <button class="btn queue-btn" type="button" disabled={!!thread.stopping || rowBusy} onclick={() => handleQueueAction(q.id, true)}>Send</button>
                 {/if}
               </div>
@@ -3302,7 +3343,7 @@
           {@const q = menuOf /* gone once the menu is closed: take what you need first */}
           <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
           <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
-            {#if queueReady && isWorking && !q.kept}
+            {#if queueReady && isBusy && !q.kept}
               <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, true); }}>
                 <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
               </button>
@@ -3566,7 +3607,7 @@
           bind:this={composerEl}
           class="composer-input"
           rows="1"
-          placeholder={isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
+          placeholder={thread.status === "asking" ? "Answer above, or queue a message" : isWorking ? "Queue a message" : "Ask for a change. @ adds context, / shows commands"}
           aria-label="Message"
           value={draft}
           oninput={handleDraftInput}
@@ -3612,7 +3653,7 @@
             {/if}
           </div>
           <div class="composer-right">
-            {#if isWorking && isComposerEmpty}
+            {#if isBusy && isComposerEmpty}
               <button
                 class="btn composer-stop-btn"
                 type="button"
@@ -3627,7 +3668,7 @@
               <button
                 class="btn btn-primary send-btn"
                 type="submit"
-                aria-label={isWorking ? "Queue message" : "Send message"}
+                aria-label={isBusy ? "Queue message" : "Send message"}
                 disabled={!canSend}
               >
                 <i aria-hidden="true" class="codicon codicon-{sending ? 'loading codicon-modifier-spin' : 'arrow-up'}"></i>
@@ -3665,7 +3706,7 @@
           >
             <span class="set-opt-label">{modelChipLabel}</span>
             {#if effortChipLabel}
-              <span class="set-opt-eff">{effortChipLabel}</span>
+              <span class="set-opt-eff">{effortChipLabel}{effortChipLabel.toLowerCase().includes("effort") ? "" : " effort"}</span>
             {/if}
             <i aria-hidden="true" class="codicon codicon-chevron-down"></i>
           </button>
@@ -3804,7 +3845,7 @@
       </span>
       {#if canApprove}
         <div class="scope-actions">
-          {#if isWorking}
+          {#if isBusy}
             <button
               class="btn composer-stop-btn"
               type="button"
@@ -3832,6 +3873,8 @@
         {#if entry.text}<i aria-hidden="true" class="codicon codicon-chevron-right chev"></i>{/if}
       </button>
     </div>
+  {:else if entry.tool?.elicitation}
+    {#if !entry.tool.choices?.length}<div class="on-thread tool-card"><ElicitationForm inside elicitation={entry.tool.elicitation} by={activeAgentLabel} pending={false} onanswer={() => {}} /></div>{/if}
   {:else if entry.tool}
     {@const t = entry.tool}
     {@const it = step(t as unknown as Tool)}
@@ -4094,7 +4137,7 @@
               type="button"
               role="menuitemradio"
               aria-checked={active}
-              disabled={optionBusy}
+              disabled={optionBusy || mv.locked}
               onclick={() => {
                 closeGuardMenu(true);
                 void pickOptionValue(modeOption.id, mv.value);
@@ -4102,7 +4145,7 @@
             >
               <span class="pop-text">
                 <span class="pop-name">{cleanOptName(mv.name)}</span>
-                {#if mv.about}<span class="pop-about">{mv.about}</span>{/if}
+                {#if mv.locked}<span class="pop-about">Desktop only — enable in weft on your computer.</span>{:else if mv.about}<span class="pop-about">{mv.about}</span>{/if}
               </span>
               <i aria-hidden="true" class="codicon codicon-check pop-check" class:off={!active}></i>
             </button>
@@ -5958,6 +6001,8 @@
     color: var(--ink-hi);
     font-size: 13px;
   }
+
+  .err-strip > span { min-width: 0; overflow-wrap: anywhere; }
 
   .err-strip i {
     color: var(--madder);

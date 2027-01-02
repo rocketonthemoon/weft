@@ -337,27 +337,28 @@ type GateQuestion struct {
 
 // GateView represents one pending approval gate or interactive question.
 type GateView struct {
-	ProjectID   int64         `json:"projectId"`
-	ThreadID    string        `json:"threadId"`
-	ThreadTitle string        `json:"threadTitle,omitempty"`
-	EntryID     int           `json:"entryId"`
-	Kind        string        `json:"kind"` // permission, question
-	Verb        string        `json:"verb,omitempty"`
-	Title       string        `json:"title,omitempty"`
-	Action      string        `json:"action"`
-	Command     string        `json:"command,omitempty"`
-	Dir         string        `json:"dir,omitempty"`
-	Path        string        `json:"path,omitempty"`
-	Why         string        `json:"why,omitempty"`
-	Text        string        `json:"text,omitempty"` // what the agent shows with its question, such as a plan
-	Outside     bool          `json:"outside,omitempty"`
-	Words       string        `json:"words"`
-	WordsSHA256 string        `json:"wordsSha256"`
-	Choices     []GateChoice  `json:"choices"`
-	Question    *GateQuestion `json:"question,omitempty"`
-	Nonce       string        `json:"nonce,omitempty"`
-	ExpiresAt   int64         `json:"expiresAt,omitempty"`
-	Forbidden   bool          `json:"-"` // internal: hard-denied remotely
+	ProjectID   int64              `json:"projectId"`
+	ThreadID    string             `json:"threadId"`
+	ThreadTitle string             `json:"threadTitle,omitempty"`
+	EntryID     int                `json:"entryId"`
+	Kind        string             `json:"kind"` // permission, question, form
+	Verb        string             `json:"verb,omitempty"`
+	Title       string             `json:"title,omitempty"`
+	Action      string             `json:"action"`
+	Command     string             `json:"command,omitempty"`
+	Dir         string             `json:"dir,omitempty"`
+	Path        string             `json:"path,omitempty"`
+	Why         string             `json:"why,omitempty"`
+	Text        string             `json:"text,omitempty"` // what the agent shows with its question, such as a plan
+	Outside     bool               `json:"outside,omitempty"`
+	Words       string             `json:"words"`
+	WordsSHA256 string             `json:"wordsSha256"`
+	Choices     []GateChoice       `json:"choices"`
+	Question    *GateQuestion      `json:"question,omitempty"`
+	Form        *agent.Elicitation `json:"form,omitempty"` // fields to fill in
+	Nonce       string             `json:"nonce,omitempty"`
+	ExpiresAt   int64              `json:"expiresAt,omitempty"`
+	Forbidden   bool               `json:"-"` // internal: hard-denied remotely
 }
 
 // EntryView is a sanitized/redacted thread entry sent to mobile clients.
@@ -475,6 +476,7 @@ type GateAnswerInput struct {
 	WordsSHA256 string
 	Text        string
 	Selected    []string
+	Values      map[string]any // of a form
 }
 
 // ImageAttachment is a validated, metadata-stripped image passed to Host.NewThread / Host.SendThread.

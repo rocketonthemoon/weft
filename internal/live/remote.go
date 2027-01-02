@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -324,7 +325,7 @@ func sanitizeOptions(opts []agent.Option, redact bool) []agent.Option {
 		for _, v := range o.Values {
 			vn, _ := remote.RedactText(v.Name, redact)
 			va, _ := remote.RedactText(v.About, redact)
-			vals = append(vals, agent.OptionValue{Value: v.Value, Name: vn, About: va})
+			vals = append(vals, agent.OptionValue{Value: v.Value, Name: vn, About: va, Locked: isForbiddenModeValue(o.Category, o.ID, v.Value)})
 		}
 		out = append(out, agent.Option{
 			ID:       o.ID,
@@ -598,12 +599,17 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 			Answer:  tool.Question.Answer,
 		}
 	}
+	var form *agent.Elicitation
+	if tool.Elicitation != nil {
+		kind, form = "form", phoneForm(tool.Elicitation, redact)
+	}
 	choices := make([]remote.GateChoice, 0, len(tool.Choices))
 	for _, c := range tool.Choices {
 		if remote.IsChoiceForbidden(c.Kind) || remote.IsChoiceForbidden(c.ID) {
 			continue
 		}
-		choices = append(choices, remote.GateChoice{ID: c.ID, Name: c.Name, Kind: c.Kind})
+		name, _ := remote.RedactText(c.Name, redact)
+		choices = append(choices, remote.GateChoice{ID: c.ID, Name: name, Kind: c.Kind})
 	}
 	rawWords := strings.TrimSpace(tool.Words)
 	if rawWords == "" {
@@ -613,6 +619,11 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 		rawWords = strings.TrimSpace(rawWords + "\n" + tool.Command)
 	}
 	words, _ := remote.RedactText(rawWords, redact)
+	asked := rawWords // an answer holds only for what was asked, to the last option
+	if form != nil {
+		whole, _ := json.Marshal(tool.Elicitation)
+		asked += "\n" + string(whole)
+	}
 	cmd, _ := remote.RedactText(tool.Command, redact)
 	why, _ := remote.RedactText(tool.Why, redact)
 	title, _ := remote.RedactText(tool.Title, redact)
@@ -659,9 +670,10 @@ func buildGateView(projectID int64, th agent.Head, e agent.Entry, redact bool) (
 		Text:        text,
 		Outside:     tool.Outside,
 		Words:       words,
-		WordsSHA256: remote.HashWords(rawWords),
+		WordsSHA256: remote.HashWords(asked),
 		Choices:     choices,
 		Question:    q,
+		Form:        form,
 		Forbidden:   forbidden,
 	}, true
 }
@@ -840,10 +852,24 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			cp.Words, _ = remote.RedactText(cp.Words, redact)
 			cp.Why, _ = remote.RedactText(cp.Why, redact)
 			cp.About, _ = remote.RedactText(cp.About, redact)
+			if cp.Elicitation != nil {
+				cp.Elicitation = phoneForm(cp.Elicitation, redact)
+			}
+			if cp.Question != nil {
+				asked := *cp.Question
+				asked.Text, _ = remote.RedactText(asked.Text, redact)
+				asked.Answer, _ = remote.RedactText(asked.Answer, redact)
+				asked.Options = slices.Clone(asked.Options)
+				for i := range asked.Options {
+					asked.Options[i], _ = remote.RedactText(asked.Options[i], redact)
+				}
+				cp.Question = &asked
+			}
 			// Never expose always-allow choices in serialized tool payload either.
 			safeChoices := make([]agent.Choice, 0, len(cp.Choices))
 			for _, c := range cp.Choices {
 				if !remote.IsChoiceForbidden(c.Kind) && !remote.IsChoiceForbidden(c.ID) {
+					c.Name, _ = remote.RedactText(c.Name, redact)
 					safeChoices = append(safeChoices, c)
 				}
 			}
@@ -1005,6 +1031,9 @@ func (h remoteHost) AnswerGate(ctx context.Context, in remote.GateAnswerInput) e
 	}
 	if g.Forbidden {
 		return remote.ErrForbiddenAction
+	}
+	if el := target.Tool.Elicitation; el != nil {
+		return ss.threads.AnswerElicitation(in.ThreadID, in.EntryID, in.ChoiceID, formValues(el, in.Values))
 	}
 	var instead *agent.Request
 	choiceID := in.ChoiceID

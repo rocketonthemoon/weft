@@ -634,8 +634,13 @@
         const next = ev.data as { scope?: DeviceInfo["scope"] } | null;
         if (me && next?.scope) me = { ...me, scope: next.scope };
         void refreshState();
+        if (activeThreadId) void loadThread(activeThreadId, true); // what it may answer changed too
         return;
       }
+      case "prefs":
+        void probeAuth();
+        if (activeThreadId) void loadThread(activeThreadId, true);
+        return;
       case "state": {
         const next = ev.data as Partial<RemoteStateResponse> | null;
         const hasStateFields =
@@ -1256,6 +1261,11 @@
       const msg = err instanceof Error ? err.message : "Could not open project.";
       homeError = msg;
       switchError = msg;
+      if (screen !== "home") { // it is said where another project can be chosen
+        showDrawer = false;
+        showFolderBrowse = false;
+        showProjects = true;
+      }
     } finally {
       switchingProject = false;
     }
@@ -1629,7 +1639,7 @@
                     {/if}
                   {/if}
                   {#if pending || isNew(t)}
-                    <span class="unread-dot" class:ask={pending} aria-label={pending ? "Pending approval" : "Unread"}></span>
+                    <span class="unread-dot" class:ask={pending} role="img" aria-label={pending ? "Pending approval" : "Unread"}></span>
                   {/if}
                   <span class="age mono">{formatAge(t.updated)}</span>
                 </div>
@@ -1799,7 +1809,7 @@
         </button>
       </div>
 
-      {#if stays && canPrompt}
+      {#if stays && canPrompt && remoteState.project}
         <button class="drawer-item begin" class:current={screen === "home"} type="button" onclick={newThread}>
           <i aria-hidden="true" class="codicon codicon-add"></i>
           <span class="drawer-item-name">New thread</span>
@@ -1908,7 +1918,7 @@
           aria-label="Search threads"
           bind:value={drawerSearch}
         />
-        {#if canPrompt && !stays}
+        {#if canPrompt && !stays && remoteState.project}
           <button
             class="btn btn-primary drawer-new"
             type="button"
@@ -1957,21 +1967,16 @@
       {#if showFolderBrowse}
         <div class="folder-browser">
           <div class="folder-bar">
-            <button
+            {#if folderState?.canGoUp && folderState.parent}<button
               class="btn"
               type="button"
               onclick={() => {
-                if (folderState?.canGoUp && folderState.parent) {
-                  void openFolderBrowser(folderState.parent);
-                } else {
-                  cancelFolderBrowse();
-                  showFolderBrowse = false;
-                }
+                if (folderState?.parent) void openFolderBrowser(folderState.parent);
               }}
             >
               <i aria-hidden="true" class="codicon codicon-arrow-left"></i>
-              <span>{folderState?.canGoUp ? "Up" : "Recent"}</span>
-            </button>
+              <span>Up</span>
+            </button>{/if}
             <span class="folder-cur mono" title={folderState?.current ?? ""}><bdi>{folderState?.current ?? "…"}</bdi></span>
           </div>
           {#if folderError}
@@ -2009,16 +2014,6 @@
           {/if}
           {#if folderState?.current}
             <div class="sheet-actions">
-              <button
-                class="btn"
-                type="button"
-                onclick={() => {
-                  cancelFolderBrowse();
-                  showFolderBrowse = false;
-                }}
-              >
-                Back
-              </button>
               <button
                 class="btn btn-primary"
                 type="button"
@@ -2682,11 +2677,8 @@
   .proj-row-path {
     font-size: 12px;
     color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    direction: rtl;
-    text-align: left;
+    line-height: 17px;
+    overflow-wrap: anywhere; /* two folders of one name are told apart by all of it */
   }
 
   .new-form {
