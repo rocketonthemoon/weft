@@ -136,10 +136,22 @@ export function together(list: Entry[]): string {
   return all[0].toUpperCase() + all.slice(1);
 }
 const works = (e: Entry) => e.tool?.status === "pending" || e.tool?.status === "in_progress";
-/** The step that runs now, among these. */
-export const now = (list: Entry[]) => list.findLast(works);
-/** Steps that are one line together. What failed, what asks, what changes files and what leaves the project stands by itself. */
-const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
+/** The step that runs now, among these. A subagent goes on beside what the agent does itself. */
+export const now = (list: Entry[]) => list.findLast((e) => works(e) && !e.sub) ?? list.findLast(works);
+/** What a line that holds several steps says of them, without the one that runs now: "Started 3 subagents · 2 still running". */
+export function folded(list: Entry[], busy: boolean): string {
+  const at = busy ? now(list) : undefined;
+  const still = list.filter((e) => e.sub && works(e)).length;
+  const failed = list.filter((e) => e.sub && e.tool?.status === "failed").length;
+  return together(at && !at.sub ? list.filter((e) => e !== at) : list) + (still ? ` · ${still} still running` : "") + (failed ? ` · ${failed} failed` : "");
+}
+/** How much a subagent did so far, of all entries of its thread: "7 steps". */
+export function stepsOf(e: Entry, every: Entry[]): string {
+  const n = every.filter((x) => x.of === e.sub!.id && x.tool).length;
+  return n ? `${n} ${n === 1 ? "step" : "steps"}` : "";
+}
+/** Steps that are one line together. Subagents stay together however they end, and their line says it. What else failed, what asks, what changes files and what leaves the project stands by itself. */
+const folds = (e: Entry) => e.type === "thought" || (!!e.tool && !e.tool.choices?.length && !e.tool.question && !e.tool.questionFallback && (!!e.sub || works(e) || e.tool.status === "completed") && e.tool.back !== "failed" && e.tool.back !== "stopped" && !e.tool.diffs?.length && !["edit", "delete", "move"].includes(e.tool.kind) && !hands(e.tool) && !gives(e.tool) && !weighs.includes(e.tool.weft ?? "") && !(e.tool.status === "completed" && memory(e.tool)?.saved));
 
 /** What a thread says of a talk that its agent summed up, to have room again. */
 export function compacted(e: Pick<Entry, "compact">, busy: boolean): string {

@@ -11,13 +11,15 @@
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  let { label, list, one, working, icon, onpick, onclose, more }: {
+  let { label, list, one, working, icon, far, onpick, onclose, more }: {
     label: string;
     /** Undefined if a step was opened right from the thread. */
     list?: RemoteEntry[];
     one?: RemoteEntry;
     working: boolean;
     icon: (t: Tool) => string;
+    /** How much a subagent did so far. */
+    far: (e: RemoteEntry) => string;
     onpick: (e?: RemoteEntry) => void;
     onclose: () => void;
     /** Its files, changes and pictures. */
@@ -28,11 +30,12 @@
   const plain = (s: string) => s.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/gm, "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
   const words = (e: RemoteEntry) => {
     if (!e.tool) return { did: e.type === "text" ? "" : "Thinking", what: e.type === "text" ? plain(e.text ?? "") : "", code: false, sub: "" };
+    if (e.sub) return { did: "", what: e.tool.title, code: false, sub: far(e) };
     const it = step(e.tool as unknown as Tool);
     const what = it.what.split("\n")[0];
     return memory(e.tool as unknown as Tool) && what ? { did: it.did, what: "", code: false, sub: what } : { ...it, what, sub: "" };
   };
-  const busy = (e: RemoteEntry) => (e.tool?.back ? e.tool.back === "running" : working && /^(pending|in_progress)$/.test(e.tool?.status ?? ""));
+  const busy = (e: RemoteEntry) => (e.tool?.back ? e.tool.back === "running" : (working || !!e.sub) && /^(pending|in_progress)$/.test(e.tool?.status ?? ""));
   const bad = (e: RemoteEntry) => {
     const is = e.tool?.back ?? e.tool?.status ?? "";
     return { failed: "Failed", rejected: "Rejected", stopped: "Stopped" }[is] ?? "";
@@ -96,7 +99,7 @@
   <div class="part">
     <div class="of">
       <span>{what}</span>
-      <button class="copy" type="button" aria-label={copied === what ? "Copied" : `Copy the ${what.toLowerCase()}`} onclick={() => void copy(what, s)}>
+      <button class="copy" type="button" title="Copy" aria-label={copied === what ? "Copied" : `Copy the ${what.toLowerCase()}`} onclick={() => void copy(what, s)}>
         <i aria-hidden="true" class="codicon codicon-{copied === what ? 'check' : 'copy'}"></i>
       </button>
     </div>

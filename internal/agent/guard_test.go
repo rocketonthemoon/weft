@@ -307,11 +307,25 @@ func TestLongAnswerIsCut(t *testing.T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for range 5 {
-		m.say(x, "", "agent", acp.TextBlock(strings.Repeat("a", 1<<20)))
+		m.say(x, "", "agent", "", acp.TextBlock(strings.Repeat("a", 1<<20)))
 	}
 	e := x.entries[len(x.entries)-1]
 	if got := e.text(); len(got) != mostSaid+len(tooLong) || !strings.HasSuffix(got, tooLong) {
 		t.Error(len(got))
+	}
+}
+
+func TestTwoMessagesAreTwoTexts(t *testing.T) {
+	b := newBench(t, nil)
+	m, x := b.m, b.of(b.start())
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range [][2]string{{"m1", "One is "}, {"m1", "in."}, {"m2", "- Two"}, {"", " and three"}} {
+		m.say(x, "", "text", s[0], acp.TextBlock(s[1]))
+	}
+	n := len(x.entries)
+	if n < 2 || x.entries[n-2].text() != "One is in." || x.entries[n-1].text() != "- Two and three" {
+		t.Errorf("%d: %q", n, x.entries[n-1].text())
 	}
 }
 
@@ -572,6 +586,28 @@ func TestStepsOfOneToolAtOnceKeepTheirOwnWords(t *testing.T) {
 	tell("e", "/three")
 	says("e", "/three")
 	says("f", "/four")
+	b.must(b.m.Stop(b.thread))
+	b.until(Idle)
+}
+
+// Not every agent tells what it gave a tool. That the person stopped it is known all the same.
+func TestStoppedWithoutTheInput(t *testing.T) {
+	b, _ := guard(t, AskRisky, &Control{Address: "http://127.0.0.1:1", Known: func(s string) (string, bool) {
+		return map[string]string{"web": "Use the web"}[s], false
+	}})
+	th := b.of(b.thread)
+	h, c := &Hand{b.m, th}, &client{m: b.m, t: th}
+	input := json.RawMessage(`{"search":"weft"}`)
+	b.must(c.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.StartToolCall("a", "mcp__weft__web", acp.WithStartStatus(acp.ToolCallStatusInProgress))}))
+	b.must(h.May(t.Context(), Wish{Tool: "web", Words: "Search the web: weft", Looks: true, Input: input}))
+	h.Stopped("web", input)
+	b.must(c.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.UpdateToolCall("a", acp.WithUpdateStatus(acp.ToolCallStatusFailed))}))
+	b.m.mu.Lock()
+	is := th.tool("", "a").Tool.Status
+	b.m.mu.Unlock()
+	if is != "stopped" {
+		t.Errorf("it is %q", is)
+	}
 	b.must(b.m.Stop(b.thread))
 	b.until(Idle)
 }

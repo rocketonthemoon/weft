@@ -157,9 +157,9 @@
         return;
       }
       if (err instanceof ApiError && err.status === 403) {
-        shotNote = "Screenshots are disabled on this computer. Enable them in Remote in Settings.";
+        shotNote = "Screenshots are disabled on your computer. Enable them in Settings › Remote.";
       } else if (err instanceof ApiError && err.status === 409) {
-        shotNote = "The weft desktop window is closed or hidden. Open it on this computer to capture a screenshot.";
+        shotNote = "The weft desktop window is closed or hidden. Open it on your computer to capture a screenshot.";
       } else {
         shotError = err instanceof Error ? err.message : "Could not capture screenshot.";
       }
@@ -190,20 +190,20 @@
     </div>
     {#if tab === "changes"}
       {#if files.length > 1}
-        <button class="icon-btn" type="button" aria-label="Go to a file" onclick={() => (choosing = true)}>
+        <button class="icon-btn" type="button" aria-label="Go to a file" title="Go to a file" onclick={() => (choosing = true)}>
           <i aria-hidden="true" class="codicon codicon-list-unordered"></i>
         </button>
       {/if}
-      <button class="icon-btn" type="button" aria-label="More" onclick={() => (more = true)}>
+      <button class="icon-btn" type="button" aria-label="More" title="More" onclick={() => (more = true)}>
         <i aria-hidden="true" class="codicon codicon-ellipsis"></i>
       </button>
     {:else}
-      <button class="icon-btn" type="button" aria-label="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
+      <button class="icon-btn" type="button" aria-label="Capture screenshot" title="Capture screenshot" onclick={fetchShot} disabled={shotLoading}>
         <i aria-hidden="true" class="codicon codicon-device-camera"></i>
       </button>
     {/if}
     {#if beside}
-      <button class="icon-btn" type="button" aria-label="Close" title="Close" onclick={onback}>
+      <button class="icon-btn" type="button" aria-label="Close" title="Close (Esc)" onclick={onback}>
         <i aria-hidden="true" class="codicon codicon-close"></i>
       </button>
     {/if}
@@ -297,7 +297,7 @@
         {#if !allowScreenshots && !shotUrl && !shotNote}
           <div class="notice">
             <i aria-hidden="true" class="codicon codicon-device-camera"></i>
-            <span>Screenshots may be disabled on this computer. Enable them in Remote in Settings to capture the desktop window.</span>
+            <span>Screenshots may be disabled on your computer. Enable them in Settings › Remote to capture the desktop window.</span>
           </div>
         {/if}
 

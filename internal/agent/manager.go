@@ -118,7 +118,7 @@ type thread struct {
 	uses          int               // of weft's tools in this turn
 	early         []early           // uses that the agent has not told of yet
 	subs          map[string]*Entry // its subagents by id, since the agent was started
-	over          []string          // what ended behind the talk, and the thread does not say so yet
+	over          []ending          // what ended behind the talk, and the thread does not say so yet
 	hushed        time.Time         // when it was told so last
 	hush          time.Time         // until then, what the agent says of its stopped subagents is not wanted
 	backAt        time.Time         // when something behind the talk ended last
@@ -198,6 +198,7 @@ type Request struct {
 	Now    bool     `json:"now,omitempty"`  // the agent stops for it
 	ID     int      `json:"-"`              // while it waits
 	own    bool     // the agent goes on by itself, so nothing is sent
+	ends   int      // the entry of what ended, and made it go on
 	next   bool     // the person wrote it after they pressed Stop, or wants it now
 
 	due     bool   // a step ended since it waits, so the agent gets it
@@ -1199,7 +1200,7 @@ func (m *Manager) fallbackTitle(ctx context.Context, id string) string {
 // begin starts a turn. e is the request's entry if it is already in the thread. m.mu is held.
 func (m *Manager) begin(t *thread, r Request, e *Entry) {
 	if e == nil {
-		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Images: r.Images, About: r.About, Marks: r.Marks, Files: r.Files})
+		e = t.add(&Entry{Type: "user", Text: r.Text, From: r.From, Auto: r.Auto, Ends: r.ends, Images: r.Images, About: r.About, Marks: r.Marks, Files: r.Files})
 	}
 	if t.head.Title == "" {
 		t.head.Title = titleFromRequest(r)

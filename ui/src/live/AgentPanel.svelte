@@ -8,7 +8,7 @@
   import Composer from "./Composer.svelte";
   import GoalStrip from "./GoalStrip.svelte";
   import VariationBar from "./VariationBar.svelte";
-  import { compacted, gives, has, lastOf, now, part, requests, rows, step, together, wentWrong } from "./steps.ts";
+  import { compacted, gives, has, folded, lastOf, now, part, requests, rows, step, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
@@ -20,7 +20,7 @@
   import Marks from "./Marks.svelte";
   import UsageStrip from "./UsageStrip.svelte";
   import Behind from "./Behind.svelte";
-  import { behind, runs, type Work } from "./behind.ts";
+  import { behind, how, runs, type Work } from "./behind.ts";
   import Thumb from "./Thumb.svelte";
   import ToolCard from "./ToolCard.svelte";
   import type { Git } from "./git.svelte.ts";
@@ -544,7 +544,7 @@
 
 {#snippet entry(e: Entry, at = "")}
         {#if agents.details && e.began}<div class="time"><time datetime={new Date(e.began).toISOString()}>{clock(e.began)}</time>{#if lasted(e) >= 100}<span>{took(lasted(e))}</span>{/if}{#if e.waited && e.type !== "user"}<span class="waited">waited {took(e.waited)} for you</span>{/if}</div>{/if}
-        {#if e.auto === "woke"}<p class="note woke"><State is={/^Failed/.test(e.text ?? "") ? "failed" : /^Stopped/.test(e.text ?? "") ? "loose" : "done"} /><span title={e.text}>{e.text}</span></p>
+        {#if e.auto === "woke"}<p class="note woke"><State is={/^Failed/.test(e.text ?? "") ? "failed" : /^Stopped/.test(e.text ?? "") ? "loose" : "done"} />{#if agents.every.some((x) => x.id === e.ends)}<button class="ends" title="Show what it did" onclick={() => onbehind(agents.every.find((x) => x.id === e.ends)!)}>{e.text}</button>{:else}<span title={e.text}>{e.text}</span>{/if}</p>
         {:else if e.type === "user" && e.auto}
           {@const more = parts(e.text ?? "")[1]}
           <div><button class="thought" aria-expanded={!!openThought[e.id]} onclick={() => (openThought[e.id] = !openThought[e.id])}>{told(e)}<i aria-hidden="true" class="codicon codicon-chevron-{openThought[e.id] ? 'down' : 'right'}"></i></button>
@@ -686,7 +686,7 @@
           {@const live = agents.busy ? now(e.fold) : undefined}
           <!-- A step that the person opened stays in sight when the next one makes it one of several. -->
           {@const shows = openThought[-e.id] ?? e.fold.some((x) => x.tool && opened[`${x.tool.id} out`])}
-          <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{together(e.fold)}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
+          <div class="fold"><button class="thought" class:live aria-expanded={shows} onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>{#if live?.tool && !live.sub && !shows}{@const it = step(live.tool)}<span class="now">{it.did} <span class:code={it.code}>{it.what.split("\n")[0]}</span></span><State is="working" />{#if live.began && nowTick - live.began >= 1000}<small class="elapsed">{took(Math.floor((nowTick - live.began) / 1000) * 1000)}</small>{/if}{:else}{folded(e.fold, false)}{#if !shows && e.fold.some((x) => x.sub && how(x) === "working")}<State is="working" />{/if}{/if}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>
             {#if shows}<div class="thinking">{#each e.fold as x (x.id)}{@render entry(x)}{/each}</div>
             {:else}{@const saw = e.fold.flatMap((x) => (x.tool?.images ?? []).map((p, i) => ({ p, i, x })))}
               {#if saw.length}<div class="saw" role="group" aria-label="What the agent saw">{#each saw as s (`${s.x.id} ${s.i}`)}<button title={step(s.x.tool!).did + " " + step(s.x.tool!).what} aria-label="Show the step of this picture" onclick={() => { opened[`${s.x.tool!.id} out`] = true; openThought[-e.id] = true; }}><img src={src(s.p)} alt="" /></button>{/each}</div>{/if}
@@ -972,6 +972,7 @@
   .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px; background: var(--well); border-radius: 2px; font: 12px/22px var(--mono); }
   .chip i { font-size: 14px; }
+  .ends { min-width: 0; overflow: hidden; color: inherit; text-align: left; text-overflow: ellipsis; text-decoration: underline; text-decoration-color: var(--edge-2); text-underline-offset: 3px; white-space: nowrap; } .ends:hover { color: var(--ink-hi); text-decoration-color: currentColor; }
   .woke { display: flex; align-items: center; gap: 9px; } .woke span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thought { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--ink-3); text-align: left; white-space: normal; }
   .thought i { flex: none; font-size: 14px; }

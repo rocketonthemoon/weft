@@ -47,7 +47,7 @@
       </span>
     </button>
     {#if w.stops && canStop}
-      <button class="stop" type="button" aria-label="Stop {w.name}" disabled={!!stopping[w.key]} onclick={() => onstop(w)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
+      <button class="stop" type="button" title="Stop" aria-label="Stop {w.name}" disabled={!!stopping[w.key]} onclick={() => onstop(w)}><i aria-hidden="true" class="codicon codicon-debug-stop"></i></button>
     {/if}
   </li>
 {/snippet}

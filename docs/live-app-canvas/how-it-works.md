@@ -456,6 +456,9 @@ those of Go and Django. `internal/live/checks.go` runs them, `internal/agent/che
 - **A subagent's steps are not in the talk.** What it asks is, as any other question, and the list says "asks you".
 - **The agent goes on by itself** when one of them ends ("Finished: npm test"). That is a turn like any other: it can ask, it can be stopped, and what it
   changes can be undone. Nobody's message waits for a subagent.
+- **That line opens what ended** (`ends` of the entry): a command with its output, a subagent at what it reported. Two messages of the agent in a row are
+  two texts, told apart by the name that the protocol gives each (`messageId`), so that the line stands between the right ones.
+- **Subagents that began together are one line**, however they end: "Started 3 subagents · 1 still running · 1 failed". It opens to each with its number of steps.
 - **Stop** in the list ends one subagent. Stop at the message box ends the agent and all of its subagents, and what it would still say about that is not
   shown. A command in the background can't be stopped alone: the protocol has nothing for it, so there is no button that does nothing.
 - This comes from the protocol (`subagent_update`, `session_message`, the output of terminals). An agent that tells nothing of it shows nothing.
@@ -668,6 +671,15 @@ All of weft is one surface with lines through the whole window, and what changes
 - **The bell** lists which threads wait for an answer and which have finished since the person last looked at them. Only the times of looking are kept, on that device.
 - **On the phone** (`ui/src/remote/move.ts`) a screen pulls the next one in, by a view transition. A sheet and the menu slide, and give the focus
   back as they start to leave. After the browser's own swipe back (`hasUAVisualTransition`) nothing moves a second time.
+- **Back closes the last thing that opened** (`ui/src/remote/back.ts`): a menu, a sheet, a step in it, Changes, then the thread, or the thread before it. Each
+  is a layer, and the browser's history has as many entries as there are layers, so what was closed with its button leaves no dead step. Forward goes
+  nowhere, as what was closed is not kept. Escape does the same for what stands beside a thread.
+- **Between 900 and 1180 pixels** Changes takes the room of the list of threads, which is then behind the menu. The menu button says how many notifications wait.
+- **A thread is as it was left**: where it was scrolled to, and what was written in it, also after the page was loaded again, was locked or lost its session.
+  That is kept in this tab alone. Signing out and "revoked" clear it. Photos can't be kept. A round button leads to the newest message.
+- **The phone app says only what is so.** "Locked" and "signed out" show once the computer has done it. A computer that does not answer is not "not paired": it
+  says so and connects by itself. The computer sends a sign every 25 seconds; without one for 40, as when it sleeps, "live" ends. What counts as new goes by
+  the computer's clock, not the phone's. What an agent asks is also said to screen readers.
 
 ## The tools on the canvas
 

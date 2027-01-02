@@ -268,6 +268,8 @@ export interface RemoteEntry {
   /** The subagent that did this. */
   of?: string;
   auto?: string;
+  /** What ended behind the talk, as its entry. */
+  ends?: number;
   compact?: { from?: number; is: "running" | "done" | "failed" | "stopped"; error?: string };
   plan?: { text: string; status: string }[];
   checks?: { name: string; status: string; output?: string }[];
@@ -343,7 +345,7 @@ export function newIdempotencyKey(): string {
 
 async function parseError(res: Response): Promise<ApiError> {
   if (res.status === 502 || res.status === 503 || res.status === 504) {
-    return new ApiError(res.status, "weft on this computer is unreachable or restarting.");
+    return new ApiError(res.status, "weft on your computer is unreachable or restarting.");
   }
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
@@ -436,13 +438,17 @@ async function request<T>(
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (merged.timedOut()) {
-      throw new ApiError(0, "Request timed out. Check your connection to this computer.");
+      throw new ApiError(0, "Request timed out. Check your connection to your computer.");
     }
+    if (err instanceof TypeError) throw new ApiError(0, AWAY);
     throw err;
   } finally {
     merged.cleanup();
   }
 }
+
+/** What a request that did not get there says. The browser's own words are "Failed to fetch". */
+const AWAY = "Your computer could not be reached. Check that it is on and weft is open, then try again.";
 
 export const getHealth = (signal?: AbortSignal) =>
   request<HealthInfo>("GET", "/remote/api/health", { signal, timeoutMs: 8000 });
@@ -692,8 +698,9 @@ export async function getScreenshot(signal?: AbortSignal): Promise<Blob> {
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (merged.timedOut()) {
-      throw new ApiError(0, "Screenshot timed out. Check your connection to this computer.");
+      throw new ApiError(0, "Screenshot timed out. Check your connection to your computer.");
     }
+    if (err instanceof TypeError) throw new ApiError(0, AWAY);
     throw err;
   } finally {
     merged.cleanup();
@@ -719,6 +726,7 @@ export function connectRemoteSocket(handlers: {
   let timer: number | null = null;
   let connectTimer: number | null = null;
   let onlineTimer: number | null = null;
+  let quiet = 0;
   let hiddenAt = 0;
   const manageVisibility = handlers.manageVisibility !== false;
 
@@ -733,7 +741,17 @@ export function connectRemoteSocket(handlers: {
     }
   };
 
+  /** The computer says every 25 seconds that it is there. One that sleeps says nothing, and closes nothing. */
+  const heard = () => {
+    window.clearTimeout(quiet);
+    quiet = window.setTimeout(() => {
+      teardownSocket();
+      scheduleReconnect();
+    }, 40000);
+  };
+
   const teardownSocket = () => {
+    window.clearTimeout(quiet);
     if (ws) {
       try {
         ws.onopen = null;
@@ -767,7 +785,8 @@ export function connectRemoteSocket(handlers: {
     if (stopped) return;
     clearTimers();
     teardownSocket();
-    handlers.onState(navigator.onLine ? "reconnecting" : "offline");
+    // Once it is said that the computer is away, it stays said until it is back.
+    handlers.onState(navigator.onLine && consecutiveCloses < 3 ? "reconnecting" : "offline");
 
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/remote/ws`;
@@ -794,11 +813,13 @@ export function connectRemoteSocket(handlers: {
       }
       attempt = 0;
       consecutiveCloses = 0;
+      heard();
       handlers.onState("live");
       handlers.onOpen?.();
     };
 
     ws.onmessage = (msg) => {
+      heard();
       if (typeof msg.data !== "string") return;
       try {
         const parsed = JSON.parse(msg.data) as RemoteWsEvent;
@@ -813,6 +834,7 @@ export function connectRemoteSocket(handlers: {
     };
 
     ws.onclose = () => {
+      window.clearTimeout(quiet);
       if (connectTimer !== null) {
         window.clearTimeout(connectTimer);
         connectTimer = null;

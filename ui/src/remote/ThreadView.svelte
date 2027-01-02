@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Where the person was in a thread that Changes took the place of. */
+  const places = new Map<string, number>();
+</script>
+
 <script lang="ts">
   // Thread detail view aligned with weft's Over-and-Under AgentPanel and ToolCard.
   import { setContext, untrack, tick } from "svelte";
@@ -7,7 +12,7 @@
   import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
-  import { gave, helps, input, now, requests, compacted, rows, step, together, turn, type Fold } from "../live/steps.ts";
+  import { gave, helps, input, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -44,6 +49,8 @@
   } from "./api.ts";
   import BehindSheet from "./BehindSheet.svelte";
   import MobileSheet from "./MobileSheet.svelte";
+  import { fade } from "svelte/transition";
+  import { closes } from "./back.ts";
   import { wide } from "./move.ts";
   import WorkSheet from "./WorkSheet.svelte";
   import StepSheet from "./StepSheet.svelte";
@@ -89,6 +96,8 @@
     allowScreenshots = false,
     conn = "live",
     threadError = "",
+    loading = false,
+    gone = false,
     draft = "",
     attachments = [],
     files = [],
@@ -101,6 +110,9 @@
     onRotateIdempotencyKey,
     onback,
     ondiffs: openDiffs,
+    oncloseDiffs,
+    news = 0,
+    newsAsks = false,
     onopenDrawer,
     onopenProjects,
     onnewThreadWithAgent,
@@ -126,6 +138,9 @@
     allowScreenshots?: boolean;
     conn?: ConnState;
     threadError?: string;
+    loading?: boolean;
+    /** It is not there any more. What was written can still be copied. */
+    gone?: boolean;
     draft?: string;
     attachments?: PendingAttachment[];
     files?: string[];
@@ -138,6 +153,10 @@
     onRotateIdempotencyKey?: (threadId: string) => void;
     onback: () => void;
     ondiffs: (filePath?: string) => void;
+    oncloseDiffs?: () => void;
+    /** How many notifications wait in the menu, and whether one of them asks. */
+    news?: number;
+    newsAsks?: boolean;
     onopenDrawer?: () => void;
     onopenProjects?: () => void;
     onnewThreadWithAgent?: (agentId: string) => void;
@@ -621,6 +640,19 @@
   /** The thread stays at its end as it grows, until the person scrolls up. What came in since is no sign of that. */
   let follows = true;
   let wasTop = 0;
+  // Back from Changes, which took its place, it is where the person was.
+  const place = untrack(() => (every.length ? places.get(thread.id) : undefined));
+  if (place === undefined) places.delete(untrack(() => thread.id));
+  else {
+    follows = false;
+    lastCount = untrack(() => every.length + gates.length);
+    lastGateCount = untrack(() => gates.length);
+  }
+  $effect(() => {
+    if (!streamEl || place === undefined) return;
+    streamEl.scrollTop = wasTop = place;
+    untrack(updateStreamNearBottom);
+  });
 
   function updateStreamNearBottom() {
     if (!streamEl) return;
@@ -628,12 +660,14 @@
     if (below < 24) follows = true;
     else if (streamEl.scrollTop < wasTop - 1) follows = false;
     wasTop = streamEl.scrollTop;
-    streamNearBottom = below < 180;
+    if (follows) places.delete(thread.id);
+    else places.set(thread.id, wasTop);
+    streamNearBottom = follows || below < 180; // on its way there it counts as there
   }
 
   function scrollStreamToBottom(smooth = false) {
     if (!streamEl) return;
-    if (smooth) {
+    if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
     } else {
       streamEl.scrollTop = streamEl.scrollHeight;
@@ -662,7 +696,7 @@
     if (queuedMessages.length <= 1) queueExpanded = false;
   });
   const canSend = $derived(
-    canPrompt && !sending && !attachBusy && !isComposerEmpty,
+    canPrompt && !gone && !sending && !attachBusy && !isComposerEmpty,
   );
   const lastEntry = $derived(entries.at(-1));
   const quickChoices = $derived(
@@ -710,10 +744,10 @@
     return `${it.did} ${it.what.split("\n")[0]}`.trim();
   });
 
-  /** The step that runs has a line of its own, which says so. Among folded steps it has none. */
+  /** The step that runs has a line of its own, which says so. Among folded steps it has none, but what starts subagents counts them. */
   const stepShown = $derived.by(() => {
     const going = now(entries as unknown as Entry[]);
-    return entries.at(-1)?.compact?.is === "running" || (!!going && shown.some((r) => r === going));
+    return entries.at(-1)?.compact?.is === "running" || (!!going && (!!going.sub || shown.some((r) => r === going)));
   });
   const liveStep = $derived(activeTool || thread.focus || thread.step || "Working…");
 
@@ -722,7 +756,7 @@
       working: "Working",
       starting: "Starting",
       checking: "Checking",
-      asking: "Waiting",
+      asking: "Asking",
       signin: "Sign-in",
       broken: "Broken",
       idle: "Idle",
@@ -740,7 +774,24 @@
   const workGoing = $derived(work.filter(runs));
   const workAsks = $derived(work.filter((w) => w.is === "asks").length);
   /** What a line that holds several steps says of them. Of a turn's end it is the time. */
-  const foldWords = (fold: Entry[]) => together(isWorking && now(fold) ? fold.filter((x) => x !== now(fold)) : fold);
+  /** Said to who hears the page instead of seeing it: what the agent asks, and that it was answered elsewhere. */
+  let heard = $state("");
+  let asking: string[] = [];
+  $effect.pre(() => {
+    const now = gates.map(gateKey);
+    untrack(() => {
+      const fresh = gates.find((g) => !asking.includes(gateKey(g))), ended = asking.filter((k) => !now.includes(k));
+      if (fresh) heard = `${activeAgentLabel} asks: ${isQuestionGate(fresh) ? fresh.question?.text || fresh.words || fresh.title : `${actionVerb(fresh)} ${fresh.command || fresh.path || fresh.words || ""}`}`;
+      else if (ended.length) {
+        heard = "Answered";
+        const card = document.activeElement?.closest(".gate-card");
+        if (card && !now.length) void tick().then(() => { if (document.activeElement === document.body) (finePointer() ? composerEl : streamEl)?.focus({ preventScroll: true }); });
+      }
+      asking = now;
+    });
+  });
+  const finePointer = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const foldWords = (fold: Entry[]) => folded(fold, isWorking);
   const endWords = (end: Entry) => `Worked for ${took(Math.max(0, (end.ended ?? 0) - (end.began ?? 0) - (end.waited ?? 0)))}`;
   const asked = $derived(entries.findLast((e) => e.type === "user" && !e.midway));
   const stepFold = $derived(steps?.line?.startsWith("fold ") ? shown.find((r): r is Fold => "fold" in r && `fold ${r.id}` === steps!.line) : undefined);
@@ -749,6 +800,10 @@
   const stepOne = $derived(steps?.at === undefined ? undefined : every.find((e) => e.id === steps!.at));
   /** What the thread opens takes the place of what stood beside it. */
   function instead() {
+    if (wide.current) oncloseDiffs?.();
+    shut();
+  }
+  function shut() {
     steps = null;
     behindId = null;
     workOpen = false;
@@ -756,7 +811,7 @@
     closeDocSheet();
   }
   function ondiffs(path?: string) {
-    if (wide.current) instead();
+    if (wide.current) shut();
     openDiffs(path);
   }
   function openStep(e: RemoteEntry, line?: string) {
@@ -766,6 +821,8 @@
   /** From the thread, or from what a subagent did, which then stays the way back. */
   const openFrom = (e: RemoteEntry) => { if (behindId === null) instead(); openStep(e); };
   let behindId = $state<number | null>(null);
+  /** The person wants to know what came of it, and not how it began. */
+  let told = false;
   const behindOne = $derived(behindId === null ? undefined : every.find((e) => e.id === behindId));
 
   function openWork(w: Work) {
@@ -943,7 +1000,7 @@
       id: "full",
       name: "Full access",
       icon: "shield-alert",
-      about: "Desktop only — enable in weft on this computer.",
+      about: "Desktop only — enable in weft on your computer.",
       disabled: true,
     },
   ];
@@ -971,7 +1028,7 @@
   const allSlashCommands = $derived.by<SlashCommandItem[]>(() => {
     const builtins: SlashCommandItem[] = [
       { name: "usage", about: "Check plan limits & context", builtin: true },
-      { name: "diffs", about: "Open diffs & screenshot", builtin: true },
+      { name: "diffs", about: "Open changes and screenshot", builtin: true },
       { name: "files", about: "Attach a project file", builtin: true },
       ...(onnewThreadWithAgent
         ? [{ name: "new", about: "Start a new thread", builtin: true }]
@@ -1226,7 +1283,8 @@
   function selectSlashCommand(cmd: SlashCommandItem) {
     const targetId = thread.id;
     if (cmd.builtin && runBuiltinCommand(cmd.name)) return;
-    const next = `/${cmd.name} `;
+    const next = `/${cmd.name} ${aside?.id === targetId ? aside.text : ""}`;
+    aside = null;
     onDraftChange?.(targetId, next);
     if (sendFailed) rotateComposerKeys(targetId);
     slashDismissed = true;
@@ -1236,12 +1294,25 @@
     });
   }
 
+  /** What was written when the commands were opened from the menu. It goes after the chosen one, or comes back. */
+  let aside: { id: string; text: string } | null = null;
+  $effect(() => {
+    const over = draft === "" || (slashDismissed && draft === "/");
+    if (!aside || (thread.id === aside.id && !over)) return;
+    untrack(() => {
+      const { id, text } = aside!;
+      aside = null;
+      if (text) onDraftChange?.(id, text);
+    });
+  });
+
   function openSlashPickerFromMenu() {
     const targetId = thread.id;
     closePlusMenu();
     slashDismissed = false;
     slashIndex = 0;
     if (!draft.startsWith("/")) {
+      aside = { id: targetId, text: draft };
       onDraftChange?.(targetId, "/");
       if (sendFailed) rotateComposerKeys(targetId);
     }
@@ -1318,15 +1389,15 @@
   // Auto-scroll when a new gate arrives, or as the thread grows while the person is at its end.
   $effect(() => {
     const gateCount = gates.length;
-    const count = entries.length + gateCount;
+    const count = every.length + gateCount;
     void entries, liveStep, isWorking, work.length; // text that grows, and the lines at the end
     if (streamEl) {
       if (gateCount > lastGateCount) {
         queueMicrotask(() => scrollStreamToBottom(lastGateCount > 0));
       } else if (follows || (lastCount === 0 && count)) {
         queueMicrotask(() => scrollStreamToBottom(false));
-      } else if (count > lastCount) {
-        updateStreamNearBottom();
+      } else {
+        queueMicrotask(updateStreamNearBottom);
       }
     }
     lastCount = count;
@@ -2095,6 +2166,7 @@
   // What can be done with a message that waits: a tap on it or a hold opens the menu.
   let queueMenu = $state(0);
   let queueMenuEl = $state<HTMLElement>();
+  const menuOf = $derived(queuedMessages.find((q) => q.id === queueMenu));
   let queueNote = $state<{ id: number; text: string } | null>(null);
   let queueNoteTimer = 0;
   const canCopy = typeof navigator !== "undefined" && !!navigator.clipboard;
@@ -2558,8 +2630,9 @@
     {#if threadsShown}
       <span class="no-menu"></span>
     {:else if onopenDrawer}
-      <button class="icon-btn" type="button" aria-label="Open menu" title="Menu" onclick={onopenDrawer}>
+      <button class="icon-btn bell" type="button" aria-label={news ? `Open menu, ${news} new` : "Open menu"} title="Menu" onclick={onopenDrawer}>
         <i aria-hidden="true" class="codicon codicon-menu"></i>
+        {#if news}<span class="bell-n" class:asks={newsAsks} aria-hidden="true">{news > 9 ? "9+" : news}</span>{/if}
       </button>
     {:else}
       <button class="icon-btn" type="button" aria-label="Back to threads" onclick={onback}>
@@ -2585,11 +2658,11 @@
       {onunauthorized}
     />
     <button
-      class="icon-btn"
+      class="icon-btn changes-btn"
       type="button"
       onclick={() => ondiffs()}
-      aria-label="Open diffs and screenshot"
-      title="Diffs & screenshot"
+      aria-label="Open changes and screenshot"
+      title="Changes and screenshot"
     >
       <i aria-hidden="true" class="codicon codicon-diff"></i>
     </button>
@@ -2620,7 +2693,7 @@
     </button>
   {/if}
 
-  <main class="stream" bind:this={streamEl} onscroll={updateStreamNearBottom}>
+  <main class="stream" tabindex="-1" bind:this={streamEl} onscroll={updateStreamNearBottom}>
     {#if threadError}
       <div class="thread-err-card" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -2631,7 +2704,7 @@
       </div>
     {:else if !entries.length && !gates.length}
       <div class="empty">
-        <p>No messages yet in this thread.</p>
+        <p>{loading ? "Loading…" : isStarting ? "" : "No messages yet in this thread."}</p>
       </div>
     {/if}
 
@@ -2666,7 +2739,7 @@
       {:else}
       {@const entry = row as unknown as RemoteEntry}
       {#if entry.auto === "woke"}
-        <p class="on-thread woke"><StatusDot status={/^Failed/.test(entry.text ?? "") ? "failed" : /^Stopped/.test(entry.text ?? "") ? "loose" : "idle"} label="" /><span>{entry.text}</span></p>
+        <p class="on-thread woke"><StatusDot status={/^Failed/.test(entry.text ?? "") ? "failed" : /^Stopped/.test(entry.text ?? "") ? "loose" : "idle"} label="" />{#if every.some((e) => e.id === entry.ends)}<button class="came" type="button" aria-haspopup="dialog" onclick={() => { instead(); told = true; behindId = entry.ends!; }}><span>{entry.text}</span><i aria-hidden="true" class="codicon codicon-chevron-right"></i></button>{:else}<span>{entry.text}</span>{/if}</p>
       {:else if entry.type === "user"}
         <article class="request">
           <span class="sr">You</span>
@@ -2784,7 +2857,7 @@
         {@const opts = questionOptions(gate)}
         {@const selected = gateSelected[gkey] ?? []}
         {@const customText = gateText[gkey] ?? ""}
-        <section class="gate-card q-card" role="group" aria-label="Agent question">
+        <section class="gate-card q-card" role="group" aria-label="{activeAgentLabel} asks: {q?.text || gate.words || gate.title || 'Choose an answer'}">
           <div class="gate-head">
             <StatusDot status="asking" label="Question" />
             <h2>{activeAgentLabel} asks you</h2>
@@ -2875,7 +2948,7 @@
           </form>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice?.text}
             <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
@@ -2889,7 +2962,7 @@
           class="gate-card"
           class:outside={!!gate.outside}
           role="group"
-          aria-label="Approval required"
+          aria-label="{actionVerb(gate)} {gate.command || gate.path || gate.words || gate.title || ''}"
         >
           <div class="gate-head">
             <StatusDot status={gate.outside ? "broken" : "asking"} label="Approval required" />
@@ -2946,7 +3019,7 @@
           </div>
 
           {#if !canApprove}
-            <p class="gate-ro">Read-only device — change this device's access in Remote in Settings.</p>
+            <p class="gate-ro">Read-only device — change this device's access in Settings › Remote.</p>
           {/if}
           {#if notice?.text}
             <p class="gate-notice" class:is-err={notice.isError} role={notice.isError ? "alert" : "status"}>
@@ -3009,6 +3082,12 @@
       </section>
     {/if}
 
+    {#if thread.status === "signin"}
+      <div class="sign-in" role="status">
+        <StatusDot status="signin" label="Sign-in needed" />
+        <span>{activeAgentLabel} needs you to sign in. Open this thread in weft on your computer to do it{queuedMessages.length ? "; what waits is sent after that" : ""}.</span>
+      </div>
+    {/if}
     {#if thread.status === "broken" && thread.problem}
       <div class="err-strip" role="alert">
         <i aria-hidden="true" class="codicon codicon-error"></i>
@@ -3027,6 +3106,12 @@
       <span>Needs your answer</span>
       <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
     </button>
+  {:else if !streamNearBottom}
+    <div class="to-end">
+      <button type="button" aria-label="Go to the newest message" title="Go to the newest message" transition:fade={{ duration: 120 }} onclick={() => { scrollStreamToBottom(true); streamEl?.focus({ preventScroll: true }); }}>
+        <i aria-hidden="true" class="codicon codicon-arrow-down"></i>
+      </button>
+    </div>
   {/if}
 
   {#if copyNotice}
@@ -3038,6 +3123,14 @@
 
   {#if sendError}
     <div class="composer-err" role="alert">{sendError}</div>
+  {/if}
+
+  <p class="only-heard" role="status">{heard}</p>
+
+  {#if !canPrompt && queuedMessages.length}
+    <ul class="waits-too" aria-label="Messages that wait">
+      {#each queuedMessages as q (q.id)}<li><small>{q.kept ? "Not sent" : "Waiting"}</small>{q.text || "(attachment)"}</li>{/each}
+    </ul>
   {/if}
 
   {#if canPrompt}
@@ -3157,7 +3250,8 @@
                   disabled={!!thread.stopping || anyQueueBusy}
                   onclick={() => handleQueueAction(0, true)}
                 >
-                  {queueBusy[0] ? "Sending…" : "Send all"}
+                  <span>{queueBusy[0] ? "Sending…" : "Send all"}</span>
+                  {#if isWorking && !allKept}<small>Stops the agent</small>{/if}
                 </button>
               </div>
             {/if}
@@ -3166,6 +3260,7 @@
           <div class="queue-note"><span>Not sent, as the agent stopped</span></div>
         {/if}
         {#if qn === 1 || queueExpanded}
+          <div class="queue-rows">
           {#each queuedMessages as q (q.id)}
             {@const rowBusy = !!queueBusy[q.id] || !!queueBusy[0]}
             {#snippet words()}
@@ -3196,36 +3291,38 @@
                 {#if queueReady && !(isWorking && !q.kept)}
                   <button class="btn queue-btn" type="button" disabled={!!thread.stopping || rowBusy} onclick={() => handleQueueAction(q.id, true)}>Send</button>
                 {/if}
-                {#if queueMenu === q.id}
-                  <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
-                  <div bind:this={queueMenuEl} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
-                    {#if queueReady && isWorking && !q.kept}
-                      <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, true); }}>
-                        <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
-                      </button>
-                    {/if}
-                    {#if !q.given && !q.from}
-                      <button class="plus-item" type="button" role="menuitem" disabled={q.marked} onclick={() => editQueued(q.id)}>
-                        <i aria-hidden="true" class="codicon codicon-edit"></i><span>Edit</span>{#if q.marked}<span class="plus-hint">On your computer</span>{/if}
-                      </button>
-                    {/if}
-                    {#if canCopy && q.text}
-                      <button class="plus-item" type="button" role="menuitem" onclick={() => copyQueued(q.id, q.text)}>
-                        <i aria-hidden="true" class="codicon codicon-copy"></i><span>Copy</span>
-                      </button>
-                    {/if}
-                    {#if !q.given}
-                      <button class="plus-item" type="button" role="menuitem" onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, false); }}>
-                        <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
-                      </button>
-                    {/if}
-                  </div>
-                {/if}
               </div>
             {:else}
               <div class="queued">{@render words()}</div>
             {/if}
           {/each}
+          </div>
+        {/if}
+        {#if menuOf}
+          {@const q = menuOf}
+          <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
+          <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
+            {#if queueReady && isWorking && !q.kept}
+              <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, true); }}>
+                <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
+              </button>
+            {/if}
+            {#if !q.given && !q.from}
+              <button class="plus-item" type="button" role="menuitem" disabled={q.marked} onclick={() => editQueued(q.id)}>
+                <i aria-hidden="true" class="codicon codicon-edit"></i><span>Edit</span>{#if q.marked}<span class="plus-hint">On your computer</span>{/if}
+              </button>
+            {/if}
+            {#if canCopy && q.text}
+              <button class="plus-item" type="button" role="menuitem" onclick={() => copyQueued(q.id, q.text)}>
+                <i aria-hidden="true" class="codicon codicon-copy"></i><span>Copy</span>
+              </button>
+            {/if}
+            {#if !q.given}
+              <button class="plus-item" type="button" role="menuitem" onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, false); }}>
+                <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
     {/if}
@@ -3284,6 +3381,7 @@
         {#if atOpen}
           <div
             bind:this={atMenuEl}
+            use:closes={() => (atDismissed = true)}
             class="at-menu"
             role="listbox"
             aria-label="Project files"
@@ -3323,6 +3421,7 @@
         {#if slashOpen}
           <div
             bind:this={slashMenuEl}
+            use:closes={() => (slashDismissed = true)}
             class="slash-menu"
             role="listbox"
             aria-label="Slash commands"
@@ -3362,6 +3461,7 @@
           ></button>
           <div
             bind:this={plusMenuEl}
+            use:closes={() => closePlusMenu(true)}
             class="plus-menu"
             role="menu"
             tabindex="-1"
@@ -3458,7 +3558,7 @@
               }}
             >
               <i aria-hidden="true" class="codicon codicon-diff"></i>
-              <span>Diffs &amp; screenshot</span>
+              <span>Changes and screenshot</span>
             </button>
           </div>
         {/if}
@@ -3473,7 +3573,7 @@
           onclick={syncDraftCaret}
           onkeyup={syncDraftCaret}
           onkeydown={handleComposerKey}
-          disabled={sending}
+          readonly={sending}
         ></textarea>
         <div class="composer-actions">
           <div class="composer-left">
@@ -3573,6 +3673,7 @@
           {#if showModelMenu}
             <div
               bind:this={modelMenuEl}
+              use:closes={() => closeModelMenu(true)}
               class="pop-menu model-pop"
               role="menu"
               tabindex="-1"
@@ -3591,7 +3692,7 @@
                     aria-checked={active}
                     disabled={optionBusy}
                     onclick={() => {
-                      showModelMenu = false;
+                      closeModelMenu(true);
                       void pickOptionValue(modelOption.id, v.value);
                     }}
                   >
@@ -3616,7 +3717,7 @@
                     aria-checked={active}
                     disabled={optionBusy}
                     onclick={() => {
-                      showModelMenu = false;
+                      closeModelMenu(true);
                       void pickOptionValue(effortOption.id, ev.value);
                     }}
                   >
@@ -3934,6 +4035,7 @@
       class:warn={currentAccess === "full"}
       type="button"
       aria-label="When you are asked first: {currentAccess === 'ask' ? 'Ask always' : currentAccess === 'full' ? 'Full access' : 'Ask for risky'}"
+      title="When you are asked first"
       aria-haspopup="menu"
       aria-expanded={showGuardMenu}
       disabled={optionBusy}
@@ -3945,6 +4047,7 @@
     {#if showGuardMenu}
       <div
         bind:this={guardMenuEl}
+        use:closes={() => closeGuardMenu(true)}
         class="pop-menu guard-pop"
         role="menu"
         tabindex="-1"
@@ -4098,6 +4201,7 @@
     one={stepOne}
     working={isWorking}
     icon={toolIcon}
+    far={(e) => stepsOf(e as unknown as Entry, every as unknown as Entry[])}
     onpick={(e) => { if (e) openStep(e, steps?.line); else steps = { line: steps?.line }; }}
     onclose={() => (steps = null)}
     more={moreOf}
@@ -4109,6 +4213,7 @@
     <BehindSheet
       thread={thread.id}
       entry={behindOne}
+      told={() => { const was = told; told = false; return was; }}
       steps={behindOne.sub ? every.filter((e) => e.of === behindOne.sub!.id) : []}
       by={activeAgentLabel}
       canStop={canApprove}
@@ -4384,7 +4489,7 @@
         weft keeps this thread on <strong>{activeAgentLabel}</strong>. Selecting another agent starts a new thread.
       </p>
       {#if !agents.length}
-        <p class="file-empty">No other agents are configured on this computer.</p>
+        <p class="file-empty">No other agents are configured on your computer.</p>
       {:else}
         <ul class="agent-list">
           {#each agents as ag (ag.id)}
@@ -4424,7 +4529,7 @@
 
 {#if endSheet}
   {@const one = made.find((x) => x.id === endSheet)}
-  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = one && made.length > 1 ? "artifacts" : "")}>
+  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
     {#if one}
       <div class="agent-msg"><Says text={one.body.replace(/^\s*#{1,3}\s.*(?:\n|$)/, "")} /></div>
     {:else if endSheet === "requests"}
@@ -4697,6 +4802,7 @@
   }
 
   .queue {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -4842,6 +4948,8 @@
     flex: none;
   }
 
+  .queue-btn small { display: block; color: var(--ink-3); font-size: 11px; font-weight: 400; line-height: 14px; }
+
   .queue-btn {
     min-height: 44px;
     padding: 0 10px;
@@ -4872,8 +4980,12 @@
     background: var(--hover-2);
   }
 
+  .queue-rows { display: flex; flex-direction: column; gap: 4px; max-height: 30dvh; overflow-y: auto; }
+
+  /* It lies over the rows, which can be many, right above the message box. */
   .queue-menu {
     right: 0;
+    bottom: 0;
     left: auto;
     min-width: min(256px, 100%);
   }
@@ -4963,14 +5075,17 @@
   }
 
   .agent-msg :global(.copy) {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 10px;
   }
 
   .file-tag {
     cursor: pointer;
+    max-width: 100%;
     text-align: left;
-    min-height: 36px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
   }
@@ -5184,6 +5299,13 @@
     flex: none;
   }
 
+  /* It lies over the end of what shows, and takes no room from it. */
+  .to-end { position: relative; z-index: 2; flex: none; height: 0; }
+  .to-end button { position: absolute; bottom: 10px; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; border: 1px solid var(--edge-2); border-radius: 2px; background: var(--raised); color: var(--ink-hi); }
+  .to-end button:hover { border-color: var(--ink-hi); }
+  .to-end i { font-size: 16px; }
+  .stream:focus { outline: none; }
+
   .gate-jump i {
     font-size: 14px;
     color: var(--weld);
@@ -5225,7 +5347,7 @@
 
   .stream {
     flex: 1;
-    overflow-y: auto;
+    overflow: hidden auto;
     padding: 12px 14px 20px 26px;
     display: flex;
     flex-direction: column;
@@ -5660,11 +5782,19 @@
     font-weight: 600;
   }
 
-  .btn-reject {
+  .btn-reject:enabled {
     background: transparent;
     border-color: var(--ink-hi);
     color: var(--ink-hi);
   }
+
+  .sign-in { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; padding: 12px; border: 1px solid var(--weld); color: var(--ink-hi); font-size: 14px; line-height: 20px; }
+  .sign-in > :global(.loom-state) { height: 20px; }
+  .waits-too { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; list-style: none; }
+  .waits-too li { overflow: hidden; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+  .waits-too small { margin-right: 8px; color: var(--ink-3); }
+  /* With very large letters there is no room for two beside each other. */
+  @media (max-width: 260px) { .gate-actions { grid-template-columns: 1fr; } }
 
   .gate-ro {
     margin: 0;
@@ -5835,58 +5965,6 @@
     flex: none;
   }
 
-  @media (max-height: 500px) {
-    .top-bar {
-      min-height: 48px;
-      padding: 2px 8px 2px 4px;
-    }
-
-    .conn-banner {
-      padding: 0 10px 0 14px;
-    }
-
-    .banner-retry {
-      min-height: 36px;
-    }
-
-    .attach-strip {
-      padding: 4px 10px;
-    }
-
-    .attach-item {
-      width: 44px;
-      height: 44px;
-    }
-
-    .attach-note {
-      display: none;
-    }
-
-    .composer {
-      padding: 4px 8px max(4px, var(--safe-b));
-    }
-
-    .composer-input {
-      min-height: 30px;
-      padding: 5px 10px 2px;
-      line-height: 20px;
-    }
-
-    .composer-actions {
-      padding: 0 2px 2px;
-    }
-
-    .plus-sep {
-      margin: 2px 0;
-    }
-
-    .stream {
-      min-height: 0;
-      padding-top: 8px;
-      padding-bottom: 10px;
-    }
-  }
-
   .woke {
     display: flex;
     align-items: center;
@@ -5896,6 +5974,10 @@
     color: var(--ink-3);
     font-size: 13px;
   }
+
+  .came { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; margin: -6px 0; color: inherit; text-align: left; }
+  .came span { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--edge-2); text-underline-offset: 3px; }
+  .came i { flex: none; font-size: 13px; }
 
   .woke span:last-child {
     min-width: 0;
@@ -7151,17 +7233,74 @@
     }
   }
 
-  /* Keep short-viewport / keyboard menu caps after base popover rules so they win the cascade. */
-  @media (max-height: 560px) {
-    .pop-menu,
-    .plus-menu,
-    .slash-menu,
-    .at-menu {
-      max-height: calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b));
-    }
+  /* A menu ends below the thread's header, however high the message box is. */
+  .pop-menu,
+  .plus-menu,
+  .slash-menu,
+  .at-menu {
+    max-height: min(440px, calc(100dvh - var(--composer-h, 176px) - 70px - var(--safe-t) - var(--safe-b)));
+  }
 
+  @media (max-height: 560px) {
     .pop-menu {
       padding: 2px 4px;
+    }
+  }
+
+  @media (max-height: 500px) {
+    .top-bar {
+      min-height: 48px;
+      padding: 2px 8px 2px 4px;
+    }
+
+    .conn-banner {
+      padding: 0 10px 0 14px;
+    }
+
+    .banner-retry {
+      min-height: 36px;
+    }
+
+    .attach-strip {
+      padding: 4px 10px;
+    }
+
+    .attach-item {
+      width: 44px;
+      height: 44px;
+    }
+
+    .attach-note {
+      display: none;
+    }
+
+    .composer {
+      padding: 4px 8px max(4px, var(--safe-b));
+    }
+
+    .composer-input {
+      min-height: 30px;
+      padding: 5px 10px 2px;
+      line-height: 20px;
+      max-height: 68px;
+    }
+
+    .queue-rows {
+      max-height: 22dvh;
+    }
+
+    .composer-actions {
+      padding: 0 2px 2px;
+    }
+
+    .plus-sep {
+      margin: 2px 0;
+    }
+
+    .stream {
+      min-height: 0;
+      padding-top: 8px;
+      padding-bottom: 10px;
     }
   }
 

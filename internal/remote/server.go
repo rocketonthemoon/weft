@@ -1240,7 +1240,7 @@ func (m *Manager) authDevice(w http.ResponseWriter, r *http.Request, needScope s
 	}
 	m.mu.Unlock()
 	if locked && !allowLocked {
-		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from weft on this computer.")
+		writeErr(w, http.StatusLocked, "Remote access is locked. Unlock from weft on your computer.")
 		return store.RemoteDevice{}, false
 	}
 	if needScope != "" && !ScopeAllows(dev.Scope, needScope) {
@@ -1288,7 +1288,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	if m.pairing == nil {
 		m.mu.Unlock()
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", "no active pairing code")
-		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on this computer.")
+		writeErr(w, http.StatusForbidden, "Pairing is not open. Start pairing in Settings › Remote on your computer.")
 		return
 	}
 	m.mu.Unlock()
@@ -1326,7 +1326,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		if burned {
 			m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "locked", "too many failed attempts; code burned")
-			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on this computer.")
+			writeErr(w, http.StatusTooManyRequests, "Too many failed pairing attempts. Generate a new code on your computer.")
 			return
 		}
 		m.audit.Record(r.Context(), r.RemoteAddr, "pair", "", "denied", fmt.Sprintf("invalid code (%d/%d)", fails, MaxPairingFails))
@@ -1341,7 +1341,7 @@ func (m *Manager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if activePending >= maxPendingPairs {
 		m.mu.Unlock()
-		writeErr(w, http.StatusTooManyRequests, "Too many pending pairing requests. Approve or cancel one on this computer.")
+		writeErr(w, http.StatusTooManyRequests, "Too many pending pairing requests. Approve or cancel one on your computer.")
 		return
 	}
 	pollToken, pollHash, err := GenerateToken()
@@ -2979,6 +2979,9 @@ func (m *Manager) handleWS(w http.ResponseWriter, r *http.Request) {
 			case <-ticker.C:
 				pctx, pcancel := context.WithTimeout(ctx, wsPingTimeout)
 				err := c.Ping(pctx)
+				if err == nil { // a page can't see a ping, and tells by this that the computer does not sleep
+					err = c.Write(pctx, websocket.MessageText, []byte(`{"type":"alive"}`))
+				}
 				pcancel()
 				if err != nil {
 					cancel()

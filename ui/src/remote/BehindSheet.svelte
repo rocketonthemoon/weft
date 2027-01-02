@@ -1,6 +1,6 @@
 <script lang="ts">
   // One thing that goes on behind the talk, on the phone: what a command prints, or what a subagent does.
-  import { onDestroy, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import type { Entry } from "../live/agentTypes.ts";
   import { how } from "../live/behind.ts";
   import Coded from "../live/Coded.svelte";
@@ -10,9 +10,11 @@
   import MobileSheet from "./MobileSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  let { thread, entry, steps, by, canStop, stopping, onstop, onclose, onback, onopen, oneStep }: {
+  let { thread, entry, told, steps, by, canStop, stopping, onstop, onclose, onback, onopen, oneStep }: {
     thread: string;
     entry: RemoteEntry;
+    /** It opens at what it told in the end. */
+    told: () => boolean;
     /** What the subagent did. */
     steps: RemoteEntry[];
     by: string;
@@ -88,6 +90,13 @@
       : "",
   );
 
+  // A long task stands in a few lines, so that the work below it is in sight.
+  const LINES = 8 * 21;
+  let high = $state(0);
+  let whole = $state(false);
+
+  const atEnd = (node: HTMLElement) => void (untrack(told) && tick().then(() => [...node.querySelectorAll<HTMLElement>(".words, .out")].at(-1)?.scrollIntoView({ block: "start" })));
+
   let copied = $state("");
   let copyTimer = 0;
   onDestroy(() => clearTimeout(copyTimer));
@@ -106,14 +115,14 @@
 {#snippet box(what: string, s: string)}
   <div class="of">
     <span>{what}</span>
-    <button class="copy" type="button" aria-label={copied === what ? "Copied" : `Copy the ${what.toLowerCase()}`} onclick={() => void copy(what, s)}>
+    <button class="copy" type="button" title="Copy" aria-label={copied === what ? "Copied" : `Copy the ${what.toLowerCase()}`} onclick={() => void copy(what, s)}>
       <i aria-hidden="true" class="codicon codicon-{copied === what ? 'check' : 'copy'}"></i>
     </button>
   </div>
 {/snippet}
 
 <MobileSheet label={name} whole side {onclose} {onback}>
-  <div class="behind">
+  <div class="behind" use:atEnd>
     <p class="how">
       <StatusDot status={is === "stopped" ? "loose" : is} label={is} />
       <span class:bad={is === "failed"}>{e.sub ? `Subagent of ${by}. ` : ""}{says}</span>
@@ -130,7 +139,12 @@
         <pre class="mono out">{text}</pre>
       {:else}<p class="none">{going ? "It has printed nothing yet." : "It printed nothing."}</p>{/if}
     {:else}
-      {#if e.sub.task}<div class="task"><Says text={e.sub.task} /></div>{/if}
+      {#if e.sub.task}
+        <div class="task">
+          <div class="some" class:cut={!whole && high > LINES + 42}><div bind:clientHeight={high}><Says text={e.sub.task} /></div></div>
+          {#if high > LINES + 42}<button class="before" type="button" aria-expanded={whole} onclick={() => (whole = !whole)}>{whole ? "Show less" : "Show the whole task"}</button>{/if}
+        </div>
+      {/if}
       <div class="did">
         {#if steps.length > shown.length}
           <button class="before" type="button" onclick={() => (all = true)}>Show the {steps.length - shown.length} steps before</button>
@@ -158,6 +172,7 @@
   pre { margin: 0; padding: 10px 12px; background: var(--well); font-size: 12px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .out { max-height: 60vh; overflow: auto; overflow-wrap: normal; white-space: pre; }
   .task { padding: 10px 12px; background: var(--raised); color: var(--ink-hi); }
+  .cut { max-height: 168px; overflow: hidden; }
   .did { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-left: 12px; border-left: 2px solid var(--orchil); }
   .did > :global(.on-thread::before) { content: none; }
   .did > :global(.on-thread) { margin: 0; }

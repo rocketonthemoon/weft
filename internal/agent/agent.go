@@ -38,6 +38,7 @@ const (
 type Entry struct {
 	shown   int    // how much of Text the interface has, in bytes; 0: it gets all
 	shownAt int    // the same in UTF-16
+	message string // the agent's name for this text; its next one is another
 	textBuf []byte // accumulates streamed text without O(N^2) string copies
 	ID      int    `json:"id"`
 	Type    string `json:"type"` // user, text, thought, tool, plan, note, checks, goal, compact
@@ -45,6 +46,7 @@ type Entry struct {
 	Text   string   `json:"text,omitempty"`
 	From   string   `json:"from,omitempty"` // of a request: the agent that sent it, or Weft; "" is the person
 	Auto   string   `json:"auto,omitempty"` // of a request of weft: why
+	Ends   int      `json:"ends,omitempty"` // of what says that something behind the talk ended: the entry of that
 	Images []Image  `json:"images,omitempty"`
 	About  *About   `json:"about,omitempty"`
 	Marks  []Mark   `json:"marks,omitempty"`

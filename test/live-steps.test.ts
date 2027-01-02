@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Entry } from "../ui/src/live/agentTypes.ts";
 import { extractArtifacts } from "../ui/src/live/artifacts.ts";
 import { tense } from "../ui/src/live/tense.ts";
-import { compacted, gave, gives, has, now, part, requests, rows, ruleWords, step, together, turn, fields } from "../ui/src/live/steps.ts";
+import { compacted, folded, gave, gives, has, now, part, requests, rows, ruleWords, step, stepsOf, together, turn, fields } from "../ui/src/live/steps.ts";
 
 let id = 0;
 const tool = (kind: string, more: object = {}) => ({ id: ++id, v: 0, type: "tool", tool: { id: `${id}`, kind, title: kind, status: "completed", ...more } }) as Entry;
@@ -70,6 +70,21 @@ test("work for a subagent is no thought", () => {
   assert.equal(together([tool("think", given), tool("think", given), tool("execute")]), "Started 2 subagents, ran a command");
   assert.deepEqual(step(tool("think", given).tool!), { did: "Subagent:", what: "Count lines", code: false });
   assert.equal(gave(given.output), "");
+});
+
+test("a line with subagents says how many still run", () => {
+  const sub = (n: number, status: string): Entry => ({ ...tool("subagent", { title: `Review ${n}`, status }), sub: { id: `s${n}` } });
+  const three = [sub(1, "completed"), sub(2, "in_progress"), sub(3, "in_progress")];
+  assert.equal(folded(three, true), "Started 3 subagents · 2 still running");
+  assert.equal(folded(three, false), "Started 3 subagents · 2 still running", "they go on after the turn");
+  assert.equal(folded([...three, tool("execute", { status: "in_progress" })], true), "Started 3 subagents · 2 still running", "the step that runs now has its own line");
+  assert.equal(folded([sub(1, "completed"), sub(2, "completed")], false), "Started 2 subagents");
+  const ended = [sub(1, "failed"), sub(2, "stopped"), sub(3, "in_progress")];
+  assert.equal(folded(ended, true), "Started 3 subagents · 1 still running · 1 failed");
+  assert.equal(rows(ended.map((e, i) => ({ ...e, id: i + 1 }))).length, 1, "they stay together however they end");
+  const of = (id: string, e: Entry): Entry => ({ ...e, of: id });
+  const every = [...three, of("s2", tool("read")), of("s2", tool("read")), of("s3", tool("read")), of("s2", { ...tool("read"), type: "text", tool: undefined })];
+  assert.deepEqual(three.map((e) => stepsOf(e, every)), ["", "2 steps", "1 step"]);
 });
 
 test("a step says what it did, and with what", () => {

@@ -239,7 +239,7 @@ func (h remoteHost) currentSession() (*session, error) {
 	ss := h.s.session
 	h.s.mu.Unlock()
 	if ss == nil {
-		return nil, errors.New("no project is open on your Mac")
+		return nil, errors.New("no project is open on your computer")
 	}
 	return ss, nil
 }
@@ -805,7 +805,7 @@ func (h remoteHost) Thread(ctx context.Context, id string, redact bool) (remote.
 			ev.Compact, _ = json.Marshal(cp)
 		}
 		if e.Auto == "woke" {
-			ev.Auto = e.Auto
+			ev.Auto, ev.Ends = e.Auto, e.Ends
 		}
 		if e.Sub != nil {
 			sub := *e.Sub
@@ -1243,7 +1243,7 @@ func (h remoteHost) NewThread(ctx context.Context, agentID, text string, images 
 		}
 	}
 	if agentID == "" {
-		return remote.ThreadSummary{}, errors.New("no default agent is configured on this computer")
+		return remote.ThreadSummary{}, errors.New("no default agent is configured on your computer")
 	}
 	th, err := ss.threads.New(agentID)
 	if err != nil {

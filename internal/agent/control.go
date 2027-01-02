@@ -416,7 +416,11 @@ func (h *Hand) entry(tool string, input json.RawMessage) *Entry {
 func (h *Hand) Stopped(tool string, input json.RawMessage) {
 	h.m.mu.Lock()
 	defer h.m.mu.Unlock()
-	if e := h.entry(tool, input); e != nil {
+	e := h.entry(tool, input)
+	if e == nil { // the agent did not tell what it gave the tool
+		e = h.entry(tool, nil)
+	}
+	if e != nil {
 		e.Tool.stopped = true
 	}
 }

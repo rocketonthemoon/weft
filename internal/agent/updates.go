@@ -95,7 +95,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 				t.backAt = time.Now().Add(-time.Millisecond)
 			}
 			if t.heardFrom(false); !t.inTurn && time.Since(t.backAt) < 2*time.Minute { // it took longer to begin
-				m.goesOn(t, "The agent goes on by itself")
+				m.goesOn(t, ending{words: "The agent goes on by itself"})
 			}
 		}
 	}
@@ -110,12 +110,12 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if of == "" {
 			m.hears(t, chunkOf(u.AgentMessageChunk.MessageId), false)
 		}
-		m.say(t, of, "text", u.AgentMessageChunk.Content)
+		m.say(t, of, "text", chunkOf(u.AgentMessageChunk.MessageId), u.AgentMessageChunk.Content)
 	case u.AgentThoughtChunk != nil:
 		if of == "" {
 			m.hears(t, "", false)
 		}
-		m.say(t, of, "thought", u.AgentThoughtChunk.Content)
+		m.say(t, of, "thought", "", u.AgentThoughtChunk.Content)
 	case u.ToolCall != nil:
 		x := u.ToolCall
 		if of == "" {
@@ -147,7 +147,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		e := t.behind(of, string(x.ToolCallId))
 		if e != nil && e.Tool.Status == "completed" { // it goes on after its turn
 			if m.prints(t, e, meta) {
-				m.goesOn(t, e.Tool.ended())
+				m.goesOn(t, ending{e.Tool.ended(), e.ID})
 				m.save(t)
 			}
 			return nil
@@ -230,7 +230,7 @@ const (
 
 var tooLongBytes = []byte(tooLong)
 
-func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
+func (m *Manager) say(t *thread, of, kind, message string, b acp.ContentBlock) {
 	text := ""
 	var img *Image
 	switch {
@@ -246,7 +246,7 @@ func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
 	var e *Entry
 	for _, x := range slices.Backward(t.entries) { // others can work at the same time
 		if x.Of == of && x.Sub == nil {
-			if x.Type == kind && (of != "" || t.inTurn || t.answered.IsZero() || time.Since(t.answered) < lateWords) { // else it is no part of what it said then
+			if x.Type == kind && !x.another(message) && (of != "" || t.inTurn || t.answered.IsZero() || time.Since(t.answered) < lateWords) { // else it is no part of what it said then
 				e = x
 			}
 			break
@@ -257,6 +257,9 @@ func (m *Manager) say(t *thread, of, kind string, b acp.ContentBlock) {
 			return
 		}
 		e = t.add(&Entry{Type: kind, Of: of})
+	}
+	if message != "" {
+		e.message = message
 	}
 	if text != "" {
 		if len(e.textBuf) == 0 && e.Text != "" {

@@ -157,7 +157,7 @@ func TestAConversation(t *testing.T) {
 	b := newBench(t, nil)
 	b.write("a.txt", "one\ntwo\n")
 	b.start()
-	if got := b.ask("think hm\nplan first, second\nread a.txt\nsay and that is all"); got != "one\ntwo\nand that is all" {
+	if got := b.ask("think hm\nplan first, second\nread a.txt\nsay and that is all"); got != "and that is all" {
 		t.Errorf("answer %q", got)
 	}
 	h, list := b.until(Idle)
@@ -165,7 +165,7 @@ func TestAConversation(t *testing.T) {
 	for _, e := range list {
 		kinds = append(kinds, e.Type)
 	}
-	if want := []string{"user", "thought", "plan", "tool", "text"}; !reflect.DeepEqual(kinds, want) {
+	if want := []string{"user", "thought", "plan", "tool", "text", "text"}; !reflect.DeepEqual(kinds, want) { // two messages
 		t.Errorf("entries %v", kinds)
 	}
 	if list[3].Tool.Status != "completed" || list[3].Tool.Files[0].Path != "a.txt" || len(list[2].Plan) != 2 {

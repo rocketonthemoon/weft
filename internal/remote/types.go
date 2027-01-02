@@ -371,6 +371,7 @@ type EntryView struct {
 	Waited     int64           `json:"waited,omitempty"`  // for the person, in ms
 	Midway     bool            `json:"midway,omitempty"`  // read while the agent worked on the message before
 	Auto       string          `json:"auto,omitempty"`    // "woke": something ended behind the talk
+	Ends       int             `json:"ends,omitempty"`    // what that was, as its entry
 	Sub        json.RawMessage `json:"sub,omitempty"`     // it is a subagent, and Tool says how it goes
 	Compact    json.RawMessage `json:"compact,omitempty"` // how the agent summed up the talk
 	Of         string          `json:"of,omitempty"`      // the subagent that did this

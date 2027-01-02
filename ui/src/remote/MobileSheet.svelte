@@ -4,9 +4,10 @@
 
 <script lang="ts">
   // What opens over the screen: from below on a phone. On a wide screen, what belongs to the thread stands beside it, and the rest in the middle.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { slide } from "../live/motion.ts";
+  import { layer } from "./back.ts";
   import { overlay, roomy, wide } from "./move.ts";
 
   let {
@@ -39,6 +40,23 @@
   let sheet: HTMLDialogElement | undefined = $state();
   $effect(() => { void at; if (beside && sheet) untrack(() => (sheet!.style.zIndex = `${++front}`)); });
 
+  // What had the focus can be gone with what it showed before.
+  let shows = untrack(() => at);
+  $effect(() => {
+    if (at === shows) return;
+    shows = at;
+    void tick().then(() => { if (sheet?.open && document.activeElement === document.body) sheet.querySelector<HTMLElement>(".sheet-head button")?.focus(); });
+  });
+
+  // Back leads from one thing to its list, and from there out.
+  const nested = $derived(!!onback);
+  let offBack: (() => void) | undefined;
+  $effect(() => {
+    if (!nested) return;
+    offBack = layer(() => onback?.(), beside);
+    return () => offBack?.();
+  });
+
   const setup = (node: HTMLDialogElement) => overlay(node, () => {
     const before = document.activeElement as HTMLElement | null;
     if (node.matches(":popover-open")) node.hidePopover();
@@ -50,7 +68,10 @@
       node.querySelector<HTMLElement>('.sheet-head [aria-label="Close"]') ??
       node.querySelector<HTMLElement>("button:not(:disabled)");
     first?.focus();
+    const off = layer(() => (onback ?? onclose)(), beside);
     return () => {
+      offBack?.();
+      off();
       node.close();
       if (!node.isConnected) { if (before?.isConnected) before.focus(); return; }
       // It slides away over the rest, which can be used already.
