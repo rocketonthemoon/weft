@@ -338,6 +338,7 @@ async function withPhone(scope, what, size = [390, 844]) {
   await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
   phone.setDefaultTimeout(10000);
   try {
+    await phone.setViewportSize({ width: size[0], height: size[1] }); // also where the screen is smaller than that, as on GitHub's Macs
     await phone.locator("form input").last().fill("Phone");
     await phone.locator("form button").last().click();
     let asks;
@@ -558,7 +559,7 @@ test("holding a message that waits on the phone shows what can be done with it",
 test("on a wide screen the threads stand at the left and the rest beside the thread", () => withPhone("prompt", async (page) => {
   await idle();
   const list = page.getByRole("complementary", { name: "Navigation" }), box = page.getByLabel("What should the agent do?"), message = page.locator(".composer textarea");
-  const to = (width) => weft.evaluate(({ BrowserWindow }, [url, width]) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(url)).setContentSize(width, 800), [new URL(page.url()).origin, width]);
+  const to = (width) => page.setViewportSize({ width, height: 800 });
   await list.waitFor();
   await list.getByRole("button", { name: "New thread", exact: true }).click();
   await box.fill("run echo wide; for Find the ferry");

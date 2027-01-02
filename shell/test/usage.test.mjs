@@ -54,7 +54,8 @@ test("each step shows with its time, and the turn with what it used", async () =
   const card = win.getByRole("button", { name: "Allow", exact: true });
   const ended = win.locator(".says", { hasText: "Done, it has four now." });
   await card.or(ended).first().waitFor();
-  if (await card.count()) await card.click();
+  // weft takes no click on a card that has just moved under the pointer. Then one clicks again, as a person does.
+  for (const until = Date.now() + 15000; await card.count() && Date.now() < until;) { await card.click(); await card.waitFor({ state: "detached", timeout: 2000 }).catch(() => {}); }
   await ended.waitFor();
   assert.equal(await win.locator(".time").count(), 0, "short until asked");
   await details();
