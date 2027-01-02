@@ -19,6 +19,7 @@
 //	quota X             tells that X percent of the plan are used; none: there is no limit; broken: it can't say it
 //	helper MS NAME      starts a subagent, which goes on after the turn; "; note TEXT; write PATH TEXT; elicit" is what it does
 //	background MS CODE COMMAND  pretends to run a command in the background, which ends with that code
+//	sought QUERY        searches the web, as Claude does: it finds two pages, one of them twice
 //	wait                until it is stopped
 //	hang                does not even stop
 //	die
@@ -473,6 +474,11 @@ func (a *Agent) Prompt(ctx context.Context, r acp.PromptRequest) (acp.PromptResp
 			}
 			had = a.read(false)
 			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)))
+		case "sought":
+			raw, _ := json.Marshal(map[string]string{"query": rest, "mode": "standard"})
+			send(acp.StartToolCall(id, "Search \""+rest+"\"", acp.WithStartKind(acp.ToolKindFetch), acp.WithStartStatus(acp.ToolCallStatusInProgress), acp.WithStartRawInput(json.RawMessage(raw))))
+			send(acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted), acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(
+				"> Index: https://tides.example/llms.txt (https://tides.example/split.md)\nTides of Split (https://www.tides.example/split?hl=en)\nTides of Split (https://www.tides.example/split)\nFerries to Hvar (https://ferries.example/hvar_(island))\nBased on one search, the tide is low."))})))
 		case "wait":
 			<-ctx.Done()
 		case "pretend": // asks for a command in another folder, and calls it something else

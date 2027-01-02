@@ -10,6 +10,7 @@
   import VariationBar from "./VariationBar.svelte";
   import { compacted, gives, has, folded, lastOf, now, part, requests, rows, step, wentWrong } from "./steps.ts";
   import Says from "./Says.svelte";
+  import { sources } from "./sources.ts";
   import { extractQuickChoices } from "./markdown.ts";
   import { menuKeys } from "./menu.ts";
   import State from "./State.svelte";
@@ -612,10 +613,16 @@
 
 {#snippet ended(e: Entry, did: Entry[])}
   {@const ms = e.ended! - e.began! - (e.waited ?? 0)}
+  {@const from = sources(did)}
+  {@const lists = !!openThought[-e.id - 0.25]}
   {#if agents.details}<p class="note end">Worked for {took(ms)}{e.waited ? `, waited ${took(e.waited)} for you` : ""}.{#if e.used?.total}{" "}{many(e.used.total)} tokens: {kinds(e.used)}.{/if}</p>
   {:else if ms >= 10_000}
     {@const shows = !!openThought[-e.id - 0.5]}
     <div class="fold end">{#if did.length}<button class="thought" aria-expanded={shows} title="Every step of this turn" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.5] = !shows; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}>Worked for {took(ms)}<i aria-hidden="true" class="codicon codicon-chevron-{shows ? 'down' : 'right'}"></i></button>{#if shows}<div class="thinking">{#each did as x (x.id)}{@render entry(x, "all ")}{/each}</div>{/if}{:else}<span class="note">Worked for {took(ms)}</span>{/if}</div>{/if}
+  {#if from.length}
+    <div class="fold"><button class="thought" aria-expanded={lists} title="The pages that the agent found and read" onclick={(k) => { const line = k.currentTarget.parentElement!; openThought[-e.id - 0.25] = !lists; tick().then(() => line.scrollIntoView({ block: "nearest" })); }}><i aria-hidden="true" class="codicon codicon-globe"></i>{from.length === 1 ? "1 source" : `${from.length} sources`}<i aria-hidden="true" class="codicon codicon-chevron-{lists ? 'down' : 'right'}"></i></button>
+      {#if lists}<ul class="sources" aria-label="Sources">{#each from as s (s.url)}<li><a href={s.url} title={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><small>{s.site}</small></li>{/each}</ul>{/if}</div>
+  {/if}
 {/snippet}
 
 {#snippet which()}
@@ -965,6 +972,11 @@
   .now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now .code { font: 12px/19px var(--mono); }
   .fold .thinking { display: flex; flex-direction: column; gap: 6px; }
+  .sources { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .sources li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .sources a { min-width: 0; overflow: hidden; color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; text-overflow: ellipsis; white-space: nowrap; }
+  .sources a:hover { color: var(--ink-hi); }
+  .sources small { flex: none; }
   .thinking { margin: 6px 0 0; color: var(--ink-3); }
   .steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 8px 0 18px; list-style: none; }
   .steps li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-3); }

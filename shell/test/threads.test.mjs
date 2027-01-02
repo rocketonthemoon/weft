@@ -129,7 +129,12 @@ test("its edge makes the thread wider, and not the list", async () => {
 });
 
 test("in a narrow window it is a menu, and weft remembers that it was there", async () => {
-  await size(960, 640);
+  const left = await box(win.getByRole("separator", { name: /left pane/ }));
+  await win.mouse.move(left.x + left.width / 2, 400);
+  await win.mouse.down();
+  await win.mouse.move(left.x + 220, 400, { steps: 4 });
+  await win.mouse.up();
+  await size(1100, 700); // it gets no narrower. With a wide pane on the left there is no room
   await list().waitFor({ state: "detached" });
   await button("Threads").click();
   await win.locator(".menu .pick").first().waitFor();

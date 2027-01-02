@@ -245,6 +245,8 @@ export interface RemoteToolInfo {
   output?: string;
   why?: string;
   about?: string;
+  /** It waits for the person in weft's window: a site wants to know that there is one. */
+  waits?: boolean;
   outside?: boolean;
   words?: string;
   weft?: string;

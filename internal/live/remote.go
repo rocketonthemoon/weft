@@ -2145,7 +2145,7 @@ func (h remoteHost) Screenshot(ctx context.Context) ([]byte, error) {
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var got seen
-	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got)
+	err = h.s.askWindow(sctx, ss, "", "remote", "window_picture", onPage{}, &got, nil)
 	if err != nil {
 		if errors.Is(err, noWindow) {
 			return nil, remote.ErrNoWindow

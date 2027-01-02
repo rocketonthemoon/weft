@@ -1492,7 +1492,7 @@
     addEventListener("keydown", (e) => { // Sending is the end of writing.
       if (e.isTrusted) typedAt = e.key === "Enter" && !e.shiftKey && (e.target as Element).closest?.(".composer") ? 0 : Date.now();
     }, { capture: true });
-    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value) => hands.run(id, value as Errand), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
+    link = core.listen({ state: take, clear: (id) => terminals.clear(id), output: (id, data, read) => terminals.write(id, data, read), told: (type, value) => agents.told(type, value), errand: (id, value, asks) => hands.run(id, { ...(value as Errand), asks }), leave: (id) => hands.leave(id), again: () => { comeBack().catch(fail); } });
     agents.onvariation = (set, variant) => {
       for (const f of canvas.frames) void core.shell?.hands("variation", f.name, { set, variant }).catch(() => {});
       stills.all(); // no old picture in place of a page

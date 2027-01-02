@@ -68,6 +68,8 @@
   import { MediaQuery } from "svelte/reactivity";
   import WorkSheet from "./WorkSheet.svelte";
   import ElicitationForm from "../live/ElicitationForm.svelte";
+  import Sources from "./Sources.svelte";
+  import { sources } from "../live/sources.ts";
   import StepSheet from "./StepSheet.svelte";
   import StatusDot from "./StatusDot.svelte";
   import UsageSheet from "./UsageSheet.svelte";
@@ -761,6 +763,8 @@
     const going = now(entries as unknown as Entry[]);
     return entries.at(-1)?.compact?.is === "running" || (!!going && (!!going.sub || shown.some((r) => r === going)));
   });
+  /** A page of the web that only a person can go on with, and only at the computer. */
+  const site = $derived(entries.some((e) => e.tool?.waits && e.tool.status === "in_progress"));
   const liveStep = $derived(activeTool || thread.focus || thread.step || "Working…");
 
   const statusText = $derived(
@@ -2619,8 +2623,9 @@
   const opened = $derived(requests(entries as unknown as Entry[]));
   /** Plans and reports that the agent wrote. A design can't be drawn here. */
   const made = $derived(isWorking ? [] : extractArtifacts(entries as unknown as Entry[]).filter((a) => a.kind !== "design" && a.body));
-  let endSheet = $state(""); // "requests", "artifacts", or the id of the one that is read
-  $effect(() => { void thread.id; endSheet = ""; });
+  let endSheet = $state(""); // "requests", "artifacts", "sources" with the turn, or the id of the one that is read
+  const here = $derived(thread.id); // news of the same thread shut nothing
+  $effect(() => { void here; endSheet = ""; });
 
   function toolIcon(t: Tool): string {
     if (memory(t)) return "book";
@@ -2740,6 +2745,7 @@
       {:else if "end" in row}
         {@const time = endWords(row.end)}
         {@const answer = answerOf(row.id)}
+        {@const from = sources(row.did)}
         <div class="on-thread turn-end">
           <div class="turn-line">
           {#if row.did.length}
@@ -2750,6 +2756,7 @@
           {:else}
             <p class="fold-head">{time}</p>
           {/if}
+          {#if from.length}<button class="from" type="button" aria-haspopup="dialog" onclick={() => (instead(), endSheet = `sources ${row.end.id}`)}><i aria-hidden="true" class="codicon codicon-globe"></i>{from.length === 1 ? "1 source" : `${from.length} sources`}</button>{/if}
           {#if answer}{@render copyAnswer(answer)}{/if}
           </div>
         </div>
@@ -3075,7 +3082,12 @@
       </article>
     {/if}
 
-    {#if isStarting}
+    {#if isWorking && site}
+      <div class="live-status site" role="status">
+        <StatusDot status="asking" label="Asks you" />
+        <span>A site wants to know that you are a person. Answer it in weft on the computer{canPrompt ? `, or stop ${activeAgentLabel} here` : ""}.</span>
+      </div>
+    {:else if isStarting}
       <div class="live-status" aria-live="polite">
         <StatusDot status="starting" label="Starting" />
         <span class="live-text">Starting {activeAgentLabel}…</span>
@@ -4494,9 +4506,11 @@
 
 {#if endSheet}
   {@const one = made.find((x) => x.id === endSheet)}
-  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
+  <MobileSheet label={one?.title ?? (endSheet === "requests" ? "Pull requests" : endSheet.startsWith("sources ") ? "Sources" : "Artifacts")} side at={endSheet} onclose={() => (endSheet = "")} onback={one && made.length > 1 ? () => (endSheet = "artifacts") : undefined}>
     {#if one}
       <div class="agent-msg"><Says text={one.body.replace(/^\s*#{1,3}\s.*(?:\n|$)/, "")} /></div>
+    {:else if endSheet.startsWith("sources ")}
+      <Sources list={sources(turn(entries as unknown as Entry[], +endSheet.slice(8)))} />
     {:else if endSheet === "requests"}
       {#each opened as r (r.url)}
         <a class="end-row" href={r.url} target="_blank" rel="noopener noreferrer"><i aria-hidden="true" class="codicon codicon-git-pull-request-create"></i><span>{r.about || "Pull request"} {r.name}</span><i aria-hidden="true" class="codicon codicon-link-external"></i></a>
@@ -4979,6 +4993,20 @@
     align-items: center;
     justify-content: space-between;
   }
+
+  .turn-line .from {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    margin-left: auto;
+    padding: 0 10px;
+    color: var(--ink-2);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .turn-line .from i { font-size: 15px; }
 
   .turn-line .msg-copy-btn {
     margin-right: -4px;
@@ -5770,6 +5798,8 @@
     color: var(--ink-2);
     font-size: 13px;
   }
+
+  .live-status.site { align-items: baseline; color: var(--ink-hi); font-size: 14px; line-height: 20px; }
 
   .live-status::before {
     position: absolute;

@@ -196,6 +196,38 @@ test("the phone shares the file itself", async () => {
   await until(() => phone.evaluate(() => window.shared.length === 3), "it is shared at the second press");
 });
 
+test("a search of the web, and the pages that the answer stands on", async () => {
+  await win.locator(".composer textarea").fill("sought tides of Split\nsay The tide is low.");
+  await win.locator(".composer textarea").press("Enter");
+  const here = win.locator(".thread").getByRole("button", { name: "2 sources" });
+  await here.click();
+  const list = win.locator(".thread").getByRole("list", { name: "Sources" });
+  assert.deepEqual(await list.getByRole("link").allInnerTexts(), ["Tides of Split", "Ferries to Hvar"]);
+  await win.locator(".thread").getByText("tides of Split", { exact: true }).first().waitFor();
+  await shoot("sources-window");
+  await phone.getByRole("button", { name: "2 sources" }).click();
+  const sheet = phone.getByRole("dialog", { name: "Sources" });
+  const links = sheet.getByRole("link");
+  assert.equal(await links.count(), 2);
+  assert.equal(await links.first().getAttribute("href"), "https://www.tides.example/split?hl=en");
+  assert.equal(await links.first().getAttribute("rel"), "noopener noreferrer");
+  await shoot("sources-phone", phone);
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await sheet.waitFor({ state: "detached" });
+  // The search itself: what was asked, what it found, and all of it at a press.
+  await phone.getByRole("button", { name: /^Searched the web/ }).last().click();
+  const one = phone.getByRole("dialog", { name: "Searched the web" });
+  await one.getByText("Request", { exact: true }).waitFor();
+  await one.getByText("tides of Split", { exact: true }).waitFor();
+  assert.equal(await one.getByRole("link").count(), 2);
+  await shoot("search-phone", phone);
+  await one.getByRole("button", { name: "Show all" }).click();
+  await one.getByText(/Based on one search/).waitFor();
+  await one.getByText("standard").waitFor();
+  await one.getByRole("button", { name: "Close", exact: true }).click();
+  await one.waitFor({ state: "detached" });
+});
+
 test("on a wide page it stands beside the thread", async () => {
   const at = new URL(phone.url()).origin;
   await weft.evaluate(({ BrowserWindow }, at) => BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().startsWith(at)).setContentSize(1280, 800), at);

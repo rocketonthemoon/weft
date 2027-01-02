@@ -148,7 +148,7 @@ type FromCore = { type: "state"; state: State } | { type: "clear"; id: string } 
   | { type: "threads" | "thread" | "entries" | "variations"; value: unknown } | { type: "do"; id: string; value: unknown } | { type: "leave"; id: string };
 
 /** Keeps a socket to the core open. After a break it gets the state and the output again. */
-export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries" | "variations", value: unknown): void; errand(id: string, value: unknown): Promise<object>; leave(id: string): void; again(): void }) {
+export function listen(on: { state(s: State): void; clear(id: string): void; output(id: string, data: Uint8Array, read?: () => void): void; told(type: "threads" | "thread" | "entries" | "variations", value: unknown): void; errand(id: string, value: unknown, asks: (on: boolean) => void): Promise<object>; leave(id: string): void; again(): void }) {
   let socket: WebSocket;
   let before = false;
   const open = () => {
@@ -174,9 +174,9 @@ export function listen(on: { state(s: State): void; clear(id: string): void; out
       else if (m.type === "do") {
         // The answer goes where the question came from: a new connection knows nothing of it.
         const from = socket;
-        const say = (type: string, value?: object) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
+        const say = (type: string, value?: object | boolean) => { if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ type, id: m.id, value })); };
         say("got");
-        on.errand(m.id, m.value).then((value) => say("done", value));
+        on.errand(m.id, m.value, (on) => say("asks", on)).then((value) => say("done", value));
       } else if (m.type === "threads" || m.type === "thread" || m.type === "entries" || m.type === "variations") on.told(m.type, m.value);
     };
     socket.onclose = () => setTimeout(open, 1000);

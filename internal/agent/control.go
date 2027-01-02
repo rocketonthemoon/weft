@@ -425,6 +425,20 @@ func (h *Hand) Stopped(tool string, input json.RawMessage) {
 	}
 }
 
+// Waits says that a tool that runs waits for the person in weft's window, or no longer does. Their phone can't see it otherwise.
+func (h *Hand) Waits(tool string, input json.RawMessage, on bool) {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	e := h.entry(tool, input)
+	if e == nil {
+		e = h.entry(tool, nil)
+	}
+	if e != nil && e.Tool.Waits != on {
+		e.Tool.Waits = on
+		h.m.entryChanged(h.t, e)
+	}
+}
+
 // ToolRule is what "always" remembers for a tool of weft. what narrows it, "" for every use.
 func ToolRule(tool, what string) string {
 	b, _ := json.Marshal(Rule{Kind: "weft:" + tool, Command: what})

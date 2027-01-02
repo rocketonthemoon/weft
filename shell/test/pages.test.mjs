@@ -284,14 +284,14 @@ test("weft offers to load the pages again only if none of them took up what the 
 test("closing the project asks while an agent works", async () => {
   await win.locator(".composer textarea").fill("wait");
   await win.keyboard.press("Enter");
-  await win.getByText("Working", { exact: true }).waitFor();
+  await win.getByText("Working", { exact: true }).first().waitFor();
   await goHome();
   const ask = win.getByRole("dialog", { name: "Close harbor?" });
   await ask.waitFor();
   await shoot("close");
   await settled(win);
   await ask.getByRole("button", { name: "Stay" }).click();
-  await win.getByText("Working", { exact: true }).waitFor();
+  await win.getByText("Working", { exact: true }).first().waitFor();
   await goHome();
   await ask.waitFor();
   await settled(win);
