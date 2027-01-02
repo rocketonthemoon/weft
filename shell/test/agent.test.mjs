@@ -9,7 +9,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { ownAgent, pickModel, settled, shut, withRightPane, windowOf } from "./panes.mjs";
+import { LIST, openThreads, ownAgent, pickModel, settled, shut, windowOf, withRightPane } from "./panes.mjs";
 
 const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(path.join(os.tmpdir(), "weft-agent-"));
@@ -932,11 +932,11 @@ test("threads side by side, and after opening the project again", async () => {
   await pickModel(win);
   await say("say second thread");
   await win.locator(".thread > .says", { hasText: "second thread" }).waitFor();
-  await win.getByRole("button", { name: "Threads" }).click();
+  await openThreads(win);
   // On a slow computer the second thread is still answering.
-  await until(async () => (await win.locator(".menu").getByText("Working").count()) === 1, "only the first thread works");
+  await until(async () => (await win.locator(LIST).getByText("Working").count()) === 1, "only the first thread works");
   await shoot("threads");
-  await win.locator(".menu .pick").filter({ hasText: "Working" }).click();
+  await win.locator(`${LIST} .pick`).filter({ hasText: "Working" }).click();
   await win.getByRole("button", { name: "Stop", exact: true }).last().click();
   await win.getByText("Stopped. Changes that were already made are still there.").last().waitFor();
 });
@@ -966,20 +966,20 @@ test("with several agents, none is first until the person says so", async () => 
   await say("write late.txt x\nsay done with it");
   await win.locator(".thread > .says", { hasText: "done with it" }).waitFor();
   await idle();
-  await win.getByRole("button", { name: "Threads" }).click();
-  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).hover();
+  await openThreads(win);
+  await win.locator(`${LIST} .pick`, { hasText: "Bosun, 1 file to review" }).hover();
   await shoot("threads-two");
-  await win.locator(".menu .item.on .icon").click();
+  await win.locator(`${LIST} .item.on .icon`).click();
   await win.getByText("1 file is not reviewed. It stays as it is.").waitFor();
   await shoot("delete-thread");
   await win.getByRole("button", { name: "Cancel" }).click();
-  await win.locator(".menu .pick", { hasText: "Bosun, 1 file to review" }).waitFor();
-  while (await win.locator(".menu .pick").count()) {
-    const n = await win.locator(".menu .pick").count();
-    await win.locator(".menu .item.two").first().hover();
-    await win.locator(".menu .item .icon").first().click();
+  await win.locator(`${LIST} .pick`, { hasText: "Bosun, 1 file to review" }).waitFor();
+  while (await win.locator(`${LIST} .pick`).count()) {
+    const n = await win.locator(`${LIST} .pick`).count();
+    await win.locator(`${LIST} .item.two`).first().hover();
+    await win.locator(`${LIST} .item .icon`).first().click();
     await win.getByRole("group", { name: "Delete this thread?" }).getByRole("button", { name: "Delete" }).click();
-    await until(async () => (await win.locator(".menu .pick").count()) < n, "a thread is deleted");
+    await until(async () => (await win.locator(`${LIST} .pick`).count()) < n, "a thread is deleted");
   }
   await win.getByText("Which agent should work on this?").waitFor();
   await win.keyboard.press("Escape");

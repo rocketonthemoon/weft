@@ -33,6 +33,7 @@
   import Designs from "./Designs.svelte";
   import Home from "./Home.svelte";
   import Sash from "./Sash.svelte";
+  import ThreadList from "./ThreadList.svelte";
   import TerminalPanel from "./TerminalPanel.svelte";
   import { Terminals } from "./terminals.ts";
   import { Git, type Shown } from "./git.svelte.ts";
@@ -906,7 +907,7 @@
     untrack(() => { if (by && settled && !still() && !covered) view?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: TIME, easing: "cubic-bezier(0.2, 0, 0, 1)" }); });
   });
   // The panes around the canvas. The person decides how large they are; the canvas always keeps some room.
-  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false });
+  let sizes = $state<core.Layout>({ left: 0, right: 0, bottom: 0, leftShut: false, rightShut: false, rightSet: false, bottomShut: false, threads: false });
   let laid = $state(0); // counts the times that a size was settled
   let wide = $state(innerWidth);
   let high = $state(innerHeight);
@@ -921,14 +922,30 @@
   // In a narrow window the pages come first, until the person wants the agent there. Larger text makes no window narrow: it would take the pane away from who types in it.
   const agentShown = $derived(!sizes.rightShut && (sizes.rightSet || wide * chosenSettings.now["look.textSize"] >= 109_500) && !home);
   const terminalShown = $derived(panel && processes.length > 0);
+  // The threads stand beside the one that is open, and the right pane grows by them. Without room for that they are a menu.
+  const LIST = 236;
+  const roomToList = $derived.by(() => {
+    const across = wide - 53 - 300 - least.right;
+    return across - (leftShown ? between(sizes.left || usual.left, least.left, across) : 0) >= LIST;
+  });
+  const threadsOut = $derived(sizes.threads && agentShown && roomToList && !!project && !!(agents.list.length || agents.threads.length));
+  function showThreads(shown: boolean) {
+    if (shown && !(agentShown && roomToList)) return false;
+    sizes.threads = shown;
+    keepLayout();
+    // To what is chosen in it, or back to the button that brings it.
+    tick().then(() => cloth?.querySelector<HTMLElement>(shown ? ".column .on .pick, .column .pick" : ".agent > .top > [data-stays]")?.focus({ preventScroll: true }));
+    return true;
+  }
   const most = $derived.by(() => {
     const across = wide - 53 - 300;
     const down = high - 142 - notesHigh - 120;
-    const left = across - (agentShown ? least.right : 0);
-    return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) };
+    const left = across - (agentShown ? least.right + (threadsOut ? LIST : 0) : 0);
+    return { left, bottom: down, right: across - (leftShown ? between(sizes.left || usual.left, least.left, left) : 0) - (threadsOut ? LIST : 0) };
   });
   type Pane = keyof typeof least;
   const size = (p: Pane) => between(sizes[p] || usual[p], least[p], most[p]);
+  const rightWide = $derived(size("right") + (threadsOut ? LIST : 0));
   function keepLayout() {
     laid++;
     core.setLayout($state.snapshot(sizes)).catch(fail);
@@ -942,7 +959,7 @@
   $effect(() => { if (ready) setTimeout(() => (settled = true)); });
   let paneTimer = 0;
   $effect.pre(() => {
-    void [leftShown, agentShown, terminalShown];
+    void [leftShown, agentShown, terminalShown, threadsOut];
     untrack(() => {
       const main = settled && cloth?.querySelector(":scope > main");
       if (!main) return;
@@ -954,7 +971,15 @@
       const was = main.getBoundingClientRect().left;
       // What the right pane and the terminal push aside glides with them.
       const pushed = new Map([...cloth!.querySelectorAll(":scope > .edge:not(.up), .bar:not(.behind) > .space ~ *, .with > .tools")].map((e) => [e, e.getBoundingClientRect()]));
+      const pane = cloth!.querySelector(":scope > .right");
+      const edge = pane?.getBoundingClientRect().left ?? 0;
       tick().then(() => {
+        // The thread moves over for the list. What stands at the edge of the window stays there.
+        if (pane?.isConnected && agentShown && !still()) {
+          const now = pane.getBoundingClientRect().left;
+          glideFrom(pane, edge);
+          for (const el of pane.querySelectorAll(":scope > .tabs > .icon, [data-stays]")) glideFrom(el, el.getBoundingClientRect().left - edge + now);
+        }
         const by = was - main.getBoundingClientRect().left;
         if (!by) glideAll(pushed);
         if (!by || !cloth) return;
@@ -2908,6 +2933,7 @@
     can(true, "Left pane", "layout-sidebar-left", () => showPane("left", !leftShown));
     can(project, "Bottom pane", "layout-panel", toggleTerminal);
     can(!home, "Right pane", "layout-sidebar-right", () => showPane("right", !agentShown));
+    can(project && !home && roomToList && (agents.list.length || agents.threads.length), "Threads beside the agent", "list-unordered", () => { const shown = !threadsOut; showPane("right", true); showThreads(shown); });
     for (const [to, icon] of [["canvas", "browser"], ["files", "files"], ["images", "file-media"], ["run", "run-all"], ["git", "source-control"]] as [Left, string][]) can(inFiles, `Show ${names[to]}`, icon, () => openLeft(to), true);
     can(inFiles, "Open Trash", "trash", () => openLeft("trash"));
     for (const a of pages ? canvas.artboards : []) can(true, `Show the page ${a.path}`, "browser", () => { byHand = true; toCanvas(); show(a); }, true);
@@ -3204,7 +3230,7 @@
   </svg>
 {/snippet}
 
-<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? size("right") : 0}px">
+<div class="weft" use:threads.weave use:strips bind:this={cloth} class:win={core.shell?.platform === "win32"} class:mac={core.shell?.platform === "darwin" && !nativeFull} style:grid-template-columns="53px {leftShown ? size("left") : 0}px minmax(0, 1fr) {agentShown ? rightWide : 0}px">
   <header class:mac-title={core.shell?.platform === "darwin" && !nativeFull}>{#if ready && !home}<button class="icon at" aria-label="Home" title="Home. What runs here stops." disabled={busy} onclick={goHome}><i aria-hidden="true" class="codicon codicon-home"></i></button>{/if}{#if core.shell?.platform === "win32"}<div class="menu-of" class:beside={ready && !home}><TitleMenu /></div>{/if}<h1 title={project?.name ?? undefined}>{project?.name ?? "weft"}</h1><div class="panes">
     <button class="icon" aria-label="Left pane" title="Left pane (Ctrl+B)" aria-pressed={leftShown} onclick={() => showPane("left", !leftShown)}><i aria-hidden="true" class="codicon codicon-layout-sidebar-left{leftShown ? '' : '-off'}"></i></button>
     <button class="icon" aria-label="Bottom pane" title="Bottom pane (Ctrl+J)" aria-pressed={terminalShown} disabled={!project} onclick={toggleTerminal}><i aria-hidden="true" class="codicon codicon-layout-panel{terminalShown ? '' : '-off'}"></i></button>
@@ -3500,7 +3526,7 @@
     {/if}
   </main>
   {#if agentShown}
-    <div class="right" style:width="{size("right")}px" transition:slide={{ from: "right", now: !settled }}>
+    <div class="right" style:width="{rightWide}px" transition:slide={{ from: "right", now: !settled }}>
       <div class="tabs" role="tablist">
         {#each [["agent", "Agent"], ["design", "Design"]] as const as [id, name] (id)}<button role="tab" aria-selected={side === id} title={id === "agent" && agents.calls.length ? callers : ""} onclick={() => openSide(id)}>{name}{#if id === "agent" && side !== "agent" && agents.calls.length}<span class="dot"><State is="asks" /></span>{/if}</button>{/each}
         <span class="space"></span><button class="icon" aria-label="Close the right pane" title="Close the right pane (Ctrl+Alt+B)" onclick={() => showPane("right", false)}><i aria-hidden="true" class="codicon codicon-close"></i></button>
@@ -3508,7 +3534,7 @@
       <!-- Both stay as they are while the other one is shown. -->
       <div class="part" class:away={side !== "agent"}>
         {#if project}
-          {#key project.id}<AgentPanel {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {git} ongit={() => openLeft("git")} onrequest={() => (asking = true)} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
+          {#key project.id}<AgentPanel listed={threadsOut} onlist={() => showThreads(true)} {ideas} bind:this={agentPanel} behindShown={task && facing === `task ${task.id}` ? `entry ${task.id}` : ""} onbehind={openTask} {git} ongit={() => openLeft("git")} onrequest={() => (asking = true)} {agents} web={webs.of(agents.open)} onweb={(what) => webs.answer(agents.open, what)} onsee={() => bring(`web ${agents.open}`)} {checks}
             onchecks={(use) => { if (use) { openLeft("run"); } else if (checks) core.setChecks(project!.id, { list: checks.list.map((c) => ({ ...c, on: false })), gone: checks.gone ?? [], repair: checks.repair }).then(() => say("weft runs no checks. You can choose them in the Run view.", true), fail); }} bind:draft {unsent} bind:follow pages={canvas.artboards.map((a) => a.path)} activePage={activeBoard?.path ?? ""} design={!!draw.path} sketching={sketchingKey} onsketch={toggleSketch} onpage={pageToo}
             onplan={proposeRun} onpropose={propose} reviewing={facing === "review"} onreview={openReview} onsettings={() => openSettings("agents")} onpowers={() => openSettings("access")} ondetails={details} {schedules} onschedule={openSchedules} onterminal={() => {
               const name = agents.agent ? `Sign in to ${agents.agent.name}` : "";
@@ -3521,12 +3547,13 @@
       {#if side === "design" && draw.path}<div class="part"><DrawPanel {draw} onask={askOfPart} onbuild={() => buildFromDesign().catch(fail)} /></div>
       {:else if side === "design"}<div class="part"><DesignPanel {design} onchoose={canvas.artboards.length ? () => { toCanvas(); setWay("choose"); } : undefined} {choosing} page={shown(design.frame)} project={project?.id ?? 0} fresh={[saves, agents.look, agents.busy]} onwords={askForWords} onfind={(t) => { search.query.text = t; openSearch(); }}
         onpicture={(p) => { left = "images"; showPane("left", true); picture0 = ""; tick().then(() => (picture0 = p)); }} onwrote={wrote} onnote={(s) => say(s, true)} onask={() => askForChange().catch(fail)} onopen={openFile} onerror={fail} /></div>{/if}
+      {#if threadsOut && project}{#key project.id}<ThreadList {agents} {unsent} onerror={fail} onpick={(id) => { if (id) showThread(id); else { openSide("agent"); agents.toNew(); } }} onshut={() => showThreads(false)} onleave={() => { openSide("agent"); tick().then(() => agentPanel?.focus()); }} />{/key}{/if}
     </div>
   {/if}
 
   {@render lines(false)}
   <div class="edge up" class:bare={!leftShown} class:joint={terminalShown} style:--down="{size("bottom")}px" style:left="{40 + (leftShown ? size("left") : 0)}px"><Sash side="left" name="the left pane" size={size("left")} min={least.left} max={most.left} usual={usual.left} shut={!leftShown} onsize={(n) => (sizes.left = n)} onshut={(shut) => { if (home) homeLeft = !shut; else sizes.leftShut = shut; }} ondone={keepLayout} /></div>
-  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? size("right") - 13 : 0}px"><Sash side="right" name="the right pane" size={size("right")} min={least.right} max={most.right} usual={usual.right} shut={!agentShown} onsize={(n) => (sizes.right = n)} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
+  {#if !home}<div class="edge" class:joint={terminalShown && agentShown} style:--down="{size("bottom")}px" style:right="{agentShown ? rightWide - 13 : 0}px"><Sash side="right" name="the right pane" size={rightWide} min={least.right + rightWide - size("right")} max={most.right + rightWide - size("right")} usual={usual.right + rightWide - size("right")} shut={!agentShown} onsize={(n) => (sizes.right = n - (threadsOut ? LIST : 0))} onshut={(shut) => { sizes.rightShut = shut; sizes.rightSet = true; }} ondone={keepLayout} /></div>{/if}
 
   {#if going && project}<GoToFile project={project.id} open={code.tabs.map((t) => t.path)} onopen={(p, line) => { openFile(p, line); writeIn(p); }} onclose={() => (going = false)} onerror={fail} />{/if}
   {#if noting}{#key noting.id}{@const m = draft.marks.find((x) => x.key === noting!.key)}{#if m}<NotePopover n={noting.n} label={noting.label} note={m.note ?? ""} anchor={noting.anchor} onsave={(t) => setNote(m, t)} onclose={noted} />{/if}{/key}{/if}
@@ -3572,8 +3599,8 @@
   .edge > :global(*) { pointer-events: auto; }
   aside.shut { visibility: hidden; }
   .go.wide { display: block; width: calc(100% - 24px); margin: 10px 12px 14px; }
-  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
-  .tabs { display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
+  .right { position: absolute; z-index: 3; top: 36px; bottom: 26px; right: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 236px; min-width: 0; min-height: 0; padding-left: 13px; background: var(--seam-across) 0 29px / 100% 13px no-repeat, var(--seam-down) 0 0 / 13px 100% no-repeat var(--panel); }
+  .tabs { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 3px; height: 40px; flex: none; padding: 0 10px 0 0; isolation: isolate; }
   .tabs .icon { margin-top: 4px; color: var(--ink-3); }
   .tabs .dot { display: inline-block; margin-left: 8px; vertical-align: -1px; }
   .toggle.calls { gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3581,7 +3608,8 @@
   .tabs [role="tab"]:hover { color: var(--ink-hi); }
   .tabs [aria-selected="true"] { height: 43px; padding-bottom: 12px; color: var(--ink-hi); }
   .tabs [aria-selected="true"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); clip-path: inset(0 -3px); }
-  .part { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .right:not(:has(> :global(.column))) { grid-template-columns: minmax(0, 1fr) 0; }
+  .part { grid-area: 2 / 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .part.away { display: none; }
   .rest { padding: 16px 12px; }
   .rest p { margin: 0; color: var(--ink-3); }

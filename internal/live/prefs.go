@@ -29,6 +29,8 @@ type layout struct {
 	BottomShut bool `json:"bottomShut"`
 	// RightSet says that the person chose. Until then it depends on how wide the window is.
 	RightSet bool `json:"rightSet"`
+	// Threads says that the list of threads stands beside the one that is open.
+	Threads bool `json:"threads"`
 }
 
 func (l layout) sane() bool {

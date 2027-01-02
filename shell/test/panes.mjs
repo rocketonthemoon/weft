@@ -224,3 +224,11 @@ export const lastKeys = (weft) => weft.evaluate(({ BrowserWindow }) => {
   const all = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id); // weft's own is the first that was made
   return `the keys: ${(globalThis.keys ?? []).slice(-12).join(" | ")}; now in ${JSON.stringify(all[0].webContents.focusedFrame?.name)}; ${all[0].webContents.listenerCount("before-input-event")} listeners; windows: ${all.map((w) => `${w.webContents.getURL()} focused=${w.isFocused()} ${w.webContents.isFocused()}`).join(" | ")}`;
 });
+
+/** The list of the threads: beside the agent, or a menu where there is no room for that. */
+export const LIST = ":is(.menu, .right .column)";
+export async function openThreads(win) {
+  if (await win.locator(".right .column").count()) return;
+  await win.getByRole("button", { name: "Threads", exact: true }).first().click();
+  await win.locator(`${LIST} .pick`).first().waitFor();
+}
