@@ -244,12 +244,17 @@ ipcMain.on("is-weft-origin", (e) => {
   e.returnValue = Boolean(core?.origin && win && e.senderFrame === win.webContents.mainFrame && e.senderFrame.origin === core.origin);
 });
 
+/** What the system draws for weft's title on Windows: as high as the title is at this text size, in the colours of live.css. */
+const titleBar = (zoom) => ({ color: "#131313", symbolColor: "#dadad8", height: Math.round(36 * zoom) });
+
 async function start() {
   const coreReady = firstCore();
-  const isMac = process.platform === "darwin";
+  const isMac = process.platform === "darwin", isWin = process.platform === "win32";
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, backgroundColor: "#131313", title: "weft",
     ...(isMac ? { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 12 } } : {}),
+    // On Windows weft's own title is the bar of the window. The system lays its buttons over the right end of it.
+    ...(isWin ? { titleBarStyle: "hidden", titleBarOverlay: titleBar(1) } : {}),
     webPreferences: {
       // On macOS a window needs a second to fill the screen, and a page that leaves in that time is never told that it is out.
       // So there a page fills weft's window, and the window stays as it is.
@@ -1107,7 +1112,21 @@ async function cover() {
 
 /** Where a place of weft's page is in the window, when its text is larger or smaller than usual. */
 const real = (r) => { const z = win.webContents.getZoomFactor(); const [x, y] = [Math.round(r.x * z), Math.round(r.y * z)]; return { x, y, width: Math.round((r.x + r.width) * z) - x, height: Math.round((r.y + r.height) * z) - y }; };
-ipcMain.handle("text-size", (e, percent) => { if (fromWeft(e) && Number.isFinite(percent)) win.webContents.setZoomFactor(Math.min(200, Math.max(80, percent)) / 100); });
+ipcMain.handle("text-size", (e, percent) => {
+  if (!fromWeft(e) || !Number.isFinite(percent)) return;
+  const zoom = Math.min(200, Math.max(80, percent)) / 100;
+  win.webContents.setZoomFactor(zoom);
+  if (process.platform === "win32") win.setTitleBarOverlay(titleBar(zoom));
+});
+// The menu in weft's own title on Windows. Its keys work as before, as it is still the menu of the app.
+const menus = () => Menu.getApplicationMenu()?.items.filter((m) => m.visible && m.submenu) ?? [];
+ipcMain.handle("menus", (e) => (fromWeft(e) && process.platform === "win32" ? menus().map((m) => m.label.replaceAll("&", "")) : []));
+ipcMain.handle("open-menu", (e, at, x, y) => {
+  const menu = fromWeft(e) && Number.isInteger(at) && Number.isFinite(x) && Number.isFinite(y) && menus()[at]?.submenu;
+  if (!menu) return;
+  const zoom = win.webContents.getZoomFactor();
+  return new Promise((callback) => menu.popup({ window: win, x: Math.round(x * zoom), y: Math.round(y * zoom), callback }));
+});
 
 /** A picture of the window. The system can fail to give one and never say so: then weft asks once more, and does not wait for ever. */
 async function seen(...r) {
