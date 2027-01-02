@@ -12,7 +12,7 @@
   import { extractArtifacts } from "../live/artifacts.ts";
   import { behind, runs, summary, type Work } from "../live/behind.ts";
   import { memory } from "../live/memory.ts";
-  import { gave, helps, input, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
+  import { gave, helps, now, requests, compacted, folded, rows, step, stepsOf, turn, type Fold } from "../live/steps.ts";
   import { took } from "../live/usage.ts";
   import {
     ApiError,
@@ -3299,11 +3299,11 @@
           </div>
         {/if}
         {#if menuOf}
-          {@const q = menuOf}
+          {@const q = menuOf /* gone once the menu is closed: take what you need first */}
           <button class="plus-backdrop" type="button" tabindex="-1" aria-label="Close menu" onclick={() => closeQueueMenu(true)}></button>
           <div bind:this={queueMenuEl} use:closes={() => closeQueueMenu(true)} class="plus-menu queue-menu" role="menu" tabindex="-1" aria-label="This message" onkeydown={queueMenuKey}>
             {#if queueReady && isWorking && !q.kept}
-              <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, true); }}>
+              <button class="plus-item" type="button" role="menuitem" disabled={!!thread.stopping} onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, true); }}>
                 <i aria-hidden="true" class="codicon codicon-arrow-up"></i><span>Send immediately</span><span class="plus-hint">Stops the agent</span>
               </button>
             {/if}
@@ -3318,7 +3318,7 @@
               </button>
             {/if}
             {#if !q.given}
-              <button class="plus-item" type="button" role="menuitem" onclick={() => { closeQueueMenu(); void handleQueueAction(q.id, false); }}>
+              <button class="plus-item" type="button" role="menuitem" onclick={() => { const { id } = q; closeQueueMenu(); void handleQueueAction(id, false); }}>
                 <i aria-hidden="true" class="codicon codicon-close"></i><span>Don't send</span>
               </button>
             {/if}
@@ -3867,7 +3867,7 @@
           type="button"
           aria-label={inlineDiffLabel(d.path, plus, minus, d.redacted, d.truncated)}
           title="Open diff for {d.path}"
-          onclick={() => { steps = null; ondiffs(d.path); }}
+          onclick={() => { const { path } = d; steps = null; ondiffs(path); }}
         >
           <span class="idiff-head">
             <i aria-hidden="true" class="codicon codicon-diff"></i>

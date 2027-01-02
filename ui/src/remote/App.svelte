@@ -285,6 +285,7 @@
   let side = $state(kept());
   // Beside Changes there is room for it only on a large one. Then the menu has it.
   const threadsShown = $derived(wide.current && side && (roomy.current || screen !== "diffs"));
+  // svelte-ignore non_reactive_update: read as the list comes, not followed
   let folds = false; // it moves only when the person folds it
   function showThreads(on: boolean) {
     folds = true;

@@ -1,4 +1,5 @@
 // The agent in the whole window: a real page, a project's real files, and an agent that does what a request says.
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -329,7 +330,7 @@ async function withPhone(scope, what, size = [390, 844]) {
   const port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
   await ask("enable", { enabled: true, port });
   const { code } = (await ask("pair/start")).pairing;
-  await weft.evaluate(({ BrowserWindow }, [url, scope, width, height]) => { new BrowserWindow({ width, height, webPreferences: { partition: `phone-${scope}-${width}` } }).loadURL(url).catch(() => {}); }, [`http://127.0.0.1:${port}/#code=${code}`, scope, ...size]);
+  await weft.evaluate(({ BrowserWindow }, [url, id, width, height]) => { new BrowserWindow({ width, height, webPreferences: { partition: `phone-${id}` } }).loadURL(url).catch(() => {}); }, [`http://127.0.0.1:${port}/#code=${code}`, randomUUID(), ...size]);
   // weft opens windows of its own meanwhile, for the app's pages: it is the one with the phone's address.
   let phone;
   await until(() => (phone = weft.windows().find((w) => w.url().startsWith(`http://127.0.0.1:${port}/`))), "the phone's window opens");
@@ -407,7 +408,7 @@ test("the phone app shows the same lines", () => withPhone("read", async (phone)
   await phone.getByRole("button", { name: "Back", exact: true }).click();
   await tasks.getByRole("button", { name: /Look again/ }).click();
   await phone.getByRole("dialog", { name: "Look again" }).getByText("It looks.").waitFor();
-  assert.equal(await phone.getByRole("button", { name: /^Stop/ }).count(), 0, "this phone may only read");
+  assert.equal(await phone.getByRole("button", { name: /^Stop\b/ }).count(), 0, "this phone may only read");
   if (process.env.WEFT_SHOTS) await phone.screenshot({ path: path.join(process.env.WEFT_SHOTS, "phone-behind.png") });
   await phone.getByRole("dialog", { name: "Look again" }).getByRole("button", { name: "Close" }).click();
   await tasks.waitFor({ state: "hidden" }); // it closes the list under it too
@@ -417,7 +418,7 @@ test("the phone app shows the same lines", () => withPhone("read", async (phone)
   await phone.getByText("Finished: npm run long").waitFor();
   // A plan is read where it is approved.
   await say("propose # Faster ferry\\n\\n1. Cut the ferry list in two\\n2. Load the second half later");
-  const gate = phone.getByRole("group", { name: "Approval required" });
+  const gate = phone.getByRole("group", { name: /May it begin with this plan/ });
   await gate.getByText("May it begin with this plan?").waitFor();
   await gate.getByRole("heading", { name: "Faster ferry" }).waitFor();
   assert.equal(await gate.getByRole("listitem").count(), 2);
@@ -479,7 +480,7 @@ test("holding a message that waits on the phone shows what can be done with it",
   await say("wait");
   await win.locator(".note.busy").waitFor();
   const box = phone.locator("textarea"), waits = phone.locator(".queued.hold"), menu = phone.getByRole("menu", { name: "This message" });
-  const thread = phone.locator(".row-title", { hasText: "tell" }).first();
+  const thread = phone.locator(".row-title", { hasText: /tell|wait/ }).first();
   await box.or(thread).first().waitFor();
   if (!(await box.count())) await thread.click();
   await until(async () => (await box.getAttribute("placeholder")) === "Queue a message", "the box says that it waits");

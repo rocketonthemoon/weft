@@ -909,6 +909,7 @@
   // panes are drawn where things come to stand, once they stand there.
   let cloth = $state<HTMLElement>();
   let paneMoves = $state(false);
+  // svelte-ignore non_reactive_update: read as a pane comes, not followed
   let settled = false; // nothing glides while weft starts
   $effect(() => { if (ready) setTimeout(() => (settled = true)); });
   let paneTimer = 0;

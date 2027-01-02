@@ -572,7 +572,7 @@ test("an agent gets a picture of an artboard, and hears how designs are made", a
     await box.press("Enter");
     await win.locator(".thread > .says:not([data-old])").first().waitFor({ timeout: 25000 });
     await win.locator(".composer").getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached" });
-    return win.locator(".thread > .says").last().textContent();
+    return (await win.locator(".thread > .says:not([data-old])").allTextContents()).join(" ");
   };
   const pngsFrom = (t) => [...t.matchAll(/picture (iVBOR[A-Za-z0-9+/=]+?)(?=picture |\s|$)/g)].map((m) => {
     const b = Buffer.from(m[1], "base64");
