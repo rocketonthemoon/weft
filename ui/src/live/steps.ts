@@ -50,7 +50,11 @@ export function step(t: Tool): Step {
   const w = t.weft ? own[t.weft] : undefined;
   const m = memory(t);
   if (m) return m.saved ? say("Saved to memory", "Saving to memory", m.names.join(", ")) : say(m.names.length ? "Read memory" : "Checked memory", m.names.length ? "Reading memory" : "Checking memory", m.names.join(", "));
-  if (w) return say(w[0], w[1], (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "", w[2] !== "artboard file");
+  if (w) {
+    const what = (w[2] ?? "").split(" ").map((k) => t.input?.[k]).find((v): v is string => typeof v === "string" && !!v) ?? "";
+    const of = !what && / of$/.test(w[0]) ? (w[2] === "page" ? " the page" : " the design") : ""; // without a name it means the one it had last
+    return say(w[0] + of, w[1] + of, what, w[2] !== "artboard file");
+  }
   if (gives(t)) return say("Drew", "Drawing", gives(t));
   if (t.words) return told(t.words);
   if (t.back) return { did: t.about ? "In the background:" : t.back === "running" ? "Running in the background" : "Ran in the background", what: t.about || line(t.command || t.title), code: !t.about };

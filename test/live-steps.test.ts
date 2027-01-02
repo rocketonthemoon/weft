@@ -92,6 +92,8 @@ test("a step says what it did, and with what", () => {
   assert.equal(say("execute", { title: "Count lines", command: "wc -l a.ts" }), "Ran | wc -l a.ts");
   assert.equal(say("execute", { status: "in_progress", title: "npm test" }), "Running | npm test");
   assert.equal(say("other", { weft: "page_picture", words: "Take a picture of a page", input: { page: "/queue" } }), "Took a picture of | /queue");
+  assert.match(say("other", { weft: "page_picture", input: {} }), /^Took a picture of the page\b/);
+  assert.match(say("other", { weft: "page_picture", input: {}, status: "in_progress" }), /^Taking a picture of the page\b/);
   assert.equal(say("other", { weft: "git_status", words: "Look at git" }), "Looked at git | ");
   assert.equal(say("other", { weft: "page_do", words: "Click “Save” on /" }), " | Click “Save” on /");
   assert.equal(say("execute", { status: "pending", title: "Terminal" }), "Running a command | ");
