@@ -11,7 +11,7 @@ the agent that you already have: it sees your app live on one canvas, you point 
 [Website](https://weftdesign.vercel.app/) | [Features](https://weftdesign.vercel.app/features.html) | [Remote & Tailscale](https://weftdesign.vercel.app/remote.html) | [Design language](https://weftdesign.vercel.app/design.html) | [Contributing](CONTRIBUTING.md)
 
 > weft 0.6 is new and young: keep your work in git. It is a desktop app for macOS, Windows and Linux
-> ([get 0.6.1](#get-it)). Click any poster above or below to open the real 30fps `.mp4` walkthrough.
+> ([get 0.6.2](#get-it)). Click any poster above or below to open the real 30fps `.mp4` walkthrough.
 
 ## What it does
 
@@ -76,12 +76,12 @@ All 10 real H.264 `.mp4` walkthroughs live in [`assets/media/`](assets/media/) (
 
 ## Get it
 
-Download [weft 0.6.1](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.1) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
+Download [weft 0.6.2](https://github.com/rocketonthemoon/weft/releases/tag/v0.6.2) (or the [latest release](https://github.com/rocketonthemoon/weft/releases/latest)):
 
-- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.1/weft_0.6.1_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.1/weft_0.6.1_mac_x64.dmg) (Intel)
-- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.1/weft_0.6.1_win_x64.exe)
-- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.1/weft_0.6.1_linux_amd64.deb)
-- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.1/SHA256SUMS)
+- macOS: [arm64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_mac_arm64.dmg) (Apple's own processors) or [x64 `.dmg`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_mac_x64.dmg) (Intel)
+- Windows: [x64 `.exe`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_win_x64.exe)
+- Debian and Ubuntu: [amd64 `.deb`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/weft_0.6.2_linux_amd64.deb)
+- Checksums: [`SHA256SUMS`](https://github.com/rocketonthemoon/weft/releases/download/v0.6.2/SHA256SUMS)
 
 The installers are not signed yet, so macOS and Windows will warn when you open them.
 

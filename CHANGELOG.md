@@ -1,5 +1,46 @@
 # Changelog
 
+## v0.6.2 — January 2027
+
+### See what your agent does
+- **Every step (`#331`):** Steps in a row are one line, such as "Ran 3 commands, read a file". It opens to each step with its input, its output and the picture the agent looked at.
+- **Work in the background (`#332`):** Subagents and background commands stand in one list above the message box. A click opens one in a tab, with its live output or its report. The agent goes on by itself when one ends.
+- **Memory (`#336`):** What an agent reads from or saves to its memory is a step of its own.
+- **The end of a thread (`#336`, `#337`):** The next step in git (commit, push or pull request) stands under the thread on the desktop. The phone shows the changed lines, and gathers pull requests, plans and reports.
+
+### Messages
+- **Messages wait by default (`#334`):** While an agent works, a new message is queued. Its menu has Send immediately, Steer (desktop, where the agent can), Edit, Copy and Don't send.
+- **Forms (`#330`):** An agent can ask with a form, and take a message in the middle of its turn where it supports that.
+
+### Canvas and design
+- **Ideas on the canvas (`#334`):** An agent can draw a mockup as artboards, one for each idea. **Build this** sends one back to the agent.
+- **Variations (`#330`):** Switch between versions of a part of a page that are real code.
+- **Marks (`#330`):** Write a note on each mark, sketch on a marked area, and hold `Alt` to see distances.
+- **Motion (`#330`):** An agent can look at how a page moves, also slowed down and with reduced motion.
+- **One continuous surface (`#333`):** Panes, tabs and choices glide instead of jumping. With "reduce motion" on the computer, nothing glides.
+- **Compare works again (`#335`):** It comes after a turn that changed a page, and its "Diff" is one clear picture.
+
+### Phone
+- **Changes (`#337`):** All files stand open, one under the other, with line numbers and code colours.
+- **Stays current (`#336`):** An open phone app says "Update ready" after each new build, and keeps what was half written.
+- **Tailscale on macOS (`#327`):** weft sees a running Tailscale also when it was opened from Finder or the Dock.
+
+### Security
+- **Phone connection (`#334`):** The server answers only to this computer's own names and refuses Tailscale Funnel. A phone opens only projects that weft knows and folders it can find by browsing, never keys, sign-in files or git's own files. "Redact secrets" knows many more forms.
+- **Your project (`#330`):** `.env` files and keys stay out of restore points unless you turn `.env` files on. weft asks again when a start or install script changed. Pictures from the web in an agent's text do not load by themselves.
+- **Misclicks (`#330`):** A button that has just changed or appeared does not take a click at once, for Stop and Send and for permission questions.
+
+### Fixed
+- What you type while an agent uses a page keeps its order (`#337`).
+- An agent no longer gets stuck on every page when the browser does not answer (`#337`).
+- An app's pages could stay empty after it started again on another port (`#331`).
+
+### Install
+- **Help → Install 'weft' Command…** lets you run `weft .` in a project folder, and each release has a Homebrew cask (`#330`).
+
+### Removed
+- The ghost overlay (Compare does this) and the second usage number on the phone (`#335`).
+
 ## v0.6.1 — December 2026
 
 ### Remote PWA Reliability, Blank Threads & Send All

@@ -306,16 +306,21 @@ func TestAskAlwaysWaitsBeforeTheChecksOfAGoal(t *testing.T) {
 	d.checked(agent.CheckPassed)
 	d.access(agent.AskAlways)
 	d.goal("write app.txt ok 2\n" + strings.Replace(reached, "tool", "quiet", 1))
-	d.answer(d.card().Tool.Choices[0].ID)
-	for range 20 { // it may ask for the tool too
-		h, _ := d.read(d.thread)
-		if h.Status == agent.Asking {
-			d.answer(d.card().Tool.Choices[0].ID)
-		}
+	// It may ask for the tool too. An answer is taken a moment before the thread stops asking, so each question is answered once.
+	d.card()
+	answered := map[int]bool{}
+	for range 1200 {
+		h, list := d.read(d.thread)
 		if h.Status == agent.Idle {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		for _, e := range list {
+			if h.Status == agent.Asking && e.Tool != nil && len(e.Tool.Choices) > 0 && !answered[e.ID] {
+				answered[e.ID] = true
+				d.call("POST", "/live/threads/answer", map[string]any{"thread": d.thread, "entry": e.ID, "choice": e.Tool.Choices[0].ID}, nil, 200)
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	h, _ := d.rests()
 	if h.Goal == nil || !h.Goal.Checks {
